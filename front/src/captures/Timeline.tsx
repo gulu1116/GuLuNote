@@ -19,13 +19,13 @@ import { writeRecoverable } from "../data/requests";
 import { useDiary } from "./Diary";
 import { useLibraryDay } from "../hooks/library-day";
 import { copyText } from "../lib/clipboard";
+import { updated } from "../data/capture-store";
 import { expected } from "../data/operations";
 import {
   toggleLine,
   CAPTURE_LIMIT,
   flags,
   timeLabel,
-  updated,
   message,
   type Capture,
   type Timeline,

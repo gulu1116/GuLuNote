@@ -7,7 +7,8 @@ import { activeAuthorization, api } from "../data/session";
 import { ensureServerNote } from "../data/server";
 import { writeRecoverable } from "../data/requests";
 import { calendarLabel } from "./calendar";
-import { message, settleDay } from "./client";
+import { settleDay } from "../data/capture-store";
+import { message } from "./client";
 
 export function useDiary(timeline?: { capture: boolean; current: string }) {
   const { notify, replace } = useLibrary();

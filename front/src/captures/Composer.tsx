@@ -14,17 +14,15 @@ import { copyText } from "../lib/clipboard";
 import {
   draft,
   finishDraft,
-  CAPTURE_LIMIT,
-  flags,
   freeze,
-  message,
   pending,
   removePendingFile,
   saveDraft,
   send,
   type Input,
   type Pending,
-} from "./client";
+} from "../data/capture-store";
+import { CAPTURE_LIMIT, flags, message } from "./client";
 
 const defaults = {
   combo: false,

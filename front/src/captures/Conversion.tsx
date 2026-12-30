@@ -14,13 +14,13 @@ import { savePendingEditor } from "../data/pending-editor";
 import { ask } from "../lib/confirm";
 import { sectionNames, uid, type Section } from "../data/types";
 import { folderOptions } from "../components/FolderPicker";
+import { updated } from "../data/capture-store";
 import { expected } from "../data/operations";
 import {
   flags,
   message,
   targetUrl,
   timeLabel,
-  updated,
   type Source,
   type Capture,
   type Target,

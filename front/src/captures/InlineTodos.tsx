@@ -9,13 +9,13 @@ import { api, libraryScope, write } from "../data/session";
 import { draftGet } from "../data/drafts";
 import { flush } from "../data/outbox";
 import { type Note, uid } from "../data/types";
+import { updated } from "../data/capture-store";
 import { expected } from "../data/operations";
 import {
   toggleLine,
   type Check,
   flags,
   message,
-  updated,
   type Source,
   type Capture,
 } from "./client";

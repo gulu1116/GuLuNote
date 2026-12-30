@@ -1,3 +1,4 @@
+import { pendingCount } from "./capture-store";
 import { receiptPath } from "./operations";
 import { ask, confirmDanger } from "../lib/confirm";
 import { featureSummary, features } from "./features";
@@ -267,10 +268,10 @@ export async function saveSettings(
       featureSummary(key, impact.previous[key], value),
     );
     if (impact.confirmed.includes("workflows")) {
-      const queued = await (await import("../captures/client")).pending();
+      const queued = await pendingCount();
       summary.push(
         "未同步速记 " +
-          queued.length +
+          queued +
           " 条。开关变更后需重新确认待发内容，原日记和任务保留。",
       );
     }

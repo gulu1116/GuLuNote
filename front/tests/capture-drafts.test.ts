@@ -6,11 +6,13 @@ import {
   finishDraft,
   freeze,
   pending,
+  pendingCount,
+  settleDay,
   removePendingFile,
   send,
   saveDraft,
   type Input,
-} from "../src/captures/client";
+} from "../src/data/capture-store";
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock("../src/data/session", async (load) => {
@@ -206,4 +208,47 @@ it("changes the operation only after removing a pending file", async () => {
   expect((await pending()).some((x) => x.capture_id === row.capture_id)).toBe(
     false,
   );
+});
+
+it("counts this library across epochs and waits only for its outstanding journal sends", async () => {
+  await pending();
+  const db = await openDB("gulunote-capture-v1");
+  const start = freeze({ ...empty, markdown: "first" }, "UTC", false);
+  const rows = ["journal", "timeline", "other day", "other library", "done", "old"].map(
+    (kind, index) => ({
+      ...start,
+      capture_id: kind,
+      captured_at: String(9 - index),
+      day_key: kind === "other day" ? "yesterday" : "today",
+      timeline_only: kind === "timeline",
+      origin: {
+        ...start.origin,
+        library_id: kind === "other library" ? "peer" : "library",
+        library_epoch: kind === "old" ? "before" : "epoch",
+      },
+    }),
+  );
+  const releases: (() => void)[] = [];
+  vi.stubGlobal("navigator", {
+    locks: { request: () => new Promise<void>((done) => releases.push(done)) },
+  });
+  try {
+    await db.clear("pending");
+    for (const row of rows) await db.put("pending", row);
+    const attempts = rows.map(send);
+    await db.delete("pending", "done");
+    expect(await pendingCount()).toBe(4);
+    expect((await pending()).map((row) => row.capture_id)).toEqual([
+      "old", "other day", "timeline", "journal",
+    ]);
+    const settle = vi.spyOn(Promise, "allSettled").mockResolvedValueOnce([]);
+    await settleDay("today");
+    const waits = Array.from(settle.mock.calls[0][0]);
+    expect(waits).toHaveLength(2);
+    expect(waits).toContain(attempts[0]);
+    expect(waits).toContain(attempts[5]);
+  } finally {
+    for (const release of releases) release();
+    db.close();
+  }
 });
