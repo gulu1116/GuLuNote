@@ -1,3 +1,4 @@
+import stat
 from typing import Literal
 from fastapi import Request
 from fastapi.responses import FileResponse
@@ -74,12 +75,21 @@ def register(app):
 
     @app.get("/api/v1/transfers/{id}/download")
     def download(id: str):
+        unavailable = "TRANSFER_NOT_READY", "文件未就绪", 409
         with db.read_library() as (c, lib):
             t = service.find(c, lib, id)
-            require(t and t["state"] == "succeeded", "TRANSFER_NOT_READY", "文件未就绪", 409)
+            require(t and t["state"] == "succeeded", *unavailable)
             service.check_notes(c, t["library_id"], t["payload_json"]["notes"])
+        # A completed import has no output. Export files can also disappear after completion.
+        require(t["result_key"], *unavailable)
+        path = db.config.root / "exports" / t["result_key"]
+        try:
+            info = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            info = None
+        require(info and stat.S_ISREG(info.st_mode), *unavailable)
         return FileResponse(
-            db.config.root / "exports" / t["result_key"],
+            path, stat_result=info,
             filename="GuLuNote-export.pdf" if t["kind"] == "note_pdf" else "GuLuNote-export.zip",
             media_type="application/pdf" if t["kind"] == "note_pdf" else "application/zip",
         )

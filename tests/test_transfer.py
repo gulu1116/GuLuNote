@@ -46,6 +46,32 @@ def test_export_and_backup_restore(restore_copy, client, db, tmp_path):
         db.gate.active.unlink(missing_ok=True)
 
 
+def test_missing_export_output_has_the_same_response_as_a_pending_transfer(client, db):
+    note = post(client, "/notes", markdown="保留原笔记").json()["data"]
+    task = post(client, "/exports", kind="note_markdown", target_ids=[note["id"]]).json()["data"]
+    tid = task["transfer_id"]
+    url = f"/api/v1/transfers/{tid}/download"
+    pending = client.get(url)
+    assert pending.status_code == 409 and pending.json()["error"]["code"] == "TRANSFER_NOT_READY"
+    assert run_once(db)
+    whole = client.get(url)
+    part = client.get(url, headers={"Range": "bytes=1-7"})
+    assert whole.status_code == 200 and part.status_code == 206
+    assert part.content == whole.content[1:8] and part.headers["etag"] == whole.headers["etag"]
+    target = db.config.root / "exports" / (tid + ".zip")
+    target.unlink()
+    for as_directory in (False, True):
+        if as_directory:
+            target.mkdir()
+        try:
+            missing = client.get(url)
+            assert missing.status_code == 409 and missing.json()["error"] == pending.json()["error"]
+        finally:
+            if as_directory:
+                target.rmdir()
+    assert client.get(f"/api/v1/notes/{note['id']}").json()["data"]["markdown"] == "保留原笔记"
+
+
 def test_portable_roundtrip(client, db, tmp_path):
     import base64
 
@@ -60,6 +86,8 @@ def test_portable_roundtrip(client, db, tmp_path):
     ).json()["data"]
     assert len(result["imported"]) == 1 and result["imported"][0] != n
     assert c.get("/api/v1/notes/" + result["imported"][0]).json()["data"]["markdown"] == "原始正文"
+    unavailable = c.get("/api/v1/transfers/" + p["transfer_id"] + "/download")
+    assert unavailable.status_code == 409 and unavailable.json()["error"]["code"] == "TRANSFER_NOT_READY"
 
 
 def test_archive_roundtrip_preserves_literal_targets_and_relinks_references(client, db, tmp_path):
