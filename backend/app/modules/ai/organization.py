@@ -136,8 +136,7 @@ def apply_one(tx, analysis, cmd, note, operation_id, *, automatic=False):
 def apply_analysis(tx, id, cmd):
     from .scope import check_apply
 
-    note = check_apply(tx, id, cmd)
-    analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
+    note, analysis = check_apply(tx, id, cmd)
     return apply_one(tx, analysis, cmd, note, cmd.operation_id)
 
 
@@ -146,9 +145,6 @@ def apply_group(tx, items):
     from .scope import apply_inputs, check_apply
 
     inputs = apply_inputs(tx, items)
-    analyses_by_id = {a["id"]: a for a in tx.conn.execute(
-        select(analyses).where(analyses.c.id.in_(items))
-    ).mappings()}
     _, _, originals = inputs
     folders = _Folders(tx, items.values(), originals.values())
     ready, results, notes_seen = [], {}, set()
@@ -157,8 +153,7 @@ def apply_group(tx, items):
             require(cmd.library_epoch == tx.epoch
                     and cmd.authorization_version == str(tx.head["authorization_version"]),
                     "AUTHORIZATION_CHANGED", "资料库或权限已变化，请重新核对")
-            note = check_apply(tx, rid, cmd, inputs)
-            a = analyses_by_id.get(rid)
+            note, a = check_apply(tx, rid, cmd, inputs)
             _applicable(tx, a, cmd, note, folders)
             require(note["id"] not in notes_seen, "DUPLICATE_NOTE", "同一篇只能应用一次")
             notes_seen.add(note["id"])

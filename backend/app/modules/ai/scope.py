@@ -23,7 +23,7 @@ from . import ACTIVE_REQUESTS, configuration, sources
 from . import preparation, provider, codex, agent, rule_access, global_context
 from .preparation import CHANGED
 from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
-from .schema import requests, citations
+from .schema import analyses, requests, citations
 
 
 def wire(r, p, messages, step):
@@ -305,14 +305,18 @@ def edit_rows(tx, notes_to_sign):
 def apply_inputs(tx, ids):
     """Read original grants and current notes before any changes under this head lock."""
     payload = jobs.c.payload_json
-    grants = {r.id: r for r in tx.conn.execute(select(
-        requests.c.id, payload["apply_origin"].label("origin"),
+    # An absent analysis must not hide an existing grant or change its error priority.
+    query = select(
+        requests.c.id.label("rid"), analyses, payload["apply_origin"].label("origin"),
         payload["feature_version"].as_string().label("version"),
         payload["request_id"].as_string().label("request_id"),
-    ).join(requests, requests.c.job_id == jobs.c.id).where(
+    ).select_from(jobs).join(requests, requests.c.job_id == jobs.c.id).outerjoin(
+        analyses, analyses.c.id == requests.c.id
+    ).where(
         requests.c.id.in_(ids), requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
         requests.c.state == "completed", jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
-        jobs.c.state == "succeeded"))}
+        jobs.c.state == "succeeded")
+    grants = {r.rid: r for r in tx.conn.execute(query)}
     state = features.read(tx.conn, tx.library)[1]
     note_ids = {r.origin["id"] for r in grants.values() if r.origin and r.version == state["version"]}
     try:
@@ -342,4 +346,4 @@ def check_apply(tx, rid, cmd, inputs=None):
     require(current["content_hash"] == origin["content_hash"]
             and current["tree_revision"] == origin["tree_revision"], "PREVIEW_CHANGED", CHANGED)
     features.require_access(state)
-    return current
+    return current, grant._mapping

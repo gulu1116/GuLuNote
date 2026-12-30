@@ -393,11 +393,14 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
 
 
 def test_group_keeps_valid_headers_if_one_reviewed_note_was_trashed(client, db, sql_calls):
+    from sqlalchemy import delete
+    from app.modules.ai.schema import analyses
+
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     ids = [
         post(client, "/notes", title=f"资料{i}", markdown="重要正文" * 2000).json()["data"]["id"]
-        for i in range(5)
+        for i in range(6)
     ]
     batch = send(client, "/ai/organization/batches", provider_id=provider["id"], note_ids=ids)
     for _ in ids:
@@ -412,6 +415,9 @@ def test_group_keeps_valid_headers_if_one_reviewed_note_was_trashed(client, db, 
     }
     keys = list(commands)
     assert recycle(client, "note", ids[1], "1").is_success
+    # Missing analysis rows must not mask an invalid grant.
+    with db.engine.begin() as conn:
+        conn.execute(delete(analyses).where(analyses.c.id.in_([keys[2], keys[5]])))
     commands[keys[2]]["edit_token"] = "过期"
     sql_calls.clear()
     response = post(client, "/ai/organization/apply", operation_id=op, items=commands)
@@ -419,11 +425,13 @@ def test_group_keeps_valid_headers_if_one_reviewed_note_was_trashed(client, db, 
     result = response.json()["data"]["items"]
     assert result[keys[1]] == {"error": "NOTE_DELETED"}
     assert result[keys[2]] == {"error": "EDIT_TOKEN_INVALID"}
+    assert result[keys[5]] == {"error": "STALE_ANALYSIS"}
     assert post(client, "/ai/organization/apply", operation_id=op, items=commands).json()["data"]["items"] == result
     for i in (0, 3, 4):
         assert result[keys[i]]["applied"]
         note = client.get("/api/v1/notes/" + ids[i]).json()["data"]
         assert note["tags"] == ["整理"] and note["markdown"] == "重要正文" * 2000
+    assert sum("ai_requests" in q or "ai_analyses" in q for q in statements) == 1
     assert not any("notes.markdown" in q for q in statements)
 
 
