@@ -8,6 +8,7 @@ import {
   timingError,
 } from "../src/lib/task-time";
 import { moveFields } from "../src/lib/plan-move";
+import { dueToday } from "../src/data/tasks";
 import type { Task } from "../src/data/types";
 const t = (fields: Partial<Task>): Task => ({
   id: "a",
@@ -22,6 +23,22 @@ const t = (fields: Partial<Task>): Task => ({
 });
 const zone = "Asia/Shanghai";
 describe("库日排期", () => {
+  it.each(["", "2026-12-15", "2026-12-16T23:59+08:00", "2026-12-17"])(
+    "今天截止仅在开始日更晚时清空开始，保留原安排 %s",
+    (startAt) => {
+      const task = t({ startAt, period: "day", date: "2026-12-28" });
+      const command = dueToday(task, "2026-12-16");
+      expect(command.task).toBe(task);
+      expect(command).toStrictEqual({
+        type: "task.patch",
+        task,
+        fields: startAt === "2026-12-17"
+          ? { endAt: "2026-12-16", startAt: "" }
+          : { endAt: "2026-12-16" },
+      });
+      expect(task.startAt).toBe(startAt);
+    },
+  );
   it("改期确认区分夏令时切换时的两个本地时间，全天日期不附加时区", () => {
     expect(labelTime("2026-11-01T01:30-04:00")).toBe(
       "2026-11-01 01:30 (UTC-04:00)",

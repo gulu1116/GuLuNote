@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/session";
-import { readTask, type TaskCommand } from "../data/tasks";
+import { dueToday, readTask, type TaskCommand } from "../data/tasks";
 import { sameScope } from "../data/operations";
 import { type Task, today } from "../data/types";
 import {
@@ -440,16 +440,7 @@ export function Actions({
               role="menuitem"
               title="截止日期改为今天"
               disabled={disabled || todayEnd}
-              onClick={() =>
-                void perform({
-                  type: "task.patch",
-                  task: t,
-                  fields: {
-                    endAt: date,
-                    ...(dayOf(t.startAt) > date ? { startAt: "" } : {}),
-                  },
-                })
-              }
+              onClick={() => void perform(dueToday(t, date))}
             >
               今天截止
             </button>

@@ -1,3 +1,4 @@
+import { dayOf } from "../lib/task-time";
 import { indexById } from "../lib/group-by";
 import {
   receiptPath,
@@ -103,6 +104,17 @@ export function readTask(t: any): Task {
       ? links
       : ids.map((note_id) => ({ note_id, is_broken: false, reason: null })),
     noteId: ids[0] || "",
+  };
+}
+
+export function dueToday(task: Task, day: string): TaskCommand {
+  return {
+    type: "task.patch",
+    task,
+    fields: {
+      endAt: day,
+      ...(dayOf(task.startAt) > day ? { startAt: "" } : {}),
+    },
   };
 }
 

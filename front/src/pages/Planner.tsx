@@ -835,7 +835,6 @@ export function Planner() {
       )}
       {editing && (
         <TaskDialog
-          key={taskKey(editing)}
           task={editing}
           onUndo={dialogAction.setUndo}
           onClose={() => {

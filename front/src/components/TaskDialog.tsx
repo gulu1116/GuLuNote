@@ -12,7 +12,9 @@ import {
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TaskSources } from "./TaskSources";
 import {
+  dueToday,
   rememberTaskSource,
+  taskKey,
   taskDiff,
   taskLinks,
   readTask,
@@ -26,38 +28,17 @@ import { type Task, today } from "../data/types";
 import { normalizePlanDate, displayPlanLabel } from "../lib/domain";
 import { ask, askText } from "../lib/confirm";
 import { Modal, ErrorMessage, discardChanges } from "./Primitives";
-export function TaskDialog({
-  task,
-  onClose,
-  onUndo,
-}: {
+type Props = {
   task: Task;
   onClose: () => void;
   onUndo?: (t: Task) => void;
-}) {
-  return (
-    <TaskEditor
-      key={JSON.stringify([
-        task.scope?.library_id,
-        task.scope?.library_epoch,
-        task.id,
-      ])}
-      task={task}
-      onUndo={onUndo}
-      onClose={onClose}
-    />
-  );
+};
+
+export function TaskDialog(props: Props) {
+  return <TaskEditor key={taskKey(props.task)} {...props} />;
 }
 
-function TaskEditor({
-  task,
-  onClose,
-  onUndo,
-}: {
-  task: Task;
-  onClose: () => void;
-  onUndo?: (t: Task) => void;
-}) {
+function TaskEditor({ task, onClose, onUndo }: Props) {
   const { data, runTask, mode, disconnected, accessDenied } = useLibrary();
   useEffect(() => {
     rememberTaskSource("task", task.scope, task.id);
@@ -432,18 +413,7 @@ function TaskEditor({
               disabled={
                 stale || busy || dirty || dayOf(endOf(base)) === currentDay
               }
-              onClick={() =>
-                void submit({
-                  type: "task.patch",
-                  task: base,
-                  fields: {
-                    endAt: currentDay,
-                    ...(dayOf(base.startAt) > currentDay
-                      ? { startAt: "" }
-                      : {}),
-                  },
-                })
-              }
+              onClick={() => void submit(dueToday(base, currentDay))}
             >
               今天
             </button>

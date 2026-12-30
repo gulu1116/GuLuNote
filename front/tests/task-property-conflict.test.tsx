@@ -227,6 +227,22 @@ it("keeps switched objects separate", async () => {
   expect(field(1).value).toBe("remote-n");
 });
 
+it.each([
+  { library_id: "other" },
+  { library_epoch: "new" },
+  { revision: "4" },
+])("opens a new edit session when the selected task changes %o", async (identity) => {
+  await open(0);
+  task = readTask({ ...raw, ...identity, remark: "selected" });
+  lib.data.taskScope = task.scope;
+  lib.data.tasks = [task];
+  await render();
+  expect(button("保存属性")).toBeUndefined();
+  await click("属性");
+  expect(field(0).value).toBe("selected");
+  expect(lib.runTask).not.toHaveBeenCalled();
+});
+
 it("accepts an empty description and nullable properties, but waits for confirmation", async () => {
   await open(0);
   lib.runTask.mockRejectedValueOnce(Error("conflict"));
