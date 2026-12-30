@@ -23,14 +23,18 @@ BOX = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)" + CH
 TEMPLATES = {"模板", "模板示例", "模板示范", "Templates", "Template"}
 
 
+def has_checkboxes(markdown):
+    return "[ ]" in markdown or "[x]" in markdown or "[X]" in markdown
+
+
 def checkboxes(markdown, tokens=None):
-    if "[ ]" not in markdown and "[x]" not in markdown and "[X]" not in markdown:
-        return
+    if tokens is None:
+        if not has_checkboxes(markdown):
+            return
+        tokens = parser.parse(markdown)
     lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     heading = ""
     template_level = 0
-    if tokens is None:
-        tokens = parser.parse(markdown)
     for i, token in enumerate(tokens):
         if token.type != "inline" or not token.map:
             continue
@@ -133,24 +137,28 @@ class Markdown:
             for url in link_urls(token):
                 kind, sep, id = (url or "").partition(":")
                 if sep and kind in {"note", "asset"}:
+                    ids = note_ids if kind == "note" else asset_ids
                     try:
-                        if str(UUID(id)) == id:
-                            (note_ids if kind == "note" else asset_ids).add(id)
+                        if id not in ids and str(UUID(id)) == id:
+                            ids.add(id)
                     except ValueError:
                         pass
         return note_ids, asset_ids
 
+    def _asset_markup(self):
+        # Character references can encode any part of the scheme, including the colon.
+        return "asset" in self.source or "&" in self.source
+
     def document(self, *, with_todos=False):
         if not has_link_markup(self.source):
             return Document(set(), set(), [])
-        notes, assets = self.links
-        todos = list(checkboxes(self.source, self.tokens)) if with_todos else []
-        return Document(notes, assets, todos)
+        notes, assets = self.links if "note" in self.source or self._asset_markup() else (set(), set())
+        boxes = with_todos and has_checkboxes(self.source)
+        return Document(notes, assets, list(checkboxes(self.source, self.tokens)) if boxes else [])
 
     @property
     def assets(self):
-        # Character references can encode the scheme.
-        return self.document().asset_ids if "asset" in self.source or "&" in self.source else set()
+        return self.links[1] if self._asset_markup() and has_link_markup(self.source) else set()
 
 
 def parse(markdown):

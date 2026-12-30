@@ -205,6 +205,30 @@ def test_save_history_delete(client, db):
     assert c.get("/api/v1/notes/" + id).status_code == 410
 
 
+def test_internal_links_and_todos_are_independent_and_share_a_single_parse():
+    from unittest.mock import patch
+    from app.modules.notes.document_parser import Markdown, linked_assets, parser
+
+    nid, aid = uid(), uid()
+    bodies = (
+        ("001 [疑问] <变量> [文](https://example.org/42)", 0, set(), set(), []),
+        ("~~~\n[读](https://example.org)\n~~~", 0, set(), set(), []),
+        ("- [x] 网上读 [文](https://example.org/42)", 1, set(), set(), [True]),
+        (f"> [ ] [见](n&#111;te&#58;{nid})", 1, {nid}, set(), [False]),
+        (f"[文][书]\r\n\r\n[书]: <a&#115;set:{aid}>", 1, set(), {aid}, []),
+        (f"- [X] <note:{nid}> ![图](asset:{aid})", 1, {nid}, {aid}, [True]),
+    )
+    for body, count, notes, attachments, checked in bodies:
+        with patch.object(parser, "parse", wraps=parser.parse) as parsed:
+            text = Markdown(body)
+            assert text.assets == attachments
+            doc = text.document(with_todos=True)
+            assert doc.note_ids == notes and doc.asset_ids == attachments
+            assert [item["checked"] for item in doc.todos] == checked
+            assert parsed.call_count == count
+        assert linked_assets(body) == attachments
+
+
 def test_save_parses_marked_content_once_across_replay(client):
     from unittest.mock import patch
     from app.modules.notes.document_parser import parser
