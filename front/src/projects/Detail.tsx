@@ -2,7 +2,7 @@ import { preventComposingEnter } from "../lib/keyboard";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
-import { ask as askConfirm, discard } from "../lib/confirm";
+import { ask as askConfirm, discard, confirmDanger } from "../lib/confirm";
 import { capabilities } from "../data/session";
 import { exportServer } from "../data/exports";
 import {
@@ -392,13 +392,10 @@ export function Detail({
                 className="text-button"
                 onClick={async () => {
                   if (
-                    await askConfirm({
-                      title: "撤销升级",
-                      message:
-                        "恢复原任务并移除这个项目。项目有后续修改时会阻止撤销。",
-                      confirm: "撤销升级",
-                      danger: true,
-                    })
+                    await confirmDanger(
+                      "撤销升级",
+                      "恢复原任务并移除这个项目。项目有后续修改时会阻止撤销。",
+                    )
                   )
                     run({ action: "undo", id }, () =>
                       go(href("task", origin.task_id)),

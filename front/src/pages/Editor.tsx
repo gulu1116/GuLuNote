@@ -46,7 +46,7 @@ import { patchNote, previewRestore, resolveCreated } from "../data/commands";
 import { useBlocker, useLocation } from "react-router-dom";
 import { uid } from "../data/types";
 import { copyText } from "../lib/clipboard";
-import { ask } from "../lib/confirm";
+import { ask, confirmDanger } from "../lib/confirm";
 import {
   prepareLeave,
   inputGuard,
@@ -1001,12 +1001,7 @@ function NoteEditor({
     const active = session.current,
       version = seq.current;
     if (
-      !(await ask({
-        title: "处理本机草稿",
-        message: "确认处理本机草稿并采用所选内容？",
-        confirm: "采用所选内容",
-        danger: true,
-      }))
+      !(await confirmDanger("处理本机草稿", "确认处理本机草稿并采用所选内容？", "采用所选内容"))
     )
       return;
     if (session.current !== active || version !== seq.current)

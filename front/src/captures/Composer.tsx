@@ -1,6 +1,6 @@
 import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
-import { ask } from "../lib/confirm";
+import { confirmDanger } from "../lib/confirm";
 import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
@@ -398,12 +398,10 @@ export function Composer({
                     aria-label={"移除 " + f.file.name}
                     onClick={async () => {
                       if (
-                        await ask({
-                          title: "移除附件",
-                          message: "取消上传并移除「" + f.file.name + "」？",
-                          confirm: "移除附件",
-                          danger: true,
-                        })
+                        await confirmDanger(
+                          "移除附件",
+                          "取消上传并移除「" + f.file.name + "」？",
+                        )
                       )
                         void removePendingFile(row, f)
                           .then(() => {

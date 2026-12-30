@@ -1,5 +1,5 @@
 import { receiptPath } from "./operations";
-import { ask } from "../lib/confirm";
+import { ask, confirmDanger } from "../lib/confirm";
 import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
 import { api, connect } from "./session";
@@ -297,10 +297,9 @@ export async function saveSettings(
     }
     if (
       impact.confirmed.includes("history") &&
-      !(await ask({
-        title: "清理历史版本",
-        message:
-          "将永久清理 " +
+      !(await confirmDanger(
+        "清理历史版本",
+        "将永久清理 " +
           history.flatMap((v) => v.remove).length +
           " 个历史版本，保护 " +
           history.flatMap((v) => v.protected).length +
@@ -309,19 +308,13 @@ export async function saveSettings(
               input.historyLimit +
               " 不变。断连设备可能仍有输入，可先从同步与草稿导出。确认清理？"
             : " 个。确认调整上限？"),
-        confirm: "确认清理",
-        danger: true,
-      }))
+        "确认清理",
+      ))
     )
       return cancel();
     if (
       impact.confirmed.includes("expiry") &&
-      !(await ask({
-        title: "确认保留天数",
-        message: "到期后将永久删除回收组，无法撤销。确认保留天数？",
-        confirm: "确认保留天数",
-        danger: true,
-      }))
+      !(await confirmDanger("确认保留天数", "到期后将永久删除回收组，无法撤销。确认保留天数？"))
     )
       return cancel();
     checkPreview();

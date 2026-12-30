@@ -2,7 +2,7 @@ import { observeResult } from "../lib/observe";
 import { entryOption } from "./options";
 import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
-import { ask } from "../lib/confirm";
+import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -142,12 +142,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
   };
   async function remove() {
     if (
-      !(await ask({
-        title: "删除合集",
-        message: "删除这个合集？原笔记会保留。",
-        confirm: "删除合集",
-        danger: true,
-      }))
+      !(await confirmDanger("删除合集", "删除这个合集？原笔记会保留。"))
     )
       return;
     return submit(

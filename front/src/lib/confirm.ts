@@ -33,7 +33,14 @@ export async function askText(request: TextRequest) {
     : window.prompt(request.input.label);
   return typeof result === "string" ? result.trim() : null;
 }
-export function discard(message: string, confirm = "放弃更改") {
+export function confirmDanger(title: string, message: string, confirm = title) {
+  return ask({ title, message, confirm, danger: true });
+}
+
+export function discard(
+  message = "有尚未保存的更改，关闭后不会保留。",
+  confirm = "放弃更改",
+) {
   return ask({
     title: confirm,
     message,

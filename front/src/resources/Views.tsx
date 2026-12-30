@@ -8,7 +8,7 @@ import { api, write } from "../data/session";
 import { useLibrary } from "../data/context";
 import { readTask } from "../data/tasks";
 import { expected } from "../captures/client";
-import { ask, askText } from "../lib/confirm";
+import { ask, askText, confirmDanger } from "../lib/confirm";
 import { Empty, Icon } from "../components/Primitives";
 import {
   type Controls,
@@ -292,12 +292,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
                   title="删除视图"
                   onClick={async () => {
                     if (
-                      await ask({
-                        title: "删除视图",
-                        message: "只删除这个保存的视图，其中的资料都会保留。",
-                        confirm: "删除视图",
-                        danger: true,
-                      })
+                      await confirmDanger("删除视图", "只删除这个保存的视图，其中的资料都会保留。")
                     )
                       void c
                         .save("views/" + id + "/delete", {
@@ -638,12 +633,7 @@ export function Favorites({ c }: { c: Controls }) {
               className="text-button"
               onClick={async () => {
                 if (
-                  await ask({
-                    title: "删除收藏组",
-                    message: "组内的收藏会移回未分组，不会被删除。",
-                    confirm: "删除组",
-                    danger: true,
-                  })
+                  await confirmDanger("删除收藏组", "组内的收藏会移回未分组，不会被删除。", "删除组")
                 )
                   void c
                     .save("groups/" + g.id + "/delete", {

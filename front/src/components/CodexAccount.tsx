@@ -1,5 +1,5 @@
 import { selectOption } from "./options";
-import { ask } from "../lib/confirm";
+import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { observeResult, pollStatus } from "../lib/observe";
 import { copyText } from "../lib/clipboard";
@@ -100,12 +100,7 @@ export function CodexAccount({
     if (
       !provider ||
       (action === "logout" &&
-        !(await ask({
-          title: "退出 Codex",
-          message: "退出此账号？仅影响 GuLuNote。",
-          confirm: "退出账号",
-          danger: true,
-        })))
+        !(await confirmDanger("退出 Codex", "退出此账号？仅影响 GuLuNote。", "退出账号")))
     )
       return;
     void act(async () => {

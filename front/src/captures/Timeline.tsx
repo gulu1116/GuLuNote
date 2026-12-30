@@ -9,7 +9,7 @@ import { calendarLabel, dayQuery } from "./calendar";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, CardIcon, Icon, Modal } from "../components/Primitives";
-import { ask as askConfirm } from "../lib/confirm";
+import { ask as askConfirm, confirmDanger } from "../lib/confirm";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, write } from "../data/session";
 import { ensureServerNote } from "../data/server";
@@ -430,12 +430,10 @@ export function CaptureEntry({
                   onClick={async () => {
                     if (
                       !prefs.confirmTrash ||
-                      (await askConfirm({
-                        title: "移入回收站",
-                        message: "这条速记会移入速记回收站，可以在那里恢复。",
-                        confirm: "移入回收站",
-                        danger: true,
-                      }))
+                      (await confirmDanger(
+                        "移入回收站",
+                        "这条速记会移入速记回收站，可以在那里恢复。",
+                      ))
                     )
                       void change("/trash");
                   }}

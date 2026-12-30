@@ -12,7 +12,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { Inspector } from "../components/Inspector";
-import { ask, discard } from "../lib/confirm";
+import { discard, confirmDanger } from "../lib/confirm";
 import { ErrorMessage } from "../components/Primitives";
 import { api, libraryScope } from "../data/session";
 import { ensureServerNote } from "../data/server";
@@ -425,13 +425,10 @@ export function WritingPanel({
                       disabled={busy}
                       onClick={async () => {
                         if (
-                          await ask({
-                            title: "替换原文",
-                            message:
-                              "原文：" + x.original + "\n替换为：" + x.body,
-                            confirm: "替换原文",
-                            danger: true,
-                          })
+                          await confirmDanger(
+                            "替换原文",
+                            "原文：" + x.original + "\n替换为：" + x.body,
+                          )
                         )
                           void commit("replace", { offset: x.offset }, x);
                       }}
@@ -444,15 +441,12 @@ export function WritingPanel({
                     disabled={busy}
                     onClick={async () => {
                       if (
-                        await ask({
-                          title: "删除草稿",
-                          message:
-                            "「" +
+                        await confirmDanger(
+                          "删除草稿",
+                          "「" +
                             (x.title || "未命名草稿") +
                             "」删除后无法恢复。",
-                          confirm: "删除草稿",
-                          danger: true,
-                        })
+                        )
                       )
                         void commit("delete", {}, x);
                     }}

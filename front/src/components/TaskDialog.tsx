@@ -25,8 +25,8 @@ import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";
 import { planDate } from "../lib/plan-date";
 import { displayPlanLabel } from "../lib/domain";
-import { ask, askText } from "../lib/confirm";
-import { Modal, ErrorMessage, discardChanges } from "./Primitives";
+import { ask, askText, confirmDanger, discard } from "../lib/confirm";
+import { Modal, ErrorMessage } from "./Primitives";
 type Props = {
   task: Task;
   onClose: () => void;
@@ -221,7 +221,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
       onClose={() => {
         if (busy) return;
         if (!dirty) onClose();
-        else void ask(discardChanges).then((discard) => discard && onClose());
+        else void discard().then((ok) => ok && onClose());
       }}
       footer={
         <>
@@ -508,12 +508,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
             disabled={stale || dirty}
             onClick={async () => {
               if (
-                await ask({
-                  title: "移到回收站",
-                  message: "事项会移到回收站并保留全部关联，可以在回收站恢复。",
-                  confirm: "移到回收站",
-                  danger: true,
-                })
+                await confirmDanger("移到回收站", "事项会移到回收站并保留全部关联，可以在回收站恢复。")
               )
                 void submit({
                   type: "task.transition",

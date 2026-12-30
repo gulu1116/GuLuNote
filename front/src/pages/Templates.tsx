@@ -1,5 +1,5 @@
 import { titleOption } from "../components/options";
-import { ask } from "../lib/confirm";
+import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, capabilities } from "../data/session";
@@ -165,12 +165,7 @@ export default function Templates() {
     if (!t || !board || busy || (target && !note)) return;
     if (
       replace &&
-      !(await ask({
-        title: "替换正文",
-        message: "替换前会保存可恢复的原稿。确认使用模板替换正文？",
-        confirm: "替换正文",
-        danger: true,
-      }))
+      !(await confirmDanger("替换正文", "替换前会保存可恢复的原稿。确认使用模板替换正文？"))
     )
       return;
     lock(true);

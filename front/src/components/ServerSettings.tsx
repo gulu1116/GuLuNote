@@ -12,7 +12,7 @@ import {
   providerReady,
   aiPhase,
 } from "../lib/providers";
-import { ask, discard } from "../lib/confirm";
+import { discard, confirmDanger } from "../lib/confirm";
 const empty = {
   id: "",
   name: "API 服务",
@@ -286,15 +286,12 @@ export function ProviderSettings({
               className="danger"
               onClick={async () => {
                 if (
-                  await ask({
-                    title: "清除密钥",
-                    message:
-                      "清除「" +
+                  await confirmDanger(
+                    "清除密钥",
+                    "清除「" +
                       p.display_name +
                       "」的 API Key？之后需要重新填写。",
-                    confirm: "清除密钥",
-                    danger: true,
-                  })
+                  )
                 )
                   void act(async () => {
                     await write(`/providers/${p.id}/credentials`, {
@@ -312,12 +309,11 @@ export function ProviderSettings({
             className="danger"
             onClick={async () => {
               if (
-                await ask({
-                  title: "删除服务配置",
-                  message: "删除「" + p.display_name + "」？相关请求会停止。",
-                  confirm: "删除配置",
-                  danger: true,
-                })
+                await confirmDanger(
+                  "删除服务配置",
+                  "删除「" + p.display_name + "」？相关请求会停止。",
+                  "删除配置",
+                )
               )
                 void act(async () => {
                   await write(`/providers/${p.id}/delete`, {
@@ -547,24 +543,23 @@ export function ProviderSettings({
             onSubmit={(e) => {
               e.preventDefault();
               void act(async () => {
-                const old = items.find((p) => p.id === form.id);
                 const secret = form.key.trim();
                 if (form.key && !/^[!-~]+$/.test(secret))
                   throw Error("请仅粘贴 API Key，不要包含空格、前缀或换行。");
                 const p = await write(
-                  old ? `/providers/${old.id}` : "/providers",
+                  original ? `/providers/${original.id}` : "/providers",
                   {
                     display_name: form.name.trim() || "API 服务",
                     kind: form.kind,
                     endpoint: form.kind === "codex" ? "" : form.endpoint.trim(),
                     model: form.model.trim(),
                     parameters: {
-                      ...old?.parameters_json,
+                      ...original?.parameters_json,
                       agent_mode: form.agent,
                     },
-                    ...(old ? { expected_revision: old.revision } : {}),
+                    ...(original ? { expected_revision: original.revision } : {}),
                   },
-                  old ? "PUT" : "POST",
+                  original ? "PUT" : "POST",
                 );
                 setForm({ ...form, id: p.id });
                 if (secret)

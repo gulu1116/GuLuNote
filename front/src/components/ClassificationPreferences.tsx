@@ -1,5 +1,5 @@
 import { useSubmission } from "../hooks/submission";
-import { ask } from "../lib/confirm";
+import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { api, write, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
@@ -111,12 +111,11 @@ export function ClassificationPreferences() {
               disabled={busy}
               onClick={async () => {
                 if (
-                  await ask({
-                    title: "删除分类偏好",
-                    message: "删除关键词「" + p.keyword + "」的分类偏好？",
-                    confirm: "删除偏好",
-                    danger: true,
-                  })
+                  await confirmDanger(
+                    "删除分类偏好",
+                    "删除关键词「" + p.keyword + "」的分类偏好？",
+                    "删除偏好",
+                  )
                 )
                   void act(
                     () => write(`${preferencesPath}/${p.id}/delete`),

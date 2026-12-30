@@ -8,16 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ask, type ConfirmRequest } from "../lib/confirm";
+import { discard } from "../lib/confirm";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
-
-export const discardChanges: ConfirmRequest = {
-  title: "放弃更改",
-  message: "有尚未保存的更改，关闭后不会保留。",
-  confirm: "放弃更改",
-  cancel: "继续编辑",
-  danger: true,
-};
 
 const paths: Record<string, string> = {
   timer:
@@ -324,10 +316,10 @@ export function Modal({
     if (confirmDiscard && dirty.current) {
       if (asking.current) return;
       asking.current = true;
-      const discard = await ask(discardChanges).finally(() => {
+      const confirmed = await discard().finally(() => {
         asking.current = false;
       });
-      if (!discard) return;
+      if (!confirmed) return;
     }
     onClose();
   };
