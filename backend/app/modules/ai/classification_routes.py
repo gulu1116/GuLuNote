@@ -1,4 +1,4 @@
-"""Classification policy shared by model output, manual previews and preferences."""
+"""Persist classification drafts and confirmed preferences."""
 
 from fastapi import Request
 from pydantic import Field
@@ -6,40 +6,14 @@ from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.http import response, write_command
-from app.modules.catalog import service as catalog
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
+from .organization import destination
 from .schema import (
     organization_drafts as drafts,
     classification_preferences as preferences,
     requests,
 )
-
-
-def destination(tx, id):
-    folder = catalog.location(tx, id)
-    require(
-        folder.code in {"work", "study", "life"},
-        "INVALID_INPUT",
-        "归类目标请选择工作、学习或生活目录",
-        422,
-    )
-    return folder
-
-
-def validate_output(result, context):
-    allowed = {f["folder_id"]: f for f in context}
-    result["folder_candidates"] = [
-        f
-        for f in result["folder_candidates"]
-        if f["folder_id"] in allowed and len(allowed[f["folder_id"]]["path"]) > 1
-    ][:3]
-    result["new_folder_proposals"] = [
-        p
-        for p in result.get("new_folder_proposals", [])
-        if p["parent_id"] in allowed and len(p["segments"]) <= 3
-    ][:3]
-    result["format_version"] = 2
 
 
 class Draft(Expected):

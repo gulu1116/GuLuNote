@@ -73,12 +73,12 @@ class ApplyGroup(Command):
 
 
 def register(app):
-    from . import auth_routes, connections, classification, material_routes
+    from . import auth_routes, connections, classification_routes, material_routes
 
     material_routes.register(app)
     auth_routes.register(app)
     connections.register(app)
-    classification.register(app)
+    classification_routes.register(app)
     db = app.state.db
 
     @app.get("/api/v1/providers")

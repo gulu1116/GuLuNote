@@ -11,6 +11,7 @@ from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.modules.catalog.service import folder
 from . import configuration
+from .organization import destination
 from .schema import rules
 from . import automation, rule_access
 
@@ -120,8 +121,6 @@ def register(app):
                     "自动移动需要明确的关键词和不同的目标目录",
                     422,
                 )
-                from .classification import destination
-
                 if not pausing:
                     destination(tx, cmd.target_folder_id)
             else:

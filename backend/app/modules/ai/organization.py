@@ -59,8 +59,18 @@ def _named_tags(tx, cmd, known):
     return {name: known.get(name) or editing.tag_id(tx, name) for name in dict.fromkeys(cmd.tag_names)}
 
 
+def destination(tx, id):
+    folder = location(tx, id)
+    require(
+        folder.code in {"work", "study", "life"},
+        "INVALID_INPUT",
+        "归类目标请选择工作、学习或生活目录",
+        422,
+    )
+    return folder
+
+
 def _target(tx, a, cmd):
-    from .classification import destination
     if not cmd.new_folder_proposal:
         return destination(tx, cmd.folder_id) if cmd.folder_id else None, []
     parent = destination(tx, cmd.folder_id or cmd.new_folder_proposal.get("parent_id"))

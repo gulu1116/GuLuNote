@@ -95,7 +95,7 @@ def split_document(text, max_parts=MAX_PARTS):
     return parts or [""], start
 
 
-def validate_analysis(result, evidence, folders):
+def _validate_analysis(result, evidence, allowed_folders):
     """The same strict contract is checked before aggregation and before publication."""
     from . import actions
 
@@ -140,7 +140,6 @@ def validate_analysis(result, evidence, folders):
         "新建目录建议格式不符",
         422,
     )
-    allowed_folders = {f["folder_id"] for f in folders}
     require(
         all(f["folder_id"] in allowed_folders for f in result["folder_candidates"])
         and all(p["parent_id"] in allowed_folders for p in proposals),
@@ -148,6 +147,18 @@ def validate_analysis(result, evidence, folders):
         "模型建议了未提供的目录",
         422,
     )
+
+
+def finalize_analysis(result, evidence, folders):
+    allowed = {f["folder_id"]: f for f in folders}
+    _validate_analysis(result, evidence, allowed)
+    result["folder_candidates"] = [
+        f for f in result["folder_candidates"] if len(allowed[f["folder_id"]]["path"]) > 1
+    ][:3]
+    result["new_folder_proposals"] = [
+        p for p in result.get("new_folder_proposals", []) if len(p["segments"]) <= 3
+    ][:3]
+    result["format_version"] = 2
 
 
 def part_messages(messages, part, index, total):
@@ -161,6 +172,7 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_fo
     payload = json.loads(messages[-1]["content"])
     evidence = payload["evidence"][0]
     parts, covered = split_document(evidence["excerpt"], max_parts)
+    allowed = {f["folder_id"] for f in payload.get("folders", [])}
     outputs = []
     retries = 0
 
@@ -170,7 +182,7 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_fo
             try:
                 # Distinct dispatch identities preserve at-most-once calls per attempt.
                 result = generate(current_messages, step * 2 + attempt)
-                validate_analysis(result, current_evidence, payload.get("folders", []))
+                _validate_analysis(result, current_evidence, allowed)
                 return result
             except Problem as exc:
                 if exc.code != "PROVIDER_FORMAT" or attempt or not retry_format:
@@ -216,7 +228,6 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_fo
         )
     else:
         result = outputs[0]
-    require(isinstance(result, dict), "PROVIDER_FORMAT", "分析格式不符合要求", 422)
     return {
         **result,
         "format_retries": retries,

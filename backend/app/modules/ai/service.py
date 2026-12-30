@@ -8,7 +8,7 @@ from app.modules import features
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
-from .analysis_context import analyze_parts, MAX_PARTS
+from .analysis_context import analyze_parts, finalize_analysis, MAX_PARTS
 from .configuration import provider
 from .schema import requests, analyses, events
 from .submission import persist
@@ -241,10 +241,7 @@ def run(db, job):
                 result.clear()
                 result.update(answer=empty or reason, citations=[], no_evidence=True)
         else:
-            from .analysis_context import validate_analysis
-            validate_analysis(result, current_evidence, initial.folders)
-            from .classification import validate_output
-            validate_output(result, initial.folders)
+            finalize_analysis(result, current_evidence, initial.folders)
             tx.conn.execute(
                 update(analyses)
                 .where(analyses.c.id == rid)
