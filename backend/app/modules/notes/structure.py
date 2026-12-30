@@ -70,7 +70,7 @@ def history(tx, row):
 
 def undo(tx, note, cmd):
     nid = note["id"]
-    row = editing.describe(tx, note)
+    row, view = editing.describe(tx, note)
     check(cmd, row, cmd.expected_revision)
     change, delta = next(((item, delta) for item, delta in history(tx, row)
                           if item["event_id"] == cmd.event_id and item["field"] == cmd.field), (None, None))
@@ -79,27 +79,27 @@ def undo(tx, note, cmd):
     link = {k: change[k] for k in ("event_id","operation_id","batch_id")}
     if field == "archived":
         lifecycle.archive(tx, row, before, undo_of=link)
-    elif field in ("is_favorite", "is_pinned"):
-        editing.flag(tx, row, field, before)
-        revision = int(row["revision"])
-        tx.event("note", nid, "metadata", revision, revision+1,
-                 delta={field:[row[field], before], "undo_of":link})
+        return editing.detail(tx, nid)
+    if field in ("is_favorite", "is_pinned"):
+        updated = editing.flag(tx, row, field, before)
+        revision = updated["revision"]
+        event_id = tx.event("note", nid, "metadata", revision - 1, revision,
+                            delta={field: [row[field], before], "undo_of": link})
+        return view(updated, event_id)
+    values = {}
+    manual = None
+    if field == "title" or field in NOTE_FIELDS:
+        values[field] = before
+    elif field == "folder_id":
+        manual = delta.get("manual_folder", [row["manual_folder"]])[0]
+        values.update(target_folder_id=before, expected_tree_revision=cmd.expected_tree_revision)
     else:
-        values = {}
-        manual = None
-        if field == "title" or field in NOTE_FIELDS:
-            values[field] = before
-        elif field == "folder_id":
-            manual = delta.get("manual_folder", [row["manual_folder"]])[0]
-            values.update(target_folder_id=before, expected_tree_revision=cmd.expected_tree_revision)
-        else:
-            values.update(add_tag_ids=sorted(set(before)-set(row["tag_ids"])),
-                          remove_tag_ids=sorted(set(row["tag_ids"])-set(before)))
-        # 只允许恢复原事件中记录的未知旧码，外部输入仍须通过白名单。
-        patch = Metadata(**cmd.model_dump(exclude={"field","event_id","expected_tree_revision"}))
-        patch = patch.model_copy(update=values)
-        return editing.patch(tx, row, patch, undo_of=link, manual=manual)
-    return editing.detail(tx, nid)
+        values.update(add_tag_ids=sorted(set(before)-set(row["tag_ids"])),
+                      remove_tag_ids=sorted(set(row["tag_ids"])-set(before)))
+    # 只允许恢复原事件中记录的未知旧码，外部输入仍须通过白名单。
+    patch = Metadata(**cmd.model_dump(exclude={"field","event_id","expected_tree_revision"}))
+    patch = patch.model_copy(update=values)
+    return editing.patch(tx, row, view, patch, undo_of=link, manual=manual)
 
 
 def register(app, write):
@@ -110,7 +110,7 @@ def register(app, write):
         with db.snapshot() as conn:
             library = db.identity(conn)
             tx = SignedSnapshot(db, conn, library)
-            row = editing.describe(tx, service.get(conn, tx.lid, id, body=False), with_event=False)
+            row, _ = editing.describe(tx, service.get(conn, tx.lid, id, body=False))
             return response(request, dict(items=[item for item, _ in history(tx, row)],
                                          revision=row["revision"], library_epoch=tx.epoch,
                                          tree_revision=row["tree_revision"], library_id=tx.lid))

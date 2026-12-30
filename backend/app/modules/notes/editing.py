@@ -15,22 +15,27 @@ from app.modules.properties import NOTE_FIELDS
 from . import service, tag_changes
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
-from .proofs import edit_view, note_proof, note_signer
+from .proofs import edit_view, note_signer
 from .schema import notes
 
 
-def detail(tx, nid):
-    return describe(tx, service.get(tx.conn, tx.lid, nid))
+def describe(tx, note):
+    """Reuse this view for a new revision only while its tag links stay unchanged."""
+    view = edit_view(tx, note["id"])
+    return view(service.public(note)), view
 
 
-def describe(tx, note, *, with_event=True):
-    row = edit_view(tx, note["id"])(service.public(note))
-    if with_event:
-        row["event_id"] = tx.conn.scalar(select(events.c.id).where(
-            events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-            events.c.entity_type == "note", events.c.entity_id == note["id"],
-            events.c.after_revision == int(row["revision"])))
+def _with_event(tx, row):
+    row["event_id"] = tx.conn.scalar(select(events.c.id).where(
+        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
+        events.c.entity_type == "note", events.c.entity_id == row["id"],
+        events.c.after_revision == int(row["revision"])))
     return row
+
+
+def detail(tx, nid):
+    row, _ = describe(tx, service.get(tx.conn, tx.lid, nid))
+    return _with_event(tx, row)
 
 
 def check_tree(tx, revision):
@@ -65,14 +70,16 @@ def flag(tx, note, field, value):
     return revise(tx, note, {field: value})
 
 
-def patch(tx, original, cmd, *, undo_of=None, manual=True):
+def patch(tx, original, view, cmd, *, undo_of=None, manual=True):
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
     require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
+    add -= before
     tag_changes.validate(tx, add, "Missing tags")
     if cmd.new_tag_names:
-        add.update(tag_changes.resolve(tx, cmd.new_tag_names).values())
-        require(not add & remove, "INVALID_INPUT", "Overlapping tags", 422)
+        named = set(tag_changes.resolve(tx, cmd.new_tag_names).values())
+        require(not named & remove, "INVALID_INPUT", "Overlapping tags", 422)
+        add.update(named - before)
     values = {k: getattr(cmd, k) for k in NOTE_FIELDS if k in cmd.model_fields_set}
     if cmd.title is not None:
         values["title"] = cmd.title.strip() or "未命名笔记"
@@ -81,14 +88,12 @@ def patch(tx, original, cmd, *, undo_of=None, manual=True):
         undo_move = move_values(location(tx, cmd.target_folder_id), manual=manual, undo=original) if undo_of else None
         check_tree(tx, cmd.expected_tree_revision)
         values.update(undo_move or move_values(location(tx, cmd.target_folder_id)))
-    changes = amend(tx, original, values, add - before, remove, undo_of=undo_of)
+    changes = amend(tx, original, values, add, remove, undo_of=undo_of)
     if not changes:
-        return original
-    result = {**original, **changes}
+        return _with_event(tx, original)
     if "tag_ids" in changes:
-        return edit_view(tx, result["id"])(result, changes["event_id"])
-    result.update(note_proof(tx, result))
-    return result
+        view = edit_view(tx, original["id"])
+    return view({**original, **changes}, changes["event_id"])
 
 
 def updated_tags(original, add, remove):

@@ -348,9 +348,9 @@ def register(app):
     @app.patch("/api/v1/notes/{id}/metadata")
     def metadata(id: str, cmd: Metadata, request: Request):
         def action(tx, note):
-            row = editing.describe(tx, note)
+            row, view = editing.describe(tx, note)
             check(cmd, row, cmd.expected_revision)
-            return editing.patch(tx, row, cmd)
+            return editing.patch(tx, row, view, cmd)
 
         return write_note(request, cmd, id, action)
 

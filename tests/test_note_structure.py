@@ -9,6 +9,49 @@ from library_state import snapshot
 from note_commands import linked_task as create
 
 
+def test_metadata_and_undo_only_read_a_new_tag_view_if_links_change(client, db, sql_calls):
+    from api_client import data
+    from app.modules.catalog.schema import note_tags
+
+    note = data(post(client, "/notes", title="原文", markdown="正文"))
+    path = "/api/v1/notes/" + note["id"]
+    tag = data(post(client, "/tags", name="已有"))["id"]
+    # One library link has no display tag. The visible tag has a different link owner.
+    with db.engine.begin() as conn:
+        conn.execute(note_tags.insert(), [
+            dict(note_id=note["id"], library_id=note["library_id"], tag_id=uid()),
+            dict(note_id=note["id"], library_id=uid(), tag_id=tag),
+        ])
+    original = data(client.get(path))
+    assert original["tags"] == ["已有"] and original["edit_token"] != note["edit_token"]
+    reads = []
+
+    def write(current, undo=False, **changes):
+        payload = command(current, **changes)
+        send = client.post if undo else client.patch
+        url = path + ("/structure/undo" if undo else "/metadata")
+        sql_calls.clear()
+        result = data(send(url, json=payload))
+        reads.append(tuple(sum(q.startswith("SELECT") and table in q for q in sql_calls)
+                           for table in ("FROM note_tags", "FROM tags", "FROM business_events")))
+        assert data(send(url, json=payload)) == result == data(client.get(path))
+        return result
+
+    unchanged = write(original, add_tag_ids=[tag, tag], title="原文")
+    assert unchanged == original and unchanged["event_id"]
+    changed = write(original, title="新标题", add_tag_ids=[tag])
+    assert changed["revision"] == "2" and changed["event_id"] != original["event_id"]
+    undone = write(changed, True, event_id=changed["event_id"], field="title",
+                   expected_tree_revision=changed["tree_revision"])
+    assert undone["title"] == "原文" and undone["revision"] == "3"
+    new = write(undone, new_tag_names=["第二个"])
+    assert set(new["tags"]) == {"已有", "第二个"}
+    restored = write(new, True, event_id=new["event_id"], field="tag_ids",
+                     expected_tree_revision=new["tree_revision"])
+    assert restored["tag_ids"] == original["tag_ids"] and restored["revision"] == "5"
+    assert reads == [(1, 0, 1), (1, 0, 0), (1, 0, 1), (2, 1, 0), (2, 0, 1)]
+
+
 def test_structure(client, db, sql_calls):
     boot = client.get("/api/v1/bootstrap").json()["data"]
     client.headers["x-csrf-token"] = boot["csrf_token"]
@@ -63,7 +106,13 @@ def test_structure(client, db, sql_calls):
         assert not any("notes.markdown" in sql for sql in sql_calls)
         row = client.get(path).json()["data"]
         assert row[field]
-        result = client.post(url,json=undo(history()[0])).json()["data"]
+        revert = undo(history()[0])
+        sql_calls.clear()
+        result = client.post(url, json=revert).json()["data"]
+        if flag != "archive":
+            assert sum("FROM note_tags" in q for q in sql_calls) == 1
+            assert sum("FROM business_events" in q for q in sql_calls) == 1
+        assert result == client.get(path).json()["data"]
         assert not result[field] and result["title"] == "A"
     row = client.get(path).json()["data"]
     destination = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "inbox")
