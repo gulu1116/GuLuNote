@@ -51,6 +51,27 @@ def test_export_checks_visible_notes_in_one_read_and_reports_first_failure(clien
             assert err.value.code == ("NOTE_DELETED" if status == 410 else "NOT_FOUND")
 
 
+def test_export_checks_all_requested_folders_together_before_reading_notes(client, db, sql_calls):
+    root = data(client.get("/api/v1/sections"))["items"][0]["root_folder_id"]
+    first, second = [data(post(client, "/folders", parent_id=root, name=str(i)))["id"] for i in range(2)]
+    child = data(post(client, "/folders", parent_id=second, name="child"))["id"]
+    visible = data(post(client, "/notes", folder_id=first, title="visible"))
+    nested = data(post(client, "/notes", folder_id=child, title="nested"))
+    sql_calls.clear()
+    result = data(post(client, "/exports", kind="folder_zip", target_ids=[first + " ", child, second, child]))
+    with db.engine.connect() as conn:
+        snapshot = conn.scalar(select(transfers.c.payload_json).where(transfers.c.id == result["transfer_id"]))
+    assert {n["id"]: n["path"][-1] for n in snapshot["notes"]} == {visible["id"]: "0", nested["id"]: "child"}
+    checks = [q for q in sql_calls if "FROM folders" in q and " AS blocked" in q and "FROM notes" not in q]
+    assert len(checks) == 1
+    assert recycle(client, "folder", second, "1").status_code == 200
+    for target, status in [(child, 410), (uid(), 404)]:
+        rejected = post(client, "/exports", kind="folder_zip", target_ids=[first, target])
+        assert rejected.status_code == status
+    with db.engine.connect() as conn:
+        assert list(conn.scalars(select(transfers.c.id))) == [result["transfer_id"]]
+
+
 def test_folder_roundtrip_is_relative_and_ignores_trash(client, db, tmp_path):
     c = client
     root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]

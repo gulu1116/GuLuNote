@@ -105,17 +105,24 @@ _PATH_PARTS = (
 )
 
 
+def visible_folders(c, lid, ids, *, skip=False):
+    """Check the caller's ordered keys against one snapshot, including hidden ancestors."""
+    ids = dict.fromkeys(ids)
+    if not ids:
+        return ids
+    blocked = dict(c.execute(_PATH_STATUS, {"lid": lid, "ids": list(ids)}).all())
+    if skip:
+        return {fid: None for fid in ids if not blocked.get(id_key(fid), True)}
+    for fid in ids:
+        key = id_key(fid)
+        require_folder(key in blocked, blocked.get(key))
+    return ids
+
+
 def paths_for(c, lid, ids, *, unavailable: Literal["keep", "skip", "raise"] = "keep"):
     """Default to the caller's snapshot. Otherwise omit hidden folders or fail in caller order."""
-    requested = dict.fromkeys(ids)
-    if requested and unavailable != "keep":
-        blocked = dict(c.execute(_PATH_STATUS, {"lid": lid, "ids": list(requested)}).all())
-        if unavailable == "skip":
-            requested = {fid: None for fid in requested if not blocked.get(id_key(fid), True)}
-        else:
-            for fid in requested:
-                key = id_key(fid)
-                require_folder(key in blocked, blocked.get(key))
+    requested = (dict.fromkeys(ids) if unavailable == "keep"
+                 else visible_folders(c, lid, ids, skip=unavailable == "skip"))
     if requested:
         paths = defaultdict(list)
         for fid, id, name in c.execute(_PATH_PARTS, {"lid": lid, "ids": list(requested)}):

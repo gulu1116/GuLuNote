@@ -13,7 +13,7 @@ from app.infrastructure.schema import alembic_version, id_key
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
-from app.modules.catalog.queries import paths_for, folder
+from app.modules.catalog.queries import paths_for, visible_folders
 from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets, refs
 from app.modules.assets.jobs import enqueue_assets
@@ -41,8 +41,7 @@ def create_export(tx, cmd, db=None):
         ids = set(project["notes"])
     base_depth = 0
     if cmd.kind == "folder_zip":
-        for fid in ids:
-            folder(tx.conn, tx.lid, fid)
+        visible_folders(tx.conn, tx.lid, ids)
         if len(ids) == 1:
             fid = next(iter(ids))
             base_depth = len(paths_for(tx.conn, tx.lid, ids)[fid])
