@@ -1,8 +1,8 @@
 import { secondaryButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useSubmission } from "../hooks/submission";
-import { api, write } from "../data/session";
+import { api, recoveryScope, write } from "../data/session";
 import { type Asset } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ErrorMessage } from "./Primitives";
@@ -91,31 +91,54 @@ export function PdfSources({
     return first;
   }, [assets]);
   const key = pdfs.map((a) => a.id).join(",");
-  const read = () => api(`/ai/documents?asset_ids=${key}`);
   const [items, setItems] = useState<Document[]>([]);
   const { busy, active: reading, error, setError, submit } = useSubmission();
   const polling = items.some((d) => processing.has(d.state));
+  const access = recoveryScope();
+  const scope = useMemo(
+    () => ({ key, access, active: false, issued: 0, shown: 0 }),
+    [key, access],
+  );
+  useLayoutEffect(() => {
+    setItems((old) => (old.length ? [] : old));
+  }, [access]);
+  useLayoutEffect(() => {
+    scope.active = true;
+    setError("");
+    return () => {
+      scope.active = false;
+    };
+  }, [scope]);
+  const current = () => scope.active && scope.access === recoveryScope();
+  const refresh = async (active?: () => boolean) => {
+    if (!current()) return;
+    const request = ++scope.issued;
+    let next: Document[] | undefined;
+    let message = "";
+    try {
+      next = (await api(`/ai/documents?asset_ids=${scope.key}`)).items;
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    if (!current() || (active && !active()) || request <= scope.shown) return;
+    scope.shown = request;
+    if (next) setItems(next);
+    else setError(message);
+  };
   useEffect(() => {
     if (!key) {
       setItems([]);
       return;
     }
     let active = true;
-    const load = () =>
-      read()
-        .then((r) => {
-          if (active) setItems(r.items);
-        })
-        .catch((e) => {
-          if (active) setError(e.message);
-        });
+    const load = () => refresh(() => active);
     void load();
     const timer = polling || reading ? setInterval(load, 2000) : undefined;
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [key, polling, reading]);
+  }, [scope, polling, reading]);
   if (!pdfs.length) return null;
   return (
     <details className="pdf-sources">
@@ -154,14 +177,20 @@ export function PdfSources({
                 waiting || reading === a.id
                   ? "正在读取文字"
                   : "在本机读取 PDF 文字",
-                () =>
-                  submit({
+                () => {
+                  if (!current()) return;
+                  return submit({
                     key: a.id,
                     async run() {
-                      await write(`/assets/${a.id}/ai-text`);
-                      setItems((await read()).items);
+                      try {
+                        await write(`/assets/${a.id}/ai-text`);
+                        await refresh();
+                      } catch (e) {
+                        if (current()) setError((e as Error).message);
+                      }
                     },
-                  }),
+                  });
+                },
                 disabled || busy || waiting,
               )
             )}
