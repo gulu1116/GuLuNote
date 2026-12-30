@@ -232,6 +232,44 @@ def test_writes_and_replays_keep_each_locked_head_and_receipt_scope(db):
         assert conn.scalar(select(func.count()).select_from(receipts).where(receipts.c.operation_id == op)) == 3
 
 
+@pytest.mark.parametrize("upload", [False, True])
+def test_repeat_uses_the_guarded_object_only_for_the_same_route(client, sql_calls, upload):
+    from api_client import data, expected, post
+
+    sections = data(client.get("/api/v1/sections"))["items"]
+    folder = next(s["root_folder_id"] for s in sections if s["code"] == "work")
+    first, other = [data(post(client, "/notes", title=name, folder_id=folder)) for name in ("A", "B")]
+    if upload:
+        def start(note):
+            return data(post(client, "/uploads", note_id=note["id"], category="attachment",
+                             file_name="x.txt", expected_bytes=4))["upload_id"]
+
+        old, new = start(first), start(other)
+        client.put(f"/api/v1/uploads/{old}/body", content=b"data", headers={
+            "x-library-epoch": client.epoch, "content-type": "application/octet-stream",
+        }).raise_for_status()
+        method, route = "POST", "/api/v1/uploads/{}/complete"
+        body = dict(library_epoch=client.epoch, operation_id=uid())
+    else:
+        old, new = first["id"], other["id"]
+        method, route = "PUT", "/api/v1/notes/{}/favorite"
+        body = dict(expected(first), value=True)
+
+    def send(id):
+        return client.request(method, route.format(id), json=body)
+
+    saved = data(send(old))
+    sql_calls.clear()
+    again = send(old)
+    assert again.headers["X-Operation-Replayed"] == "true" and data(again) == saved
+    assert sum("FROM notes " in stmt for stmt in sql_calls) == 1
+    assert sum("FROM uploads" in stmt for stmt in sql_calls) == int(upload)
+    assert send(new).json()["error"]["code"] == "IDEMPOTENCY_PAYLOAD_MISMATCH"
+    assert recycle(client, "note", first["id"], "1" if upload else "2").status_code == 200
+    for target in old, new:
+        assert send(target).json()["error"]["code"] == "NOTE_DELETED"
+
+
 def test_atomic_replay_and_epoch(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]

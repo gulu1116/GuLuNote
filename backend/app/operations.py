@@ -72,7 +72,7 @@ def _readable(tx, route, parts, data):
             get_upload(tx, data["upload_id"] if len(parts) == 1 else parts[1])
 
 
-def lookup(tx, operation_id):
+def lookup(tx, operation_id, *, checked_route=None):
     key = {"lid": tx.lid, "epoch": tx.epoch, "op": operation_id}
     row = tx.conn.execute(_RECEIPT, key).mappings().first()
     if not row:
@@ -87,7 +87,7 @@ def lookup(tx, operation_id):
         if session and session[3].startswith("GET "):
             return None
         require(not route or not session, "IDEMPOTENCY_PAYLOAD_MISMATCH", "Internal operation ID")
-    else:
+    elif route != checked_route:
         _readable(tx, route, parts, row["response_json"])
     return row
 
@@ -121,7 +121,10 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
         )
         # Run before receipt lookup, including replays. Only a fresh command consumes the row.
         guarded = read_guard(tx) if read_guard else None
-        row = lookup(tx, tx.operation_id)
+        # A returned note or upload already passed this route's read check under the lock.
+        # Reusing an operation ID on any other route must still check the stored object first.
+        checked = actual if guarded is not None else None
+        row = lookup(tx, tx.operation_id, checked_route=checked)
         if row:
             if row["route"] is None:
                 # 旧摘要合并了缺省值，无法证明原意时拒绝。
@@ -142,7 +145,7 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
                 "Use a new operation ID for changed input",
             )
             # Only a matching legacy digest establishes the original route and its object checks.
-            if row["route"] is None and (parts := _parts(route)) is not None:
+            if row["route"] is None and route != checked and (parts := _parts(route)) is not None:
                 _readable(tx, route, parts, row["response_json"])
             return Ack(row["response_json"], tx.epoch, row["http_status"], True)
         if "authorization_version" in payload:
