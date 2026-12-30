@@ -31,6 +31,8 @@ def register(app):
     @app.post("/api/v1/ai/collections/preview")
     def preview(cmd: Preview, request: Request):
         with db.read_library() as (conn, lib):
+            require(cmd.library_epoch == lib["epoch"] and cmd.library_id in (None, lib["id"]),
+                    "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
             rows = [
                 dict(id=nid, title=title, folder_id=fid, updated_at=iso(stamp))
                 for nid, title, fid, stamp in conn.execute(query(conn, lib["id"], cmd.filters))

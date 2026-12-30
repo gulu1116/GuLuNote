@@ -1,4 +1,6 @@
 import json
+
+import pytest
 from app.core.types import uid
 from app.modules.ai import service
 from app.worker.main import run_once
@@ -31,6 +33,15 @@ def ask(c, db, p, n, workflow, **fields):
     id = r["request_id"]
     assert run_once(db)
     return c.get("/api/v1/ai/requests/" + id).json()["data"]
+
+
+@pytest.mark.parametrize("field", ["library_id", "library_epoch"])
+def test_collection_preview_rejects_a_stale_library_before_matching_notes(client, field):
+    post(client, "/notes", title="当前库私有笔记")
+    response = post(client, "/ai/collections/preview", filters={}, **{field: uid()})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "LIBRARY_EPOCH_CHANGED"
+    assert "当前库私有笔记" not in response.text
 
 
 def test_smart_collection_preview_is_whitelisted_and_never_moves_notes(client):
@@ -884,7 +895,6 @@ def test_changed_card_sources_share_excerpts_only_within_one_note_and_snapshot(c
 
 
 def test_card_source_body_bytes_and_unavailable_ancestors(client, db):
-    import pytest
     from sqlalchemy import select, update
     from app.core.errors import Problem
     from app.core.types import content_hash, digest
