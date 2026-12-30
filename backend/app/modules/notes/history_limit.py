@@ -3,19 +3,21 @@
 from itertools import groupby
 from operator import itemgetter
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import bindparam, delete, or_, select
 from app.core.types import now, digest_items
 from app.core.errors import require
 from app.modules.assets.schema import refs
 from app.infrastructure.schema import settings
 from app.modules.features import DEFAULTS
 from app.worker.jobs import publish
+from .read import VERSION_ORDER
 from .schema import notes, previews, versions
 
 
-def inventory(tx):
+def _inventory():
+    lid = bindparam("lid")
     pending = select(previews.c.target_id).where(
-        previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch, previews.c.expires_at > now(),
+        previews.c.library_id == lid, previews.c.epoch == bindparam("epoch"), previews.c.expires_at > bindparam("stamp"),
     )
     pins = refs.alias()
     pinned = select(refs.c.ref_owner_id).join(pins, pins.c.asset_id == refs.c.asset_id).where(
@@ -29,8 +31,18 @@ def inventory(tx):
         versions.c.note_id, protected.label("protected"), versions.c.id, versions.c.kind,
         versions.c.content_hash, notes.c.revision, notes.c.state,
     ).join(notes, notes.c.id == versions.c.note_id).where(
-        versions.c.library_id == tx.lid, notes.c.library_id == tx.lid,
-    ).order_by(versions.c.note_id, versions.c.created_at.desc(), versions.c.id.desc())
+        versions.c.library_id == lid, notes.c.library_id == lid,
+    ).order_by(versions.c.note_id, *VERSION_ORDER)
+
+
+_INVENTORY = _inventory()
+_MANUAL = _INVENTORY.with_only_columns(versions.c.id, _INVENTORY.selected_columns.protected).where(
+    versions.c.note_id == bindparam("nid"), versions.c.kind == "manual",
+).limit(2)
+
+
+def _scope(tx, **params):
+    return dict(lid=tx.lid, epoch=tx.epoch, stamp=now(), **params)
 
 
 def _version_plan(group, limit):
@@ -53,10 +65,10 @@ def _version_plan(group, limit):
 
 
 def plan(tx, limit, targets=None):
-    query = inventory(tx)
+    query = _INVENTORY
     if targets is not None:
         query = query.where(versions.c.note_id.in_(targets))
-    with tx.conn.execute(query.execution_options(yield_per=256)) as rows:
+    with tx.conn.execute(query.execution_options(yield_per=256), _scope(tx)) as rows:
         return {nid: _version_plan(group, limit) for nid, group in groupby(rows, key=itemgetter(0))}
 
 
@@ -68,11 +80,12 @@ def discard(tx, ids):
         ))
 
 
-def rotate(tx, nid, limit):
+def rotate(tx, nid, limit, *, candidates=None):
     # 新增一版只允许正常轮换一版，不能顺带清掉未核对的积压。
-    excess = tx.conn.execute(inventory(tx).where(
-        versions.c.note_id == nid, versions.c.kind == "manual",
-    ).offset(limit).limit(2)).all()
+    query = _MANUAL.offset(limit)
+    if candidates is not None:
+        query = query.where(versions.c.id.in_(candidates))
+    excess = tx.conn.execute(query, _scope(tx, nid=nid)).all()
     if len(excess) == 1 and not excess[0].protected:
         discard(tx, [excess[0].id])
 

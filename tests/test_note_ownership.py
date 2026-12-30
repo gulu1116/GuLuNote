@@ -156,3 +156,46 @@ def test_removing_a_tag_updates_only_local_notes_and_retains_unowned_links(clien
         assert conn.execute(read_other).one() == before
         remaining = select(note_tags).where(note_tags.c.tag_id == src)
         assert conn.execute(remaining).mappings().all() == [foreign]
+
+
+@pytest.mark.parametrize("cap,count,low_id,pinned", [
+    (1, 0, False, False), (1, 1, False, False), (1, 1, True, False),
+    (2, 2, False, True), (2, 3, False, False), (20, 42, False, False),
+    (200, 200, False, False), (201, 201, False, False), (2**53 - 1, 2, False, False),
+])
+def test_manual_save_rotates_only_one_unprotected_version_even_with_tied_dates(
+    client, db, monkeypatch, cap, count, low_id, pinned,
+):
+    from uuid import UUID
+    from app.infrastructure.uow import locked_tx
+    from app.modules import features
+    from app.modules.assets.schema import refs
+    from app.modules.notes import service
+    from note_commands import edit
+
+    note = post(client, "/notes", title="原文", markdown="A").json()["data"]
+    nid, lid = note["id"], note["library_id"]
+    ids = [str(UUID(int=i, version=4)) for i in range(1, count + 2)]
+    new = ids.pop(0 if low_id else -1)
+    rows = [dict(_version(nid, lid, key), id=key) for key in ids]
+    protected = dict(_version(nid, lid, "永远保留"), kind="before_restore")
+    with db.engine.begin() as conn:
+        features.store(locked_tx(db, conn), {"version_limit": cap})
+        conn.execute(versions.insert(), [protected, *rows])
+        if pinned:
+            asset = uid()
+            conn.execute(refs.insert(), [
+                dict(ref_kind="version", asset_id=asset, ref_owner_id=ids[0]),
+                dict(ref_kind="draft", asset_id=asset, ref_owner_id=uid()),
+            ])
+    monkeypatch.setattr(service, "now", lambda: protected["created_at"])
+    monkeypatch.setattr(service, "uid", lambda: new)
+    edit(client, note, "B", save_kind="manual")
+    kept = {**{key: key for key in ids}, new: "B", protected["id"]: "永远保留"}
+    if count == cap and not pinned:
+        del kept[min(ids[0], new)]
+    with db.engine.connect() as conn:
+        assert dict(conn.execute(select(versions.c.id, versions.c.markdown)).all()) == kept
+        assert list(conn.scalars(select(refs.c.ref_owner_id).where(refs.c.ref_kind == "version"))) == (
+            [ids[0]] if pinned else []
+        )

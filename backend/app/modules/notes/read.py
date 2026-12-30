@@ -157,9 +157,11 @@ _HISTORY = select(versions).where(
     versions.c.library_id == bindparam("lid"), versions.c.note_id == bindparam("nid")
 )
 _VERSION = _HISTORY.where(versions.c.id == bindparam("vid"))
-_VERSION_HEADERS = _HISTORY.with_only_columns(*_headers(versions)).order_by(
-    versions.c.created_at.desc(), versions.c.id.desc()
-)
+VERSION_ORDER = versions.c.created_at.desc(), versions.c.id.desc()
+_VERSION_HEADERS = _HISTORY.with_only_columns(*_headers(versions)).order_by(*VERSION_ORDER)
+MANUAL_HISTORY = _VERSION_HEADERS.with_only_columns(versions.c.id, versions.c.content_hash).where(
+    versions.c.kind == "manual"
+).limit(bindparam("take"))
 
 
 def version_rows(c, lid, nid, vid=None):

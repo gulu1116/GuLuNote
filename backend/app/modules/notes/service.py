@@ -14,6 +14,7 @@ from app.modules.writing.progress import record
 from .commands import NoteDraft
 from .history_limit import rotate
 from .document_parser import Markdown, linked_assets
+from .read import MANUAL_HISTORY
 from .schema import notes, versions
 
 
@@ -118,18 +119,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         index(tx, n)
         asset_ids = None
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
-    snapshot = None
-    if save_kind == "manual":
-        latest = tx.conn.scalar(
-            select(versions.c.content_hash)
-            .where(versions.c.library_id == tx.lid, versions.c.note_id == id, versions.c.kind == "manual")
-            .order_by(versions.c.created_at.desc(), versions.c.id.desc())
-            .limit(1)
-        )
-        if latest != n["content_hash"]:
-            snapshot = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
-            limit = flags["version_limit"] if flags else features.setting(tx.conn, tx.library, "version_limit")
-            rotate(tx, id, limit)
+    snapshot = _manual(tx, n, flags, asset_ids) if save_kind == "manual" else None
     tx.conn.execute(_START if last is None else _ADVANCE, {**cursor, "seq": seq})
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
@@ -146,6 +136,23 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         snapshot_id=snapshot,
         overwrote_newer_revision=False,
     )
+
+
+def _manual(tx, n, flags, asset_ids):
+    nid = n["id"]
+    limit = flags["version_limit"] if flags else None
+    # One extra row distinguishes an exactly full history from an existing backlog.
+    bounded = type(limit) is int and 0 < limit <= 200
+    rows = tx.conn.execute(MANUAL_HISTORY, {"lid": tx.lid, "nid": nid, "take": limit + 1 if bounded else 1}).all()
+    if rows and rows[0].content_hash == n["content_hash"]:
+        return None
+    vid = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
+    if not bounded:
+        rotate(tx, nid, limit if flags else features.setting(tx.conn, tx.library, "version_limit"))
+    elif len(rows) == limit:
+        # Both timestamps and the ID tie-breaker matter, especially with imported history.
+        rotate(tx, nid, 1, candidates=(rows[-1].id, vid))
+    return vid
 
 
 def snapshot_version(tx, n, op, kind, asset_ids=None):
