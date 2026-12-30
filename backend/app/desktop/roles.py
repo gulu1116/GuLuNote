@@ -27,8 +27,7 @@ def migrate(*, initialize_empty=False, cfg=None):
             raise SystemExit("请先停止应用，再核验迁移状态") from None
         recover_maintenance(cfg)
         models()
-        db = Database(cfg)
-        try:
+        with Database(cfg) as db:
             db.gate.check()
             if not inspect(db.engine).get_table_names():
                 valid(initialize_empty and not db.gate.original and not db.gate.journal.exists()
@@ -39,8 +38,6 @@ def migrate(*, initialize_empty=False, cfg=None):
             with db.engine.connect() as connection:
                 valid(schema(connection) == HEAD, "Use an offline upgrade preview")
             db.verify()
-        finally:
-            db.engine.dispose()
 
 
 def main(argv=None):
@@ -81,16 +78,13 @@ def main(argv=None):
         from app.supervisor.inventory import HEAD
         from app.supervisor.validation import valid
 
-        db = Database(Config.load())
-        try:
+        with Database(Config.load()) as db:
             valid(db.engine.url.username.startswith("gltrial")
                   and db.engine.url.host in ("localhost", "127.0.0.1")
                   and db.engine.url.database.startswith("gulunote") and not db.gate.original
                   and not db.gate.journal.exists() and not db.gate.intent.exists()
                   and not inspect(db.engine).get_table_names(), "Trial requires a fresh database")
             upgrade(db.engine, HEAD)
-        finally:
-            db.engine.dispose()
     elif role == "migrate":
         migrate(initialize_empty=values == ["--initialize-empty"])
     elif role == "alembic":

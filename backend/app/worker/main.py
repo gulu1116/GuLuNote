@@ -37,8 +37,7 @@ def run_once(db):
 
 
 def main():
-    db = Database(Config.load())
-    try:
+    with Database(Config.load()) as db:
         db.gate.check()
         db.verify()
         load_handlers()
@@ -65,8 +64,6 @@ def main():
             if not worked:
                 time.sleep(1)
         status.unlink(missing_ok=True)
-    finally:
-        db.engine.dispose()
 
 
 if __name__ == "__main__":

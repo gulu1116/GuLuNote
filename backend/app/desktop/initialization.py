@@ -63,8 +63,7 @@ def complete(config, cfg, mysql, creating):
     path = journal(config)
     record = read(path)
     valid(record["target"] == target(config), "Initialization target changed")
-    db = Database(cfg)
-    try:
+    with Database(cfg) as db:
         if creating:
             valid(record["phase"] == "creating" and not inspect(db.engine).get_table_names(),
                   "Unexpected initial database")
@@ -94,5 +93,3 @@ def complete(config, cfg, mysql, creating):
             valid(read(config.path) == config.values, "Configuration not durable")
             atomic_json(path, {**record, "phase": "completed"})
             return {"phase": "initialized", "version": __version__, "schema": revision}
-    finally:
-        db.engine.dispose()

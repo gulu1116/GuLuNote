@@ -65,6 +65,12 @@ class Database:
             423,
         )
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.engine.dispose()
+
     def snapshot(self):
         """Keep related reads on a single committed version until the connection closes."""
         return self.engine.connect().execution_options(isolation_level="REPEATABLE READ")

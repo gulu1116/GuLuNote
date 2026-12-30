@@ -29,6 +29,33 @@ def migrate(db):
     )
 
 
+def test_interrupted_source_read_disposes_both_pools_and_keeps_intent(db, monkeypatch):
+    intent = {"id": uid(), "operation": "cutover", "old": db.gate.original}
+    atomic_json(db.gate.intent, intent)
+    pools = []
+
+    def open_database(config):
+        if pools:
+            assert pools[0].checkedin() == pools[0].checkedout() == 0
+        instance = Database(config)
+        with instance.engine.connect():
+            pools.append(instance.engine.pool)
+        assert pools[-1].checkedin() == 1
+        return instance
+
+    def interrupt(instance, *, retain_files):
+        assert instance.engine.pool is pools[1]
+        raise SystemExit("source reader interrupted")
+
+    monkeypatch.setattr(cutover, "Database", open_database)
+    monkeypatch.setattr(cutover, "current", interrupt)
+    with pytest.raises(SystemExit, match="source reader interrupted"):
+        cutover.recover(db.config, intent, source_factory=open_database)
+    assert len(pools) == 2
+    assert all(pool.checkedin() == pool.checkedout() == 0 for pool in pools)
+    assert cutover.read(db.gate.intent) == intent
+
+
 @pytest.mark.parametrize("phase", ["switching", "switched", "released"])
 def test_migration_recovers_interrupted_restore(restore_copy, client, db, tmp_path, monkeypatch, phase):
     response = client.post(

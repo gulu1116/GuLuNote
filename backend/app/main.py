@@ -20,10 +20,8 @@ from app.worker import queue
 
 @asynccontextmanager
 async def _lifespan(app):
-    try:
+    with app.state.db:
         yield
-    finally:
-        app.state.db.engine.dispose()
 
 
 def create_app(config=None, management=False, lan=False):

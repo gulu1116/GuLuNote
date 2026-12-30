@@ -70,12 +70,8 @@ def needs_upgrade(config, target):
         raise RuntimeError("活动构建不匹配，请使用离线维护。")
     if config.values["active_version"] != target and not gate.original.get("cutover"):
         return True
-    db = Database(connection_config(config))
-    try:
-        with db.engine.connect() as connection:
-            revision = schema(connection)
-            db.identity(connection, identity_only=True)
-            valid(revision in (HEAD, SAFETY, OLD), "Unsupported schema")
-            return revision != HEAD
-    finally:
-        db.engine.dispose()
+    with Database(connection_config(config)) as db, db.engine.connect() as connection:
+        revision = schema(connection)
+        db.identity(connection, identity_only=True)
+        valid(revision in (HEAD, SAFETY, OLD), "Unsupported schema")
+        return revision != HEAD

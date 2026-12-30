@@ -107,8 +107,7 @@ def main():
     if args.action in ("release", "confirm-rollback") or args.confirm:
         if not args.preview_id:
             parser.error("Supply the preview ID")
-    db = Database(config)
-    try:
+    with Database(config) as db:
         if args.action == "backup":
             backup(db, args.path)
             print("Backup verified")
@@ -141,8 +140,6 @@ def main():
             )
         else:
             print(json.dumps(preview(db, args.action, args.path)))
-    finally:
-        db.engine.dispose()
 
 
 if __name__ == "__main__":

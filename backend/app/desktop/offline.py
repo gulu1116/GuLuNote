@@ -168,20 +168,18 @@ def execute(action, *, identity=None, confirmation=None, source=None):
                 with exclusive(cfg.root / "runtime/instance.lock"):
                     recover_maintenance(cfg, source_factory=original)
                 return records(config)
-            db = Database(cfg) if action in ("retrieve", "release") else original(cfg)
-            try:
-                if action in ("retrieve", "release"):
-                    from .release import release
-                    from .retrieval import retrieve
+            if action not in ("retrieve", "release"):
+                with original(cfg) as db:
+                    return perform(config, owner.mysql, db, action, identity, confirmation, source)
+            with Database(cfg) as db:
+                from .release import release
+                from .retrieval import retrieve
 
-                    with (exclusive(cfg.root / "runtime/instance.lock"),
-                          exclusive(cfg.root / "runtime/write.lock")):
-                        if action == "release":
-                            return release(config, db, identity, confirmation, request_file(config, identity))
-                        return retrieve(db, identity, confirmation)
-                return perform(config, owner.mysql, db, action, identity, confirmation, source)
-            finally:
-                db.engine.dispose()
+                with (exclusive(cfg.root / "runtime/instance.lock"),
+                      exclusive(cfg.root / "runtime/write.lock")):
+                    if action == "release":
+                        return release(config, db, identity, confirmation, request_file(config, identity))
+                    return retrieve(db, identity, confirmation)
         finally:
             try:
                 owner.mysql.stop()

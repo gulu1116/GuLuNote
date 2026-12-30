@@ -1,5 +1,6 @@
 """部署机离线迁移。确认绑定静止点，候选只在独立空间构建。"""
 
+from contextlib import ExitStack
 import json
 import shutil
 from uuid import UUID
@@ -136,15 +137,12 @@ def space(snapshot, source):
 
 
 def probe(config, target, baseline=None):
-    db = Database(config)
-    try:
+    with Database(config) as db:
         valid(db.gate.read_active() == target, "Unexpected active suite")
         db.verify()
         if baseline:
             report = inventory(*current(db, retain_files=False)[1:])
             valid(digest(report) == baseline, "Cutover baseline mismatch")
-    finally:
-        db.engine.dispose()
 
 
 def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=False):
@@ -368,15 +366,15 @@ def release(db, preview_id):
 def recover(config, intent, *, source_factory=None):
     """调用者持有实例锁。未替换指针则核对原套，已替换时绝不自动回切。"""
     valid(intent["operation"] in {"cutover", "release"}, "Inspect legacy restore journal")
-    db = Database(config)
-    try:
+    with ExitStack() as connections:
+        db = connections.enter_context(Database(config))
         path = config.root / "runtime/restore-journal.json"
         record = read(path) if path.exists() else {}
         if intent["operation"] == "cutover" and db.gate.original == intent["old"]:
             directory = config.root / "backups" / intent["id"]
             if source_factory:
-                db.engine.dispose()
-                db = source_factory(config)
+                connections.close()
+                db = connections.enter_context(source_factory(config))
             snapshot = current(db, retain_files=False)
             if (directory / "preview.json").exists():
                 before = read(directory / "preview.json")
@@ -406,5 +404,3 @@ def recover(config, intent, *, source_factory=None):
             if record["phase"] == "released":
                 atomic_json(config.root / "backups" / record["id"] / "journal.json", record)
         db.gate.intent.unlink()
-    finally:
-        db.engine.dispose()

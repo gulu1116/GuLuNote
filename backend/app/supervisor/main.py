@@ -47,13 +47,10 @@ def main():
         from app.infrastructure.db import Database
         from app.modules.transfer.importer import recover_imports
 
-        recovery_db = Database(cfg)
-        try:
+        with Database(cfg) as recovery_db:
             recovery_db.gate.check()
             recovery_db.verify()
             recover_imports(recovery_db)
-        finally:
-            recovery_db.engine.dispose()
         pid = runtime / "supervisor.pid"
         cleanup.callback(pid.unlink, missing_ok=True)
         pid.write_text(str(os.getpid()))
