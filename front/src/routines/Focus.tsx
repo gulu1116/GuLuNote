@@ -70,7 +70,11 @@ function Picker({
         api<Target[]>("/focus/targets?q=" + encodeURIComponent(query), {
           signal: abort.signal,
         })
-          .then(setItems)
+          .then((next) => {
+            if (abort.signal.aborted) return;
+            setError("");
+            setItems(next);
+          })
           .catch((e) => {
             if (!abort.signal.aborted) setError(e.message);
           });

@@ -14,6 +14,7 @@ vi.mock("../src/routines/shared", () => ({
 let root: ReturnType<typeof testRoot>;
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -21,40 +22,96 @@ afterEach(async () => {
 const link = { kind: "note", id: "linked", title: "星空手记" };
 const manual = { kind: "task", id: "chosen", title: "留白" };
 
+async function openPicker(query: string) {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  let nodes: any[] = [];
+  function Screen() {
+    nodes = walk(Focus());
+    return null;
+  }
+  root = testRoot();
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/tools/focus?mini=1" + query]}>
+        <Screen />
+      </MemoryRouter>,
+    ),
+  );
+  const button = (label: string) =>
+    nodes.find(
+      (n) => n.type === "button" && n.props.children?.includes?.(label),
+    );
+  await act(async () => button("关联任务、项目或笔记").props.onClick());
+  return { picker: nodes.find((n) => n.props?.pick), button };
+}
+
 it.each(["manual", "none", "close"])(
   "a late focus link respects the picker action %s",
   async (action) => {
-    vi.stubGlobal("localStorage", { getItem: () => null });
     let finish!: () => void;
-    api.mockReturnValue(new Promise((resolve) => { finish = () => resolve([link]); }));
-    let nodes: any[] = [];
-    function Screen() {
-      nodes = walk(Focus());
-      return null;
-    }
-    root = testRoot();
-    await act(async () => root.render(
-      <MemoryRouter initialEntries={["/tools/focus?note=linked&mini=1"]}>
-        <Screen />
-      </MemoryRouter>,
-    ));
+    api.mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve([link]);
+      }),
+    );
+    const {
+      picker: { props: picker },
+      button,
+    } = await openPicker("&note=linked");
     expect(api.mock.calls[0][0]).toBe("/focus/targets?target_id=linked");
-    const button = (label: string) =>
-      nodes.find((n) => n.type === "button" && n.props.children?.includes?.(label));
-    await act(async () => button("关联任务、项目或笔记").props.onClick());
-    const picker = nodes.find((n) => n.props?.pick).props;
     await act(async () => {
       if (action === "close") picker.close();
       else picker.pick(action === "manual" ? manual : null);
     });
     await act(async () => finish());
     await act(async () => button("开始专注").props.onClick());
-    const target = action === "close" ? link : action === "manual" ? manual : null;
+    const target =
+      action === "close" ? link : action === "manual" ? manual : null;
     expect(submit).toHaveBeenCalledWith({
       action: "start",
       minutes: 25,
       kind: target?.kind,
       target_id: target?.id,
     });
+  },
+);
+
+it.each(["error", "late"])(
+  "a successful focus search replaces a previous %s response",
+  async (previous) => {
+    const { picker } = await openPicker("");
+    let options: any[] = [];
+    function Results() {
+      options = walk(picker.type(picker.props));
+      return null;
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finish!: () => void;
+    api
+      .mockImplementationOnce(() =>
+        previous === "error"
+          ? Promise.reject(Error("offline"))
+          : new Promise((resolve) => {
+              finish = () => resolve([link]);
+            }),
+      )
+      .mockResolvedValueOnce([manual]);
+    await act(async () => root.render(<Results />));
+    await act(async () => {
+      vi.advanceTimersByTime(0);
+    });
+    if (previous === "error") expect(options).toContain("offline");
+    const input = options.find((n) => n.type === "input");
+    await act(async () => input.props.onChange({ target: { value: "test" } }));
+    vi.advanceTimersByTime(149);
+    expect(api).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(api.mock.calls[1][0]).toBe("/focus/targets?q=test");
+    if (previous === "late") await act(async () => finish());
+    expect(options).toContain(manual.title);
+    expect(options).not.toContain(link.title);
+    expect(options).not.toContain("offline");
   },
 );
