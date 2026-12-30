@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   answerSources,
+  readAnswer,
   answerPresentation,
   globalCoverage,
   exactScope,
@@ -25,6 +26,26 @@ it("opens only the requested materials with an editable prompt", () => {
   expect(initialMaterials(new URLSearchParams("collection=c")).scope).toBe(
     "selected",
   );
+});
+
+it("maps large answers in evidence order and keeps repeated rows and raw mock flags", () => {
+  const evidence = Array.from({ length: 40 }, (_, i) => ({
+    evidence_id: "E" + (i % 20),
+    title: String(i),
+    path_json: [],
+  }));
+  const row = {
+    evidence,
+    id: "r",
+    session_id: "s",
+    result_json: { answer: "ok", citations: ["E10", "E1", "E1"], agent_steps: [{}] },
+  };
+  const live = readAnswer(row);
+  expect(live.evidence.map((e) => e.title)).toEqual(["1", "10", "21", "30"]);
+  expect(live.mock).toBeUndefined();
+  expect(readAnswer(row, false)).toEqual({ ...live, mock: false });
+  expect(live).toMatchObject({ requestId: "r", sessionId: "s", text: "ok", agentSteps: 1 });
+  expect(answerSources({})).toEqual([]);
 });
 
 it("maps only cited sources and marks unavailable sources", () => {

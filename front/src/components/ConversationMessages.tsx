@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "./buttons";
-import { answerSources, answerPresentation } from "../lib/question-materials";
+import { readAnswer, answerPresentation } from "../lib/question-materials";
 import { useMemo } from "react";
 import { AnswerSources } from "./AnswerSources";
 import { copyText } from "../lib/clipboard";
@@ -45,15 +45,7 @@ export function entry(r: any): Entry {
     phase: r.phase,
     answer:
       r.state === "completed" && result?.answer
-        ? {
-            context: r.context_summary,
-            requestId: r.id,
-            sessionId: r.session_id,
-            text: result.answer,
-            mock: !!result.mock,
-            agentSteps: result.agent_steps?.length,
-            evidence: answerSources(r),
-          }
+        ? readAnswer(r, !!result.mock)
         : undefined,
   };
 }

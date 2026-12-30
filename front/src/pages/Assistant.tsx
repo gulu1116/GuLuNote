@@ -226,6 +226,8 @@ export function Assistant() {
   const input = useRef<HTMLTextAreaElement>(null);
   const followBottom = useRef(true);
   const activeSession = useLatest(sessionId);
+  const sameSession = () =>
+    activeSession.current === sessionId && access === recoveryScope();
   const notesKey = useMemo(
     () => (sessionId ? data!.notes.map((n) => n.id).join(",") : ""),
     [data!.notes, sessionId],
@@ -238,10 +240,7 @@ export function Assistant() {
     const load = () => {
       const generation = ++historyGeneration.current;
       const current = () =>
-        active &&
-        generation === historyGeneration.current &&
-        activeSession.current === sessionId &&
-        access === recoveryScope();
+        active && generation === historyGeneration.current && sameSession();
       return api("/ai/history?session_id=" + encodeURIComponent(sessionId))
         .then((r) => {
           if (!current()) return;
@@ -495,19 +494,15 @@ export function Assistant() {
   };
   const loadOlder = async () => {
     if (!older || loadingOlder) return;
-    const sid = sessionId;
     const generation = pageGeneration.current;
-    const current = () =>
-      activeSession.current === sid &&
-      generation === pageGeneration.current &&
-      access === recoveryScope();
+    const current = () => generation === pageGeneration.current && sameSession();
     const height = scroll.current?.scrollHeight || 0;
     setLoadingOlder(true);
     try {
       const r = await api(
-        `/ai/history?session_id=${encodeURIComponent(sid)}&before_id=${encodeURIComponent(older)}`,
+        `/ai/history?session_id=${encodeURIComponent(sessionId)}&before_id=${encodeURIComponent(older)}`,
       );
-      if (!current() || !inSession(r.items, sid)) return;
+      if (!current() || !inSession(r.items, sessionId)) return;
       followBottom.current = false;
       setEntries((old) => [
         ...withoutExisting<Entry>(r.items.map(entry), old),
@@ -1198,14 +1193,12 @@ export function Assistant() {
                 type="button"
                 className="secondary"
                 onClick={() => {
-                  const current = () =>
-                    sessionId === activeSession.current && access === recoveryScope();
-                  if (!current()) return;
+                  if (!sameSession()) return;
                   if (pending) pending.controller.abort();
                   else if (unanswered)
                     void write(`/ai/requests/${unanswered.id}/cancel`)
                       .then(() => {
-                        if (!current()) return;
+                        if (!sameSession()) return;
                         setEntries((old) =>
                           old.map((e) =>
                             e.id === unanswered.id ? { ...e, status: "cancelled" } : e,
@@ -1213,7 +1206,7 @@ export function Assistant() {
                         );
                       })
                       .catch((e) => {
-                        if (current()) setError(e.message);
+                        if (sameSession()) setError(e.message);
                       });
                 }}
               >

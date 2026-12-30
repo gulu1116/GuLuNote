@@ -1,5 +1,5 @@
 import { idSet } from "./group-by";
-import type { AIContext, Evidence } from "../data/types";
+import type { AIContext, Answer, Evidence } from "../data/types";
 
 export type MaterialKind = "note" | "task" | "project";
 export type Choice = { id: string; kind: MaterialKind };
@@ -87,10 +87,27 @@ export function exactScope(
   };
 }
 
+export function readAnswer(row: any, mock = row.result_json.mock): Answer {
+  return {
+    context: row.context_summary,
+    requestId: row.id,
+    sessionId: row.session_id,
+    text: row.result_json.answer,
+    mock,
+    agentSteps: row.result_json.agent_steps?.length,
+    evidence: answerSources(row),
+  };
+}
+
 export function answerSources(row: any): Evidence[] {
-  return (row.evidence || [])
+  if (!row.evidence?.length) return [];
+  const cited = row.result_json.citations || [];
+  // Skip the index for short replies. Keep string membership for non-array values.
+  const ids =
+    row.evidence.length > 16 && Array.isArray(cited) ? new Set(cited) : null;
+  return row.evidence
     .filter((e: any) =>
-      (row.result_json.citations || []).includes(e.evidence_id),
+      ids ? ids.has(e.evidence_id) : cited.includes(e.evidence_id),
     )
     .map((e: any) => ({
       id: e.evidence_id,

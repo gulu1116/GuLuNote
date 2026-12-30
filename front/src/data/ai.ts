@@ -1,7 +1,7 @@
 import { aiRunning, savedProvider } from "../lib/providers";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ask } from "../lib/confirm";
-import { answerSources, exactScope } from "../lib/question-materials";
+import { readAnswer, exactScope } from "../lib/question-materials";
 import { sectionByCode } from "./sections";
 import { state } from "./listing";
 import { writeRecoverable } from "./requests";
@@ -181,14 +181,5 @@ export async function askServer(
   // 立即绑定回执，否则在首次轮询返回前停止回答，刷新后会丢失当前会话。
   checkQuestionAccess(access);
   onProgress?.({ id: r.request_id, session_id: r.session_id, state: r.state });
-  const result = await waitAI(r.request_id, signal, onProgress, access);
-  return {
-    context: result.context_summary,
-    requestId: result.id,
-    sessionId: result.session_id,
-    text: result.result_json.answer,
-    mock: result.result_json.mock,
-    agentSteps: result.result_json.agent_steps?.length,
-    evidence: answerSources(result),
-  };
+  return readAnswer(await waitAI(r.request_id, signal, onProgress, access));
 }
