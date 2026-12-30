@@ -98,9 +98,16 @@ def verified_line(conn, lid, kind, sid, revision, body, cmd):
     row = conn.execute(select(t).where(
         scope(lid, kind, sid), t.c.line_id == cmd.line_id, t.c.block_id == cmd.block_id,
         t.c.line_hash == cmd.line_hash, t.c.checked == cmd.checked_before,
-        t.c.source_revision == revision,
     )).mappings().first()
-    current = row and next((r for r in checkboxes(body) if r["position"] == row["position"]), None)
+
+    def locate(position):
+        return next((r for r in checkboxes(body) if r["position"] == position), None)
+
+    return verify_line(row, revision, locate)
+
+
+def verify_line(row, revision, locate):
+    current = row and row["source_revision"] == revision and locate(row["position"])
     require(current and current["line_hash"] == row["line_hash"]
             and current["excerpt"] == row["excerpt"] and current["checked"] == row["checked"],
             "REVISION_CONFLICT",
@@ -122,20 +129,28 @@ def toggle(body, line, checked):
     return "".join(lines)
 
 
-def documents(tx, kind, sources, *, local):
-    if not sources:
-        return []
-    capture = kind == "capture"
-    key, text = ("capture_id", "body") if capture else ("id", "markdown")
+def indexed_lines(tx, kind, sources):
+    key, text = ("capture_id", "body") if kind == "capture" else ("id", "markdown")
     ids = [row[key] for row, _ in sources]
     indexed = queries.lines(tx.conn, tx.lid, kind, ids)
     links = queries.targets(tx.conn, tx.lid, kind, ids)
-    selected, result = [], []
     for source, path in sources:
         sid = source[key]
         items = indexed[sid]
         if not items or items[0]["source_revision"] != source["revision"]:
-            items = rebuild(tx, kind, sid, source["revision"], path, items, list(checkboxes(source[text])))
+            indexed[sid] = rebuild(tx, kind, sid, source["revision"], path, items, list(checkboxes(source[text])))
+    return indexed, links
+
+
+def documents(tx, kind, sources, *, local):
+    if not sources:
+        return []
+    capture = kind == "capture"
+    indexed, links = indexed_lines(tx, kind, sources)
+    selected, result = [], []
+    for source, path in sources:
+        sid = source["capture_id" if capture else "id"]
+        items = indexed[sid]
         promoted = {link["line_id"] for link in links[sid] if link["target_type"] == "task"}
         shown = [{k: row[k] for k in ("position", "line_hash", "block_id", "line_id", "heading",
                                        "checked", "excerpt")}

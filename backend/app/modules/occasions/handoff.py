@@ -5,9 +5,8 @@ from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select
 from app.core.errors import require
-from app.core.types import Id, Input, Expected, uid, digest, name_parts
+from app.core.types import Id, Input, Expected, digest, name_parts
 from app.infrastructure.edit import check
-from app.modules.notes.proofs import note_proof
 from app.infrastructure.uow import locked_library
 from app.http import response, write_command
 from app.modules import features
@@ -16,7 +15,7 @@ from app.modules.ai.commands import ActionInput
 from app.modules.ai.history import readable
 from app.modules.ai.schema import requests, citations
 from app.modules.captures import inline, conversion
-from app.modules.notes.document_parser import TEMPLATES
+from app.modules.notes.document_parser import TEMPLATES, checkboxes
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.catalog.queries import blocked_folders
@@ -85,15 +84,16 @@ def preview(tx, id):
     row = notes.get(tx.conn, tx.lid, id)
     require(not row["archived_at"], "INACTIVE_NOTE", "Restore note first")
     path = inline.path_of(tx.conn, tx.lid, row["folder_id"])
-    items = []
+    items, lines = [], {}
     if flags["inline_todos_enabled"]["value"] and not TEMPLATES.intersection(
         path.split("/")
     ):
-        document, = inline.documents(tx, "note", [(row, path)], local=True)
-        existing = {x["line_id"]: x for x in document["origin"]["targets"]}
-        for line in document["items"]:
+        indexed, links = inline.indexed_lines(tx, "note", [(row, path)])
+        existing = {x["line_id"]: x for x in links[row["id"]]}
+        for line in indexed[row["id"]]:
             if line["checked"] or not line["excerpt"].strip():
                 continue
+            lines[line["line_id"]] = line
             items.append(
                 dict(
                     key=line["line_id"],
@@ -143,48 +143,11 @@ def preview(tx, id):
         library=digest(["handoff", tx.lid])[:16],
         timezone=tx.library["timezone"],
         content_hash=row["content_hash"],
-    )
-
-
-def convert_line(db, tx, row, item, choice):
-    # conversions.operation_id 对单条转化唯一；整批仍只写一次外层回执。
-    state = note_proof(tx, notes.public(row))
-    operation = tx.operation_id
-    tx.operation_id = uid()
-    try:
-        cmd = conversion.Preview(
-            library_id=tx.lid,
-            library_epoch=tx.epoch,
-            operation_id=tx.operation_id,
-            authorization_version=state["authorization_version"],
-            expected_revision=state["revision"],
-            edit_token=state["edit_token"],
-            source_type="note",
-            source_id=row["id"],
-            block_id=item["block_id"],
-            line_hash=item["line_hash"],
-            line_id=item["key"],
-            checked_before=False,
-            target_type="task",
-            check_source=False,
-            fields=conversion.Fields(
-                title=choice.title,
-                plan_kind="day" if choice.plan_date else "none",
-                plan_start=choice.plan_date,
-                note_ids=[row["id"]],
-            ),
-        )
-        view, _, _ = conversion.preview(db, tx, cmd)
-        confirmed = conversion.Confirm(
-            **cmd.model_dump(exclude_unset=True), preview_token=view["preview_token"]
-        )
-        return conversion.confirm(db, tx, confirmed)["target_id"]
-    finally:
-        tx.operation_id = operation
+    ), lines
 
 
 def apply(db, tx, id, cmd):
-    row, data = preview(tx, id)
+    row, data, lines = preview(tx, id)
     check(cmd, data["proof"], cmd.expected_revision)
     offers = {item["key"]: item for item in data["items"]}
     selected = {x.key for x in cmd.choices}
@@ -195,13 +158,23 @@ def apply(db, tx, id, cmd):
         422,
     )
     result = []
+    parsed = None
     for choice in cmd.choices:
         name_parts(choice.title, 512)
         item = offers[choice.key]
         require(not item.get("existing"), "ALREADY_CONVERTED", "Open existing target")
         already = False
         if item["type"] == "checkbox":
-            tid = convert_line(db, tx, row, item, choice)
+            if parsed is None:
+                positions = {lines[k]["position"] for k in selected & lines.keys()}
+                parsed = {}
+                for box in checkboxes(row["markdown"]):
+                    if box["position"] in positions:
+                        parsed.setdefault(box["position"], box)
+                        if len(parsed) == len(positions):
+                            break
+            line = inline.verify_line(lines[choice.key], row["revision"], parsed.get)
+            tid = conversion.handoff(db, tx, row, line, choice.title, choice.plan_date)
         else:
             output = actions.create(
                 tx,
@@ -260,7 +233,7 @@ def register(app):
     @app.get("/api/v1/handoff/{id}")
     def offers(request: Request, id: str):
         with locked_library(db) as tx:
-            _, data = preview(tx, id)
+            _, data, _ = preview(tx, id)
             return response(request, data)
 
     @app.post("/api/v1/handoff/{id}")
@@ -271,7 +244,7 @@ def register(app):
     def copy(request: Request, id: str, cmd: Expected):
         # 明确点击下载或比对时才取得原文。不把原文保存在操作回执中。
         with locked_library(db) as tx:
-            row, data = preview(tx, id)
+            row, data, _ = preview(tx, id)
             require(
                 (tx.lid, tx.epoch) == (cmd.library_id, cmd.library_epoch),
                 "LIBRARY_EPOCH_CHANGED",

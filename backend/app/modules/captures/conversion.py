@@ -103,23 +103,20 @@ def line_markdown(text, markdown):
     return text + "".join(f"\n\n[{label}]: {href}" for label, href in definitions.items())
 
 
-def selected_content(db, tx, cmd, state, line):
-    if not line:
-        return state["markdown"], state["assets"]
+def line_content(db, tx, kind, sid, markdown, line):
     # 摘录来自已核对的原行。整篇附件清单不能充当这行的引用清单。
-    body = line_markdown(line["excerpt"], state["markdown"])
+    body = line_markdown(line["excerpt"], markdown)
     ids = linked_assets(body)
     if not ids:
         return body, []
-    if cmd.source_type == "note":
-        owner = (assets.c.owner_note_id == cmd.source_id) & assets.c.capture_id.is_(None)
+    if kind == "note":
+        owner = (assets.c.owner_note_id == sid) & assets.c.capture_id.is_(None)
         kind = "current"
     else:
-        owner = (assets.c.capture_id == cmd.source_id) & assets.c.owner_note_id.is_(None)
-        kind = "capture"
+        owner = (assets.c.capture_id == sid) & assets.c.owner_note_id.is_(None)
     originals = tx.conn.execute(select(assets).join(refs, refs.c.asset_id == assets.c.id).where(
         assets.c.library_id == tx.lid, assets.c.id.in_(ids), assets.c.state == "ready", owner,
-        refs.c.ref_kind == kind, refs.c.ref_owner_id == cmd.source_id,
+        refs.c.ref_kind == kind, refs.c.ref_owner_id == sid,
     ).order_by(assets.c.id)).mappings().all()
     require(len(originals) == len(ids) and all(intact_original(db.asset_root, a) for a in originals),
             "ASSET_NOT_READY", "Check the selected line's original attachments", 422)
@@ -145,7 +142,9 @@ def preview(db, tx, cmd):
     if existing and not cmd.another:
         access.target(tx, existing["target_type"], existing["target_id"])
     fields = cmd.fields
-    body, linked = selected_content(db, tx, cmd, state, line)
+    body, linked = state["markdown"], state["assets"]
+    if line:
+        body, linked = line_content(db, tx, cmd.source_type, cmd.source_id, body, line)
     title = fields.title
     if title is None:
         title = line["excerpt"] if line else next((s for s in body.splitlines() if s.strip()), "")
@@ -186,6 +185,14 @@ def preview(db, tx, cmd):
     return result, row, line
 
 
+def _task(tx, fields, title, body):
+    draft = TaskDraft(title=title, description=body, note_ids=fields.note_ids,
+                      plan_kind=fields.plan_kind, plan_start=fields.plan_start,
+                      start_at=fields.start_at, end_at=fields.end_at)
+    # Both conversion and handoff have already checked the linked notes under this lock.
+    return tasks.save(tx, draft, checked_notes=fields.note_ids)
+
+
 def new_target(tx, cmd, view):
     body = view["markdown"]
     if not cmd.line_id:
@@ -199,10 +206,7 @@ def new_target(tx, cmd, view):
         pid = create(tx, ProjectChange(action="create", title=view["title"], description=body))
         return {"id":pid, "revision":"1"}
     if cmd.target_type == "task":
-        draft = TaskDraft(title=view["title"], description=body, note_ids=f.note_ids,
-                          plan_kind=f.plan_kind, plan_start=f.plan_start, start_at=f.start_at, end_at=f.end_at)
-        # confirm just re-read every linked revision under the same library lock.
-        return tasks.save(tx, draft, checked_notes=f.note_ids)
+        return _task(tx, f, view["title"], body)
     result = notes.create(tx, NoteDraft(title=view["title"], markdown=body,
                                       folder_id=f.folder_id))
     if f.note_type or f.tag_ids:
@@ -259,19 +263,39 @@ def confirm(db, tx, cmd):
     if existing := view["existing"]:
         return result(access.conversion(tx, existing["conversion_id"]))
     target = new_target(tx, cmd, view)
+    return _record(tx, cmd.source_type, row, line, cmd.target_type, target, view["assets"],
+                   check_source=cmd.check_source)
+
+
+def handoff(db, tx, note, line, title, day):
+    """Use the source and checkbox verified by this handoff, without toggling the note."""
+    body, linked = line_content(db, tx, "note", note["id"], note["markdown"], line)
+    fields = Fields(note_ids=[note["id"]], plan_kind="day" if day else "none", plan_start=day)
+    # Every conversion needs a unique operation. The enclosing handoff has one receipt.
+    operation = tx.operation_id
+    tx.operation_id = uid()
+    try:
+        target = _task(tx, fields, title.strip(), body)
+        return _record(tx, "note", note, line, "task", target, linked, check_source=False)["target_id"]
+    finally:
+        tx.operation_id = operation
+
+
+def _record(tx, kind, row, line, target_type, target, linked, *, check_source):
+    sid = row["capture_id" if kind == "capture" else "id"]
     cid = uid()
     converted = dict(id=cid, operation_id=tx.operation_id, library_id=tx.lid,
-                     source_type=cmd.source_type, source_id=cmd.source_id,
+                     source_type=kind, source_id=sid,
                      source_before=row["revision"], processed_before=row.get("processed"),
-                     block_id=cmd.block_id, line_id=cmd.line_id, checked_before=cmd.checked_before,
-                     check_source=bool(line and cmd.check_source), target_type=cmd.target_type,
+                     block_id=line and line["block_id"], line_id=line and line["line_id"],
+                     checked_before=line and line["checked"],
+                     check_source=bool(line and check_source), target_type=target_type,
                      target_id=target["id"], target_revision=int(target["revision"]), created_at=now())
     converted["source_revision"] = apply_source(
-        tx, cmd.source_type, cmd.source_id, row, line, {"processed": True},
-        True if cmd.check_source else None, "convert")
-    converted["target_hash"] = target_hash(tx, cmd.target_type, target["id"])
+        tx, kind, sid, row, line, {"processed": True}, True if check_source else None, "convert")
+    converted["target_hash"] = target_hash(tx, target_type, target["id"])
     tx.conn.execute(v.insert().values(**converted))
-    for asset in view["assets"]:
+    for asset in linked:
         tx.conn.execute(refs.insert().values(asset_id=asset["id"], ref_kind="conversion", ref_owner_id=cid))
     tx.change("conversion", cid, 1)
     tx.event("conversion", cid, "create", None, 1, delta=result(converted))

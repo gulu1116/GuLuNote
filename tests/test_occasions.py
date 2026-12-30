@@ -141,6 +141,93 @@ def test_one_schedule_per_day(client, db):
     assert read()["entries"][0]["moved"]
 
 
+def test_handoff_reuses_the_locked_source_but_verifies_each_selected_line(client, db, sql_calls):
+    from sqlalchemy import select
+    from app.modules.captures.schema import conversions, inline_todos
+    from app.modules.tasks.schema import tasks
+
+    note = post(client, "/notes", markdown="- [ ] 重名\n- [ ] 跟进\n- [ ] 重名\n- [x] 已勾").json()["data"]
+    path = "/api/v1/handoff/" + note["id"]
+    offer = client.get(path).json()["data"]
+    lines = offer["items"]
+    choices = [{"key": item["key"], "title": f" 事项 {i} "} for i, item in enumerate(reversed(lines))]
+    choices[0]["plan_date"] = "2027-01-18"
+    confirm = dict(expected(offer["proof"]), choices=choices)
+    second = inline_todos.c.line_id == choices[1]["key"]
+
+    # The first row still looks current. A stale sibling must roll the first task back.
+    with db.engine.begin() as c:
+        c.execute(inline_todos.update().where(second).values(source_revision=0))
+    stale = client.post(path, json=confirm)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "REVISION_CONFLICT"
+    with db.engine.begin() as c:
+        assert not c.scalar(select(tasks.c.id)) and not c.scalar(select(conversions.c.id))
+        c.execute(inline_todos.update().where(second).values(source_revision=1))
+
+    sql_calls.clear()
+    reply = client.post(path, json=confirm)
+    assert reply.status_code == 200
+    result = reply.json()["data"]
+    assert [item["key"] for item in result["items"]] == [item["key"] for item in choices]
+    assert sum("notes.markdown" in q for q in sql_calls) == 1
+    assert sum("FROM inline_todos" in q for q in sql_calls) == 1
+    assert client.post(path, json=confirm).json()["data"] == result
+    assert client.get("/api/v1/notes/" + note["id"]).json()["data"] == note
+    with db.engine.connect() as c:
+        rows = {r.line_id: r for r in c.execute(select(conversions))}
+    assert len(rows) == len({r.operation_id for r in rows.values()}) == len(choices)
+    for i, (item, line) in enumerate(zip(result["items"], reversed(lines), strict=True)):
+        row = rows[line["key"]]
+        assert row.operation_id != confirm["operation_id"] and row.target_id == item["id"]
+        assert row.block_id == line["block_id"] and not row.check_source and not row.checked_before
+        task = client.get("/api/v1/tasks/" + item["id"]).json()["data"]
+        assert task["description"] == line["quote"] and task["title"] == choices[i]["title"].strip()
+        assert task["note_ids"] == [note["id"]] and task["plan_start"] == choices[i].get("plan_date")
+    fresh = client.get(path).json()["data"]
+    repeated = client.post(path, json=dict(expected(fresh["proof"]), choices=choices))
+    assert repeated.json()["error"]["code"] == "ALREADY_CONVERTED"
+
+
+def test_handoff_rechecks_referenced_attachment_and_rolls_back_prior_choice(client, db, monkeypatch):
+    from sqlalchemy import select
+    from app.modules.assets.schema import refs
+    from app.modules.captures import conversion
+    from app.modules.captures.schema import conversions
+    from app.modules.tasks.schema import tasks
+    from api_client import data
+    from capture_commands import scope, upload_image
+
+    note = data(post(client, "/notes", title="图文交接"))
+    _, image = upload_image(client, scope(client), None, "blue", note_id=note["id"])
+    aid = image["asset_id"]
+    body = f"- [ ] 先记录\n- [ ] 再看图 ![原图][ref]\n\n[ref]: asset:{aid}"
+    path = "/api/v1/notes/" + note["id"]
+    data(client.put(path + "/content", json={
+        **scope(client), "operation_id": uid(), "edit_token": note["edit_token"], "writer_id": uid(),
+        "client_seq": "1", "base_revision": note["revision"], "base_content_hash": note["content_hash"],
+        "title": note["title"], "markdown": body, "save_kind": "auto",
+    }))
+    url = "/api/v1/handoff/" + note["id"]
+    offer = data(client.get(url))
+    cmd = dict(expected(offer["proof"]), choices=[{"key": r["key"], "title": r["title"]} for r in offer["items"]])
+    with monkeypatch.context() as patch:
+        patch.setattr(conversion, "intact_original", lambda *args: False)
+        failed = client.post(url, json=cmd)
+    assert failed.status_code == 422 and failed.json()["error"]["code"] == "ASSET_NOT_READY"
+    with db.engine.connect() as c:
+        assert not c.scalar(select(tasks.c.id)) and not c.scalar(select(conversions.c.id))
+    first, second = data(client.post(url, json=cmd))["items"]
+    with db.engine.connect() as c:
+        linked = c.execute(select(conversions.c.target_id, refs.c.asset_id).join(
+            refs, refs.c.ref_owner_id == conversions.c.id).where(refs.c.ref_kind == "conversion")).all()
+    assert linked == [(second["id"], aid)]
+    assert data(client.get(path))["markdown"] == body
+    assert data(client.get("/api/v1/tasks/" + first["id"]))["description"] == "先记录"
+    assert data(client.get("/api/v1/tasks/" + second["id"]))["description"] == (
+        f"再看图 ![原图][ref]\n\n[REF]: /api/v1/assets/{aid}/download"
+    )
+
+
 def test_select_only_and_replay(client):
     c = client
     source = c.post(
