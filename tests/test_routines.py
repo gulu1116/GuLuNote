@@ -11,7 +11,7 @@ from time_commands import F, H, change, goal, post
 def test_focus_aggregate_picks_the_same_latest_tie_without_private_fields(client, clock, sql_calls):
     from datetime import date
     from app.infrastructure.uow import locked_tx
-    from app.modules.ai.global_extras import _focus
+    from app.modules.ai.global_extras import read_context
 
     db = client.app.state.db
     target = post(client, "/api/v1/notes", title="不应出现在汇总的标题")["id"]
@@ -26,7 +26,8 @@ def test_focus_aggregate_picks_the_same_latest_tie_without_private_fields(client
     assert all(item["target"]["id"] == target and item["remark"] == "私有备注" for item in items)
     sql_calls.clear()
     with db.engine.begin() as conn:
-        hit, = _focus(locked_tx(db, conn), date(2026, 11, 24), date(2026, 11, 25))
+        _, window, _, (hit,) = read_context(locked_tx(db, conn), "2026-11-24 专注", 8)
+    assert window == ("day", date(2026, 11, 24), date(2026, 11, 25))
     period = get(client, "/api/v1/periods/week/2026-11-24")
     assert hit["source_id"] == max(ids) and "提前终止 2 轮" in hit["excerpt"]
     assert any(r[0] == "专注" and r[2] == "0 分钟 · 完成 0 轮" for r in period["items"])
