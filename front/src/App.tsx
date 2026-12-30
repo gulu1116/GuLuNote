@@ -1,6 +1,6 @@
 import { CapturePage } from "./captures";
 import { ArchiveRedirect, Startup, Target } from "./components/WorkspaceRoute";
-import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
+import { Component, type ComponentType, type ReactNode, useEffect } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
@@ -60,7 +60,7 @@ class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
   static getDerivedStateFromError() {
     return { error: true };
   }
-  componentDidCatch(error: Error, _info: ErrorInfo) {
+  componentDidCatch(error: Error) {
     console.error("GuLuNote page failed:", error.message);
   }
   render() {
@@ -69,6 +69,20 @@ class Boundary extends Component<{ children: ReactNode }, { error: boolean }> {
 }
 function LibraryRoute() {
   return <Library key={useLocation().key} />;
+}
+
+function lazyPage(load: () => Promise<{ default: ComponentType }>) {
+  return async () => ({ Component: (await load()).default });
+}
+
+function targetPage(Page: ComponentType) {
+  return {
+    Component: () => (
+      <Target>
+        <Page />
+      </Target>
+    ),
+  };
 }
 
 const router = createBrowserRouter(
@@ -83,36 +97,11 @@ const router = createBrowserRouter(
       />
       <Route element={<AppShell />} errorElement={<RouteFailure />}>
         <Route index element={<Startup />} />
-        <Route
-          path="templates"
-          lazy={async () => ({
-            Component: (await import("./pages/Templates")).default,
-          })}
-        />
-        <Route
-          path="projects/*"
-          lazy={async () => ({
-            Component: (await import("./pages/Projects")).default,
-          })}
-        />
-        <Route
-          path="resources/*"
-          lazy={async () => ({
-            Component: (await import("./pages/Resources")).default,
-          })}
-        />
-        <Route
-          path="reports"
-          lazy={async () => ({
-            Component: (await import("./pages/Reports")).default,
-          })}
-        />
-        <Route
-          path="tools/:tool?"
-          lazy={async () => ({
-            Component: (await import("./pages/Tools")).default,
-          })}
-        />
+        <Route path="templates" lazy={lazyPage(() => import("./pages/Templates"))} />
+        <Route path="projects/*" lazy={lazyPage(() => import("./pages/Projects"))} />
+        <Route path="resources/*" lazy={lazyPage(() => import("./pages/Resources"))} />
+        <Route path="reports" lazy={lazyPage(() => import("./pages/Reports"))} />
+        <Route path="tools/:tool?" lazy={lazyPage(() => import("./pages/Tools"))} />
         <Route path="home" element={<Home />} />
         <Route path="library" element={<LibraryRoute />} />
         <Route path="archive" element={<ArchiveRedirect />} />
@@ -120,16 +109,7 @@ const router = createBrowserRouter(
         <Route path="organize" element={<Organize />} />
         <Route
           path="knowledge"
-          lazy={async () => {
-            const { Knowledge } = await import("./pages/Knowledge");
-            return {
-              Component: () => (
-                <Target>
-                  <Knowledge />
-                </Target>
-              ),
-            };
-          }}
+          lazy={async () => targetPage((await import("./pages/Knowledge")).Knowledge)}
         />
         <Route
           path="sections/:section/folders/:folderId"
@@ -142,16 +122,7 @@ const router = createBrowserRouter(
         <Route path="inbox" element={<LibraryRoute />} />
         <Route
           path="notes/:id"
-          lazy={async () => {
-            const { Editor } = await import("./pages/Editor");
-            return {
-              Component: () => (
-                <Target>
-                  <Editor />
-                </Target>
-              ),
-            };
-          }}
+          lazy={async () => targetPage((await import("./pages/Editor")).Editor)}
         />
         <Route path="search" element={<Search />} />
         <Route path="captures" element={<CapturePage />} />
