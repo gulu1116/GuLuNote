@@ -68,18 +68,25 @@ const separator = StateEffect.define<{ at: number; text: string }>({
     return at === null ? undefined : { ...value, at };
   },
 });
-function removedBreaks(raw: string, changes: ChangeSet, lineBreak: string) {
+// CR and LF on either side of a deletion must remain two separate lines.
+// Remember the extra CR used to encode the second break until they separate again.
+type Endings = { preferred: string; extra?: Set<number> };
+function endings(text: string): Endings {
+  return { preferred: text.match(/\r\n?|\n/)?.[0] ?? "\n" };
+}
+function removedBreaks(raw: string, changes: ChangeSet, breaks: Endings) {
   const effects: StateEffect<unknown>[] = [];
   const offset = orderedOffsets(raw);
   changes.iterChanges((from, to) => {
     if (from === to) return;
-    const deleted = raw.slice(offset(from), offset(to));
+    const start = offset(from);
+    const deleted = raw.slice(start, offset(to));
     let extra = 0;
     for (const match of deleted.matchAll(/\r\n?|\n/g)) {
-      const text = match[0];
-      if (text !== lineBreak)
+      const text = breaks.extra?.has(start + match.index) ? "\n" : match[0];
+      if (text !== breaks.preferred)
         effects.push(separator.of({ at: from + match.index - extra, text }));
-      extra += text.length - 1;
+      extra += match[0].length - 1;
     }
   });
   return effects;
@@ -88,7 +95,7 @@ function removedBreaks(raw: string, changes: ChangeSet, lineBreak: string) {
 function applyChanges(
   raw: string,
   changes: ChangeSet,
-  lineBreak: string,
+  breaks: Endings,
   transactions: readonly Transaction[],
 ) {
   const restored = new Map<number, string>();
@@ -97,19 +104,44 @@ function applyChanges(
       if (effect.is(separator))
         restored.set(effect.value.at, effect.value.text);
 
-  // Retain untouched spans verbatim, even in files with mixed endings.
-  let result = "",
-    cursor = 0;
-  const sourceOffset = orderedOffsets(raw);
+  const marks = breaks.extra?.values();
+  let mark = marks?.next().value;
+  let extra: Set<number> | undefined;
+  let result = "", cursor = 0, afterCR = false;
+  function append(text: string) {
+    if (!text) return;
+    if (afterCR && text.startsWith("\n")) {
+      (extra ??= new Set()).add(result.length);
+      result += "\r";
+    }
+    result += text;
+    afterCR = text.endsWith("\r");
+  }
+  // Rejoin untouched spans without any previous escapes. Only adjacent CR/LF
+  // pairs require an escape in the new document.
+  function retain(end: number) {
+    while (mark !== undefined && mark < end) {
+      if (mark >= cursor) {
+        append(raw.slice(cursor, mark));
+        cursor = mark + 1;
+      }
+      mark = marks?.next().value;
+    }
+    append(raw.slice(cursor, end));
+  }
+  const offset = orderedOffsets(raw);
   changes.iterChanges((from, to, start, _end, inserted) => {
-    result +=
-      raw.slice(cursor, sourceOffset(from)) +
-      inserted
-        .toString()
-        .replace(/\n/g, (_, i: number) => restored.get(start + i) ?? lineBreak);
-    cursor = sourceOffset(to);
+    retain(offset(from));
+    let at = start;
+    for (const part of inserted) {
+      append(part === "\n" ? restored.get(at) ?? breaks.preferred : part);
+      at += part.length;
+    }
+    cursor = offset(to);
   });
-  return result + raw.slice(cursor);
+  retain(raw.length);
+  breaks.extra = extra;
+  return result;
 }
 
 function watchMobileCaret(editor: EditorView) {
@@ -174,7 +206,7 @@ export function SourceEditor(props: {
   const ref = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null);
   const source = useRef(value);
-  const lineBreak = useRef(value.match(/\r\n?|\n/)?.[0] ?? "\n");
+  const lineBreak = useRef(endings(value));
   const latest = useLatest(props);
   useEffect(() => {
     const editor = new EditorView({
@@ -410,7 +442,7 @@ export function SourceEditor(props: {
     const editor = view.current;
     if (!editor || editor.composing || source.current === value) return;
     source.current = value;
-    lineBreak.current = value.match(/\r\n?|\n/)?.[0] ?? "\n";
+    lineBreak.current = endings(value);
     if (editor.state.doc.toString() === normalized(value)) {
       // A line-ending-only change keeps the same visible range. Republish
       // its raw offsets without a document transaction or an undo step.

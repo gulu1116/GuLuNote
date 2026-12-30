@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Transaction, TransactionSpec } from "@codemirror/state";
-import { undo } from "@codemirror/commands";
+import { redo, undo } from "@codemirror/commands";
 import { getSchema } from "@tiptap/core";
 import { SourceEditor } from "../src/components/SourceEditor";
 import { backlinkRange, backlinkURL } from "../src/lib/backlink";
@@ -270,6 +270,44 @@ it("keeps unchanged mixed line endings through a multi-range edit and undo", () 
   expect(editor.changes).toEqual(["首\r\n一\n中\r\n二"]);
   expect(undo(editor.view)).toBe(true);
   expect(editor.changes.at(-1)).toBe(raw);
+  editor.close();
+});
+
+it("keeps adjacent CR and LF lines separate when removing their last intervening text", () => {
+  const raw = "甲\r乙\n丙";
+  const editor = mount(raw);
+  editor.view.dispatch({ changes: { from: 2, to: 3 }, selection: { anchor: 3 } });
+  editor.insert("丁");
+  expect(editor.view.state.doc.toString()).toBe("甲\n\n丁丙");
+  expect(editor.changes.at(-1)?.replace(/\r\n?/g, "\n")).toBe("甲\n\n丁丙");
+  expect(editor.changes[0].replace(/\r\n?/g, "\n")).toBe("甲\n\n丙");
+  expect(undo(editor.view)).toBe(true);
+  expect(undo(editor.view)).toBe(true);
+  expect(editor.changes.at(-1)).toBe(raw);
+  editor.close();
+});
+
+it("preserves mixed separators when editing and undoing two emptied lines", () => {
+  const raw = "头\r\n甲\rB\n丙\rD\n末";
+  const editor = mount(raw);
+  editor.view.dispatch({
+    changes: [{ from: 4, to: 5 }, { from: 8, to: 9 }],
+    selection: { anchor: 4, head: 8 },
+  });
+  const empty = "头\r\n甲\r\r\n丙\r\r\n末";
+  expect(editor.changes.at(-1)).toBe(empty);
+  expect(editor.shared().range).toEqual({ from: 5, to: 11 });
+  editor.view.dispatch({ changes: { from: 0, to: 0, insert: "😀" } });
+  editor.view.dispatch({ changes: { from: 6, to: 10, insert: "改" } });
+  expect(editor.changes.at(-1)).toBe("😀头\r\n甲\r改末");
+  for (const expected of ["😀" + empty, empty, raw]) {
+    expect(undo(editor.view)).toBe(true);
+    expect(editor.changes.at(-1)).toBe(expected);
+  }
+  for (const expected of [empty, "😀" + empty, "😀头\r\n甲\r改末"]) {
+    expect(redo(editor.view)).toBe(true);
+    expect(editor.changes.at(-1)).toBe(expected);
+  }
   editor.close();
 });
 
