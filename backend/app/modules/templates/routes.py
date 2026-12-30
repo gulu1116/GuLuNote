@@ -9,7 +9,6 @@ from app.core.errors import require
 from app.core.types import Input, Expected, now, uid, name_parts
 from app.infrastructure.db import row_dicts
 from app.infrastructure.edit import check, library_proof
-from app.infrastructure.uow import read_for_edit
 from app.modules.notes.proofs import note_proof
 from app.http import response, write_command
 from app.modules import features
@@ -145,7 +144,7 @@ def register(app):
 
     @app.get("/api/v1/templates")
     def listing(request: Request, folder_id: str | None = None, binding_only: bool = False):
-        with read_for_edit(db) as (c, lib, head):
+        with db.versioned_library() as (c, lib, head):
             lid = lib["id"]
             token = stamp(db, c, lib, head)
             nearest = None

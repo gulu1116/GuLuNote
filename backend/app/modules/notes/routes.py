@@ -6,13 +6,13 @@ from app.core.types import Command, Expected, Counter, iso
 from app.core.errors import require
 from app.http import response, response_rows, session_token, write_command
 from app.infrastructure.edit import check
-from app.infrastructure.uow import SignedSnapshot, read_for_edit
+from app.infrastructure.uow import SignedSnapshot
 from app.modules.notes.proofs import note_proof, note_signer
-from app.infrastructure.schema import heads
+from app.infrastructure.db import require_head
 from .commands import Metadata, NoteDraft
-from . import service, read, editing, lifecycle
+from . import dashboard, service, read, editing, lifecycle
 from .schema import notes
-from app.modules.catalog.queries import blocked_descendants, descendants, list_tags, tag_names
+from app.modules.catalog.queries import descendants, list_tags, tag_names
 from app.modules.catalog.schema import folders, closure, note_tags
 
 
@@ -129,30 +129,19 @@ def register(app):
     ):
         from app.infrastructure.pagination import query_page
 
-        with db.read_library(snapshot=True) as (c, library):
-            lid = library["id"]
-            q = select(
-                *read.HEADER_COLUMNS,
-                func.substring(notes.c.markdown, 1, 320).label("excerpt"), folders.c.section_id,
-            ).join(folders, folders.c.id == notes.c.folder_id).where(
-                notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
-                folders.c.state == "active", notes.c.folder_id.not_in(
-                    blocked_descendants().where(folders.c.library_id == lid))
-            )
-            if archived_only:
-                q = q.where(notes.c.archived_at.is_not(None))
-            elif not include_archived:
-                q = q.where(notes.c.archived_at.is_(None))
-            if section_counts:
-                from app.modules.catalog.schema import sections
+        whole_library = not any((
+            cursor, section_id, folder_id, favorite, tag_id, include_archived, archived_only, under, note_ids,
+        ))
+        if section_counts:
+            with db.read_library(snapshot=True) as (c, library):
+                require(whole_library and not home, "INVALID_INPUT", "Use library scope", 422)
+                counts = c.execute(dashboard.SECTION_TOTALS, {"lid": library["id"]})
+                return response(request, dict(counts=dict(counts.all()), library_id=library["id"],
+                                               library_epoch=library["epoch"]))
 
-                require(not any([cursor, section_id, folder_id, favorite, tag_id, include_archived,
-                                 archived_only, under, note_ids, home]), "INVALID_INPUT", "Use library scope", 422)
-                counts = q.with_only_columns(sections.c.code, func.count()).join(
-                    sections, sections.c.id == folders.c.section_id
-                ).group_by(sections.c.code)
-                return response(request, dict(counts=dict(c.execute(counts).all()),
-                                               library_id=lid, library_epoch=library["epoch"]))
+        with db.versioned_library() as (c, library, head):
+            lid = library["id"]
+            q = dashboard.listing(lid, include_archived=include_archived, archived_only=archived_only)
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
             if section_id:
@@ -168,13 +157,11 @@ def register(app):
                 ids = note_ids.split(",")
                 require(len(ids) <= 50, "INVALID_INPUT", "Too many notes", 422)
                 q = q.where(notes.c.id.in_(ids))
-            revision, tree = c.execute(select(heads.c.search_revision, heads.c.tree_revision)
-                                       .where(heads.c.library_id == lid)).one()
+            require_head(head)
+            revision, tree = head["search_revision"], head["tree_revision"]
             if home:
-                from .dashboard import home as dashboard
-                require(not any([cursor, section_id, folder_id, favorite, tag_id, include_archived,
-                                 archived_only, under, note_ids]), "INVALID_INPUT", "Use home scope", 422)
-                return response(request, dashboard(c, q, library, tree))
+                require(whole_library, "INVALID_INPUT", "Use home scope", 422)
+                return response(request, dashboard.home(c, q, library, tree))
             order = {"time": notes.c.updated_at.desc(), "title": notes.c.title,
                      "created": notes.c.created_at.desc()}[sort]
             result = query_page(
@@ -297,7 +284,7 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}")
     def get(id: str, request: Request):
-        with read_for_edit(db) as (c, library, head):
+        with db.versioned_library() as (c, library, head):
             data = editing.detail(SignedSnapshot(db, c, library, head), id)
         return response(request, data)
 

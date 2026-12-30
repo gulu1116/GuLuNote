@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.core.types import Expected, Counter, iso
 from app.core.errors import require
 from app.infrastructure.edit import check
-from app.infrastructure.uow import SignedSnapshot, read_for_edit
+from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.schema import events
 from app.http import response
 from app.modules.properties import NOTE_FIELDS
@@ -106,7 +106,7 @@ def register(app, write):
 
     @app.get("/api/v1/notes/{id}/structure")
     def listing(id: str, request: Request):
-        with read_for_edit(db) as (conn, library, head):
+        with db.versioned_library() as (conn, library, head):
             tx = SignedSnapshot(db, conn, library, head)
             row, _ = editing.describe(tx, read.get(conn, tx.lid, id, body=False))
             return response(request, dict(items=[item for item, _ in history(tx, row)],

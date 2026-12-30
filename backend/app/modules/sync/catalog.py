@@ -4,9 +4,8 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import iso
 from app.http import response
-from app.infrastructure.db import library_rows
+from app.infrastructure.db import library_rows, require_head
 from app.infrastructure.pagination import encode_cursor
-from app.infrastructure.schema import heads
 from app.modules.catalog.queries import blocked_descendants, folder, list_tags
 from app.modules.catalog.schema import folders, closure
 from app.modules.assets.queries import public_assets
@@ -19,12 +18,10 @@ def register(app, secret):
 
     @app.get("/api/v1/sync/catalog")
     def catalog(request: Request, partial: bool = False, path_id: str | None = None):
-        with db.read_library(snapshot=True) as (conn, lib):
+        with db.versioned_library() as (conn, lib, head):
             lid = lib["id"]
-            head, tree = conn.execute(select(heads.c.last_change_seq, heads.c.tree_revision).where(
-                heads.c.library_id == lid
-            )).one()
-            cursor = encode_cursor(secret, {"epoch": lib["epoch"], "seq": head})
+            require_head(head)
+            cursor = encode_cursor(secret, {"epoch": lib["epoch"], "seq": head["last_change_seq"]})
             blocked = blocked_descendants().where(folders.c.library_id == lid)
             opened = []
             if partial:
@@ -53,7 +50,7 @@ def register(app, secret):
                 row["trashed_at"] = iso(row["trashed_at"])
             scope = {}
             if partial:
-                scope = dict(opened=opened, library_id=lid, tree_revision=str(tree))
+                scope = dict(opened=opened, library_id=lid, tree_revision=str(head["tree_revision"]))
         return response(request, {
             **scope, "start_cursor": cursor, "library_epoch": lib["epoch"],
             "folders": folder_rows, "tags": tag_rows, "assets": asset_rows,

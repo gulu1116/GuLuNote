@@ -1,11 +1,26 @@
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import NoResultFound
 from app import __version__
 from app.core.types import uid, now
 from app.core.errors import require
 from .schema import libraries, heads
 from .runtime_gate import RuntimeGate
+
+
+READ_HEAD = select(
+    heads.c.library_id, heads.c.tree_revision, heads.c.authorization_version,
+    heads.c.last_change_seq, heads.c.search_revision,
+)
+_counters = READ_HEAD.subquery()
+_VERSIONED = select(libraries, _counters).outerjoin(_counters, _counters.c.library_id == libraries.c.id)
+
+
+def require_head(head):
+    """A pageable read requires its counters even when it returns no items."""
+    if head["library_id"] is None:
+        raise NoResultFound("Missing library head")
 
 
 def row_dicts(rows):
@@ -60,6 +75,15 @@ class Database:
         """Verify the active library on the connection used for the entire read."""
         with (self.snapshot() if snapshot else self.engine.connect()) as conn:
             yield conn, self.identity(conn)
+
+    @contextmanager
+    def versioned_library(self):
+        """Never hide an invalid identity. The caller checks the head at the original decision point."""
+        with self.snapshot() as conn:
+            library = dict(conn.execute(_VERSIONED).mappings().one())
+            head = {key: library.pop(key) for key in _counters.c.keys()}
+            self.verify_identity(conn, library)
+            yield conn, library, head
 
     def current_library(self):
         with self.read_library() as (_, library):

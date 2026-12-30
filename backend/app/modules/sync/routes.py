@@ -4,7 +4,7 @@ from app.core.errors import require
 from app.core.types import Command
 from app.infrastructure.pagination import decode_cursor, encode_cursor
 from app.infrastructure.schema import changes, heads, id_key
-from app.infrastructure.uow import SignedSnapshot, read_for_edit
+from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, response_rows, write_command
 from app.modules.notes.schema import notes, versions
@@ -113,7 +113,7 @@ def register(app):
 
         ids = sorted(set(note_ids.split(",")))
         require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
-        with read_for_edit(db) as (c, library, head):
+        with db.versioned_library() as (c, library, head):
             lid = library["id"]
             query = select(notes, folders.c.section_id).join(
                 folders, folders.c.id == notes.c.folder_id

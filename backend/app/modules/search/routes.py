@@ -1,8 +1,7 @@
 from fastapi import Request
 from datetime import UTC, datetime
 from typing import Literal
-from sqlalchemy import select
-from app.infrastructure.schema import heads
+from app.infrastructure.db import require_head
 from app.core.errors import require
 from app.core.types import digest
 from .cursor import encode, decode
@@ -44,9 +43,9 @@ def register(app):
         since, created = _utc(updated_since), _utc(created_since)
         require(1 <= limit <= 100, "INVALID_INPUT", "分页数量无效", 422)
         secret = (db.config.root / "secrets/session.key").read_bytes()
-        with db.read_library(snapshot=True) as (c, lib):
+        with db.versioned_library() as (c, lib, head):
             lid = lib["id"]
-            head = c.execute(select(heads).where(heads.c.library_id == lid)).mappings().one()
+            require_head(head)
             rev = head["search_revision"]
             binding = digest([lid, lib["epoch"], head["authorization_version"], head["tree_revision"],
                               rev, q, scope, tag_ids, favorite, sort, title_only, limit,

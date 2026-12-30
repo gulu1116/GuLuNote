@@ -7,6 +7,24 @@ from api_client import edit_scope as scope, post
 from app.core.types import uid
 
 
+def test_paged_reads_keep_their_original_missing_head_boundaries(client, db, sql_calls):
+    from app.infrastructure.schema import heads
+
+    paths = ("notes", "notes?home=true", "search?title_only=true", "sync/catalog?partial=true")
+    for path in paths:
+        sql_calls.clear()
+        assert client.get("/api/v1/" + path).status_code == 200
+        assert sum("FROM libraries" in q or "FROM library_heads" in q for q in sql_calls) == 1
+    with db.engine.begin() as conn:
+        conn.execute(heads.delete())
+    for path in paths:
+        result = client.get("/api/v1/" + path)
+        assert result.status_code == 503 and result.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert client.get("/api/v1/notes?section_counts=true").status_code == 200
+    bad = client.get("/api/v1/notes", params={"note_ids": ",".join(["x"] * 51)})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "INVALID_INPUT"
+
+
 def test_breadcrumb_checks_keep_first_folder_error_and_reject_deleted_ancestors(client, db):
     from app.modules.catalog.queries import paths_for
 

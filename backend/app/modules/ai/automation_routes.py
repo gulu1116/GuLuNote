@@ -7,7 +7,7 @@ from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
 from app.http import response, write_command
 from app.infrastructure.db import library_rows
-from app.infrastructure.uow import SignedSnapshot, read_for_edit
+from app.infrastructure.uow import SignedSnapshot
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.modules.catalog.queries import folder, location
@@ -36,7 +36,7 @@ def register(app):
 
     @app.get("/api/v1/ai/organization/rules")
     def listing(request: Request, preview: str | None = None):
-        with read_for_edit(db) as (conn, library, head):
+        with db.versioned_library() as (conn, library, head):
             tx = SignedSnapshot(db, conn, library, head)
             settings, state = features.read(conn, library)
             if preview:

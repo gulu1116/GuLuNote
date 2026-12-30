@@ -4,7 +4,6 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Expected
 from app.infrastructure.edit import check, library_proof
-from app.infrastructure.uow import read_for_edit
 from app.http import response, response_rows, write_command
 from app.modules import features
 from app.modules.ai.history import readable
@@ -84,7 +83,7 @@ def register(app):
 
     @app.get("/api/v1/projects")
     def listing(request: Request, task_id: str | None = None):
-        with read_for_edit(db) as (c, lib, head):
+        with db.versioned_library() as (c, lib, head):
             return response(request, snapshot(db, c, lib, head, task_id))
 
     @app.post("/api/v1/projects")

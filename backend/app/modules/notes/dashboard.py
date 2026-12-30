@@ -1,19 +1,39 @@
-"""Bounded workbench reads from one visible, unarchived snapshot."""
-from sqlalchemy import func, select
-from app.modules.catalog.queries import tag_names
+"""Shared note listing, sidebar counts and bounded workbench reads."""
+from sqlalchemy import bindparam, func, select
+from app.modules.catalog.queries import blocked_descendants, tag_names
 from app.modules.catalog.schema import folders, closure, sections
 from .schema import notes
 from . import read
 
 
+def listing(lid, *, include_archived=False, archived_only=False):
+    query = select(
+        *read.HEADER_COLUMNS,
+        func.substring(notes.c.markdown, 1, 320).label("excerpt"), folders.c.section_id,
+    ).join(folders, folders.c.id == notes.c.folder_id).where(
+        notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
+        folders.c.state == "active", notes.c.folder_id.not_in(
+            blocked_descendants().where(folders.c.library_id == lid))
+    )
+    if archived_only:
+        return query.where(notes.c.archived_at.is_not(None))
+    return query if include_archived else query.where(notes.c.archived_at.is_(None))
+
+
+def _section_totals(query, *dimensions):
+    groups = sections.c.code, *dimensions
+    return query.with_only_columns(*groups, func.count()).join(
+        sections, sections.c.id == folders.c.section_id
+    ).group_by(*groups)
+
+
+SECTION_TOTALS = _section_totals(listing(bindparam("lid")))
+
+
 def home(conn, query, library, tree):
     lid = library["id"]
     totals = dict(recent=0, pinned=0, inbox=0)
-    for section, pinned, count in conn.execute(
-        query.with_only_columns(sections.c.code, notes.c.is_pinned, func.count())
-        .join(sections, sections.c.id == folders.c.section_id)
-        .group_by(sections.c.code, notes.c.is_pinned)
-    ):
+    for section, pinned, count in conn.execute(_section_totals(query, notes.c.is_pinned)):
         totals["recent"] += count
         if pinned:
             totals["pinned"] += count
