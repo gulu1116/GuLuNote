@@ -204,6 +204,47 @@ def test_legacy_tag_delete_only_publishes_the_tag(client, db):
         assert not conn.scalar(select(events.c.id).where(events.c.operation_id == args["operation_id"]))
 
 
+def test_tag_names_resolve_once_by_normalized_key_in_input_order(client, db, sql_calls):
+    from api_client import command, data
+    from app.infrastructure.schema import changes, heads
+    from app.modules.catalog.schema import tags
+    from library_state import snapshot
+
+    row = data(post(client, "/notes", title="星图"))
+    path = "/api/v1/notes/" + row["id"] + "/metadata"
+    keep = data(post(client, "/tags", name="月球"))["id"]
+    assert post(client, "/tags", name=" 月球 ").json()["error"]["code"] == "NAME_CONFLICT"
+    before = snapshot(db)
+    for names in [["有效", " "], ["有效", "x" * 129]]:
+        invalid = client.patch(path, json=command(row, new_tag_names=names))
+        assert invalid.status_code == 422 and invalid.json()["error"]["code"] == "INVALID_INPUT"
+    assert snapshot(db) == before
+    with db.engine.connect() as conn:
+        start = conn.scalar(select(heads.c.last_change_seq))
+    names = [f"采样{i}" for i in range(257)]
+    payload = command(row, new_tag_names=[" 月球 ", "星图 A", "星图 a", "E\u0301", "é", *names, "星图 a", names[0]])
+    sql_calls.clear()
+    updated = data(client.patch(path, json=payload))
+    reads = [q for q in sql_calls if "FROM tags" in q and "tags.name_key_hash" in q]
+    inserts = [q for q in sql_calls if q.startswith("INSERT INTO tags ")]
+    assert updated == data(client.get(path.removesuffix("/metadata")))
+    assert updated["revision"] == "2" and keep in updated["tag_ids"]
+    assert client.patch(path, json=payload).headers["x-operation-replayed"] == "true"
+    with db.engine.connect() as conn:
+        stream = conn.execute(select(changes).where(changes.c.seq > start).order_by(changes.c.seq)).all()
+        ids = dict(conn.execute(select(tags.c.id, tags.c.name)).all())
+        assert stream[-1].entity_id == row["id"]
+        assert [ids[r.entity_id] for r in stream[:-1]] == ["星图 A", "É", *names]
+        assert updated["tag_ids"] == sorted(ids)
+        assert updated["tags"] == [ids[k] for k in sorted(ids)]
+    conflict = client.patch(path, json=command(updated, new_tag_names=["新建", "月球"], remove_tag_ids=[keep]))
+    assert conflict.status_code == 422 and conflict.json()["error"]["code"] == "INVALID_INPUT"
+    assert updated == data(client.get(path.removesuffix("/metadata")))
+    with db.engine.connect() as conn:
+        assert dict(conn.execute(select(tags.c.id, tags.c.name)).all()) == ids
+    assert len(reads) == len(inserts) == 2
+
+
 def test_tag_impact(client):
     row = post(client, "/notes", title="tags").json()["data"]
     payload = dict(library_id=row["library_id"], library_epoch=client.epoch, edit_token=row["edit_token"],
@@ -320,7 +361,7 @@ def test_confirm_rechecks_ancestors_without_revising_blocked_notes(client, db):
         assert list(conn.scalars(select(note_tags.c.note_id))) == [ids[1]]
 
 
-def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypatch):
+def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypatch, sql_calls):
     from app.core.errors import Problem
     from app.infrastructure.schema import events
     from app.modules.catalog.schema import tags
@@ -350,7 +391,9 @@ def test_tag_created_inside_failed_savepoint_is_not_reused(client, db, monkeypat
     monkeypatch.setattr(editing, "amend", fail_first)
     op = uid()
     args = dict(operation_id=op, library_id=lid, batch_id=batch["batch_id"], note_ids=list(selected))
+    sql_calls.clear()
     result = post(client, "/notes/batch", **args).json()["data"]
+    assert sum("tags.name_key_hash =" in q for q in sql_calls) == 1
     assert post(client, "/notes/batch", **args).json()["data"] == result
     failed, second, third = attempts
     assert result["items"] == {failed: "REVISION_CONFLICT", second: "success", third: "success"}

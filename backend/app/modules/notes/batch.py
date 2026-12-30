@@ -16,7 +16,7 @@ from app.modules.catalog.queries import blocked_descendants, tag_details
 from app.modules.catalog.service import location, require_folder
 from app.http import write_command
 from app.modules.catalog.schema import folders, note_tags, sections, tags
-from . import editing, impact, lifecycle
+from . import editing, impact, lifecycle, tag_changes
 from .schema import batches, batch_items, notes
 
 
@@ -88,13 +88,13 @@ def eligibility(tx, params, selected):
         .join(sections, sections.c.id == folders.c.section_id)
         .where(notes.c.library_id == tx.lid, notes.c.state == "active",
                notes.c.id.in_(selected), folders.c.state == "active"))}
-    missing, tagged, tag = False, set(), None
+    missing, tagged, tag, parts = False, set(), None, None
     if action == "move":
         missing = not tx.conn.scalar(select(folders.c.id).where(
             folders.c.id == target, folders.c.library_id == tx.lid, folders.c.state == "active"))
     if action in {"add", "remove"}:
-        match = (tags.c.name_key_hash == name_parts(target, 128)[2] if action == "add"
-                 else tags.c.id == target)
+        parts = name_parts(target, 128) if action == "add" else None
+        match = tags.c.name_key_hash == parts[2] if parts else tags.c.id == target
         tag = tx.conn.scalar(select(tags.c.id).where(tags.c.library_id == tx.lid, match))
         missing = not tag and action == "remove"
         if tag:
@@ -115,7 +115,7 @@ def eligibility(tx, params, selected):
                 or action == "favorite" and bool(row.is_favorite) == value):
             return "NO_CHANGES"
 
-    return {nid: why for nid, rev in selected.items() if (why := reason(nid, rev))}, current, tag
+    return {nid: why for nid, rev in selected.items() if (why := reason(nid, rev))}, current, (tag, parts)
 
 
 def preview(tx, cmd):
@@ -154,20 +154,21 @@ def preview(tx, cmd):
                 revisions=selected, expires_at=iso(expiry))
 
 
-def first_tag(tx, name, rows, result, batch_id):
+def first_tag(tx, parts, rows, result, batch_id):
     """Create a tag with the first successful link, never retaining a rolled-back ID."""
     for nid in list(rows):
         row = rows.pop(nid)
         try:
             with tx.savepoint():
-                tag = editing.tag_id(tx, name)
+                tag, = tag_changes.create_missing(tx, [parts]).values()
                 editing.amend(tx, row, {}, {tag}, set(), batch_id=batch_id)
             return tag
         except Problem as exc:
             result[nid] = exc.code
 
 
-def change_fields(tx, params, rows, result, batch_id, tag):
+def change_fields(tx, params, rows, result, batch_id, target):
+    tag, parts = target
     action, value = params["action"], params["value"]
     values, add, remove = {}, set(), set()
     if action == "archive":
@@ -187,7 +188,7 @@ def change_fields(tx, params, rows, result, batch_id, tag):
         for nid, labels in tag_details(tx.conn, rows, tag_library=tx.lid).items():
             rows[nid]["tag_ids"] = labels["tag_ids"]
         if not tag:
-            tag = first_tag(tx, params["target"], rows, result, batch_id)
+            tag = first_tag(tx, parts, rows, result, batch_id)
             if not rows:
                 return
         (add if action == "add" else remove).add(tag)
@@ -207,7 +208,7 @@ def change_fields(tx, params, rows, result, batch_id, tag):
         if not deltas:
             continue
         with tx.batch_log():
-            editing.apply_tags(tx, deltas, add, remove)
+            tag_changes.update_links(tx, deltas, add, remove)
             editing.revise_many(tx, deltas, values)
             for nid, delta in deltas.items():
                 revision = rows[nid]["revision"]
@@ -229,7 +230,7 @@ def confirm(tx, cmd):
             "INVALID_INPUT", "Confirm only available items", 422)
     result = {i["note_id"]: i["status"] for i in items if i["status"] != "ready"}
     pending = {i["note_id"]: i["revision"] for i in items if i["status"] == "ready"}
-    reasons, current, tag = eligibility(tx, params, pending)
+    reasons, current, target = eligibility(tx, params, pending)
     result.update(reasons)
     ready = {nid: rev for nid, rev in pending.items() if nid not in reasons}
     action = params["action"]
@@ -246,7 +247,7 @@ def confirm(tx, cmd):
             except Problem as exc:
                 result[nid] = exc.code
         if rows and action in {"move", "archive", "favorite", "remove", "add"}:
-            change_fields(tx, params, rows, result, cmd.batch_id, tag)
+            change_fields(tx, params, rows, result, cmd.batch_id, target)
     # Publish only newly processed statuses. Earlier confirmations stay immutable.
     statuses = defaultdict(list)
     for nid in pending:

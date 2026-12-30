@@ -2,12 +2,10 @@
 from itertools import batched
 from typing import Literal
 
-from fastapi import Request
 from sqlalchemy import delete, literal, select, update
 
 from app.core.errors import require
-from app.core.types import Expected, digest, name_parts
-from app.http import write_command
+from app.core.types import Expected, digest, name_parts, uid
 from app.modules.catalog.schema import tags, note_tags
 from .schema import notes
 
@@ -16,6 +14,53 @@ class TagChange(Expected):
     action: Literal["merge", "rename", "delete"]
     target: str = ""
     confirmation: str | None = None
+
+
+def create_missing(tx, parts):
+    """Insert normalized names in first-use order after checking absence under the head lock."""
+    rows = [dict(id=uid(), library_id=tx.lid, name=name, name_key=key, name_key_hash=hashed, revision=1)
+            for name, key, hashed in parts]
+    tx.conn.execute(tags.insert(), rows)
+    with tx.batch_log():
+        for row in rows:
+            tx.change("tag", row["id"], 1)
+    return {row["name_key_hash"]: row["id"] for row in rows}
+
+
+def resolve(tx, names, known=None, *, create_only=False):
+    """Reuse successful items only. A rolled-back savepoint must never publish new IDs."""
+    resolved = {n: known[n] for n in names if known and n in known}
+    column = tags.c.name_key_hash
+    for group in batched(dict.fromkeys(n for n in names if n not in resolved), 256):
+        parts = {raw: name_parts(raw, 128) for raw in group}
+        hashes = [p[2] for p in parts.values()]
+        match = column == hashes[0] if len(group) == 1 else column.in_(hashes)
+        ids = dict(tx.conn.execute(select(column, tags.c.id).where(tags.c.library_id == tx.lid, match)).all())
+        require(not create_only or not ids, "NAME_CONFLICT", "标签已存在")
+        missing = {}
+        for part in parts.values():
+            if part[2] not in ids:
+                missing.setdefault(part[2], part)
+        if missing:
+            ids.update(create_missing(tx, missing.values()))
+        resolved.update((raw, ids[h]) for raw, (_, _, h) in parts.items())
+    return resolved
+
+
+def validate(tx, ids, message):
+    if ids:
+        found = tx.conn.scalars(select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.id.in_(ids)))
+        require(set(found) == ids, "INVALID_INPUT", message, 422)
+
+
+def update_links(tx, ids, add, remove):
+    if remove:
+        tx.conn.execute(delete(note_tags).where(
+            note_tags.c.note_id.in_(ids), note_tags.c.tag_id.in_(remove)))
+    if add:
+        ordered = sorted(add)
+        tx.conn.execute(note_tags.insert(), [
+            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for nid in ids for tid in ordered])
 
 
 def _tag(tx, tid):
@@ -88,9 +133,3 @@ def apply(tx, tid, cmd):
                 tx.event("note", nid, "tags", revision, revision + 1, delta=delta)
     tx.head["search_revision"] += 1
     return {"notes": len(rows)}
-
-
-def register(app):
-    @app.post("/api/v1/tags/{id}/changes")
-    def change(id: str, cmd: TagChange, request: Request):
-        return write_command(request, cmd, lambda tx: apply(tx, id, cmd))

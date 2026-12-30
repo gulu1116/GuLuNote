@@ -90,8 +90,11 @@ def register(app):
     object_history.register(app)
     from . import batch, tag_changes
     batch.register(app)
-    tag_changes.register(app)
     db = app.state.db
+
+    @app.post("/api/v1/tags/{id}/changes")
+    def change(id: str, cmd: tag_changes.TagChange, request: Request):
+        return write_command(request, cmd, lambda tx: tag_changes.apply(tx, id, cmd))
 
     def write_note(request, cmd, id, action, *, body=True):
         return write_command(request, cmd, action, read_guard=lambda tx: service.get(tx.conn, tx.lid, id, body=body))
@@ -395,20 +398,15 @@ def register(app):
     @app.get("/api/v1/tags")
     def get_tags(request: Request):
         with db.engine.connect() as c:
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(tags).where(tags.c.library_id == db.identity(c)["id"])
-                ).mappings()
-            ]
-            for r in rows:
-                r["revision"] = str(r["revision"])
+            query = select(tags).where(tags.c.library_id == db.identity(c)["id"])
+            rows = [dict(r, revision=str(r["revision"])) for r in c.execute(query).mappings()]
         return response(request, {"items": rows})
 
     @app.post("/api/v1/tags")
     def create_tag(cmd: Tag, request: Request):
         def action(tx):
-            return {"id": editing.tag_id(tx, cmd.name, create_only=True), "revision": "1"}
+            created = tag_changes.resolve(tx, [cmd.name], create_only=True)
+            return {"id": created[cmd.name], "revision": "1"}
 
         return write_command(request, cmd, action)
 

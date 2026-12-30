@@ -1,19 +1,18 @@
 """原读取、属性差量和覆盖前保护。所有写入在库头锁内执行。"""
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 
 from app.platform.files import file_sha256
 from app.core.errors import require
-from app.core.types import content_hash, digest, iso, name_parts, now, uid
+from app.core.types import content_hash, digest, iso, now
 from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.modules.assets.schema import assets
 from app.modules.assets.references import write_links
-from app.modules.catalog.schema import note_tags, tags
 from app.modules.catalog.service import location
 from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
-from . import service
+from . import service, tag_changes
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
 from .proofs import edit_view, note_proof, note_signer
@@ -32,20 +31,6 @@ def describe(tx, note, *, with_event=True):
             events.c.entity_type == "note", events.c.entity_id == note["id"],
             events.c.after_revision == int(row["revision"])))
     return row
-
-
-def tag_id(tx, name, *, create_only=False):
-    name, key, hashed = name_parts(name, 128)
-    existing = tx.conn.scalar(select(tags.c.id).where(
-        tags.c.library_id == tx.lid, tags.c.name_key_hash == hashed))
-    if existing:
-        require(not create_only, "NAME_CONFLICT", "标签已存在")
-        return existing
-    tid = uid()
-    tx.conn.execute(tags.insert().values(
-        id=tid, library_id=tx.lid, name=name, name_key=key, name_key_hash=hashed, revision=1))
-    tx.change("tag", tid, 1)
-    return tid
 
 
 def check_tree(tx, revision):
@@ -80,29 +65,14 @@ def flag(tx, note, field, value):
     return revise(tx, note, {field: value})
 
 
-def validate_tags(tx, ids, message):
-    if ids:
-        found = tx.conn.scalars(select(tags.c.id).where(tags.c.library_id == tx.lid, tags.c.id.in_(ids)))
-        require(set(found) == ids, "INVALID_INPUT", message, 422)
-
-
-def apply_tags(tx, ids, add, remove):
-    if remove:
-        tx.conn.execute(delete(note_tags).where(
-            note_tags.c.note_id.in_(ids), note_tags.c.tag_id.in_(remove)))
-    if add:
-        ordered = sorted(add)
-        tx.conn.execute(note_tags.insert(), [
-            dict(note_id=nid, tag_id=tid, library_id=tx.lid) for nid in ids for tid in ordered])
-
-
 def patch(tx, original, cmd, *, undo_of=None, manual=True):
     before = set(original["tag_ids"])
     add, remove = set(cmd.add_tag_ids), set(cmd.remove_tag_ids)
     require(remove <= before and not add & remove, "INVALID_INPUT", "Invalid tag delta", 422)
-    validate_tags(tx, add, "Missing tags")
-    add.update(tag_id(tx, name) for name in cmd.new_tag_names)
-    require(not add & remove, "INVALID_INPUT", "Overlapping tags", 422)
+    tag_changes.validate(tx, add, "Missing tags")
+    if cmd.new_tag_names:
+        add.update(tag_changes.resolve(tx, cmd.new_tag_names).values())
+        require(not add & remove, "INVALID_INPUT", "Overlapping tags", 422)
     values = {k: getattr(cmd, k) for k in NOTE_FIELDS if k in cmd.model_fields_set}
     if cmd.title is not None:
         values["title"] = cmd.title.strip() or "未命名笔记"
@@ -141,7 +111,7 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
     nid = original["id"]
     if not (add or remove or any(original[k] != v for k, v in values.items())):
         return {}
-    apply_tags(tx, [nid], add, remove)
+    tag_changes.update_links(tx, [nid], add, remove)
     updated = revise(tx, original, values)
     revision = updated["revision"]
     if "title" in values:

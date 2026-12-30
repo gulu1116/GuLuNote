@@ -4,7 +4,7 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import id_key
-from app.modules.notes import editing, service as notes
+from app.modules.notes import editing, service as notes, tag_changes
 from app.modules.catalog.queries import tag_links
 from app.modules.catalog.schema import note_tags
 from app.modules.catalog.service import NoteDestinations, location, location_lookup, paths_for, undo_created
@@ -81,10 +81,6 @@ def _tag_links(tx, ids):
             if visible is not None:
                 displayed.append(visible)
     return grouped
-
-
-def _named_tags(tx, cmd, known):
-    return {name: known.get(name) or editing.tag_id(tx, name) for name in dict.fromkeys(cmd.tag_names)}
 
 
 def require_destination(folder):
@@ -165,7 +161,7 @@ def apply_group(tx, items):
             with tx.savepoint():
                 # 外层命令统一去重，每篇保留独立的可撤销记录。
                 operation_id = uid()
-                names = _named_tags(tx, cmd, known)
+                names = tag_changes.resolve(tx, cmd.tag_names, known)
                 results[rid] = _apply(tx, cmd, a, note, operation_id, folders,
                                       links=links.get(note["id"]), names=names)
             known.update(names)
@@ -179,7 +175,7 @@ def _apply(tx, cmd, a, n, operation_id, folders, *, links=None, names=None, auto
         links = _tag_links(tx, [n["id"]])[n["id"]]
     existing_tags, visible = links or (set(), [])
     if names is None:
-        names = _named_tags(tx, cmd, {})
+        names = tag_changes.resolve(tx, cmd.tag_names)
     tag_ids = set(cmd.tag_ids).union(names.values())
     target, created_folders = _target(tx, a, cmd, folders)
     added = tag_ids - existing_tags
@@ -195,11 +191,11 @@ def _apply(tx, cmd, a, n, operation_id, folders, *, links=None, names=None, auto
         if moving:
             after = editing.revise(tx, n, editing.move_values(target, manual=False))
         if tag_ids:
-            editing.validate_tags(tx, existing_tags | added, "标签不存在")
-            editing.apply_tags(tx, [n["id"]], added, set())
+            tag_changes.validate(tx, existing_tags | added, "标签不存在")
+            tag_changes.update_links(tx, [n["id"]], added, set())
             after = editing.revise(tx, after, {})
     else:
-        editing.validate_tags(tx, set(cmd.tag_ids), "Missing tags")
+        tag_changes.validate(tx, set(cmd.tag_ids), "Missing tags")
         move = editing.move_values(target) if moving else {}
         if tag_ids:
             n["tag_ids"] = visible
@@ -266,8 +262,8 @@ def undo(tx, id):
         values = editing.move_values(location(tx, before["folder_id"]), undo=note, conflict="UNDO_CONFLICT")
         note = editing.revise(tx, note, values)
     if added:
-        editing.validate_tags(tx, existing - added, "标签不存在")
-        editing.apply_tags(tx, [note["id"]], set(), added)
+        tag_changes.validate(tx, existing - added, "标签不存在")
+        tag_changes.update_links(tx, [note["id"]], set(), added)
         note = editing.revise(tx, note, {})
     if favorite_changed:
         editing.flag(tx, note, "is_favorite", before["favorite"])
