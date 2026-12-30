@@ -272,20 +272,21 @@ def successful_analysis(conn, library, note_id):
     return next(snapshots(conn, library, [id])) if id else None
 
 
-def _recent(conn, lib, table, query, offset, limit, *filters):
-    # Page IDs before touching the payload, including on a deep or empty page.
-    c = table.c
-    page = (select(c.id, c.created_at).where(readable(table, lib), *filters)
-            .order_by(c.created_at.desc(), c.id).offset(offset).limit(limit + 1).subquery())
-    query = query.join(page, page.c.id == c.id).order_by(page.c.created_at.desc(), page.c.id)
+def recent_page(conn, lib, timestamp, offset, limit, *filters, fields=()):
+    """Order and page IDs before touching large JSON payloads, even on a deep or empty page."""
+    table = timestamp.table
+    page = (select(table.c.id, timestamp.label("stamp")).where(readable(table, lib), *filters)
+            .order_by(timestamp.desc(), table.c.id).offset(offset).limit(limit + 1).subquery())
+    query = (select(*(fields or (table,))).join(page, page.c.id == table.c.id)
+             .order_by(page.c.stamp.desc(), page.c.id))
     rows = conn.execute(query).mappings().all()
     return rows[:limit], offset + limit if len(rows) > limit else None
 
 
 def batch_history(conn, lib, offset, limit):
     c = batches.c
-    query = select(c.id, func.json_length(c.items_json).label("size"), c.items_json[0].label("first"), c.created_at)
-    rows, next_offset = _recent(conn, lib, batches, query, offset, limit)
+    fields = c.id, func.json_length(c.items_json).label("size"), c.items_json[0].label("first"), c.created_at
+    rows, next_offset = recent_page(conn, lib, c.created_at, offset, limit, fields=fields)
     items = [dict(id=r["id"], count=r["size"], first_title=r["first"]["title"] if r["size"] else "",
                   created_at=iso(r["created_at"])) for r in rows]
     return {"batch_limit": BATCH_LIMIT, "items": items, "next_offset": next_offset}
@@ -293,7 +294,7 @@ def batch_history(conn, lib, offset, limit):
 
 def operation_history(conn, lib, note_id, offset, limit):
     filters = [operations.c.note_id == note_id] if note_id else []
-    rows, next_offset = _recent(conn, lib, operations, select(operations), offset, limit, *filters)
+    rows, next_offset = recent_page(conn, lib, operations.c.created_at, offset, limit, *filters)
     items = [dict(r, created_at=iso(r["created_at"]),
                   can_undo=r["epoch"] == lib["epoch"] and r["state"] == "applied") for r in rows]
     return {"items": items, "next_offset": next_offset}

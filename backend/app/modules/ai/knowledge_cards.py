@@ -14,7 +14,7 @@ from app.modules.tasks.dates import Clock
 from app.modules.tasks.schema import tasks
 from . import knowledge_sources, sources
 from .collections import member_ids
-from .history import readable
+from .history import readable, recent_page
 from .schema import knowledge_cards as cards, collections
 from .withdrawal import STUDY_UNAVAILABLE, personal_fields
 
@@ -109,33 +109,32 @@ def page(tx, term, offset, limit, *, kind, include_summary, note_id, request_id,
     kinds = [kind] if kind else ["project", "study"]
     if not kind and include_summary:
         kinds.append("summary")
-    query = select(cards).where(readable(cards, tx.library), c.kind.in_(kinds))
+    filters = [c.kind.in_(kinds)]
     if note_id:
-        query = query.where(c.note_id == note_id)
+        filters.append(c.note_id == note_id)
     if request_id:
-        query = query.where(c.request_id == request_id)
+        filters.append(c.request_id == request_id)
     if due:
         today = Clock.read(tx.conn, tx.library).today.isoformat()
-        query = query.where(
+        filters.extend((
             c.kind == "study", c.payload_json["paused"].as_boolean().is_(False),
             c.payload_json["due_date"].as_string() <= today,
-        )
-    query = query.order_by(c.updated_at.desc(), c.id)
+        ))
     checked = {}
     if term:
-        more = False
+        query = select(cards).where(readable(cards, tx.library), *filters).order_by(c.updated_at.desc(), c.id)
+        next_offset = None
         for index, (id, proof) in enumerate(matches(tx, query, term)):
             if index < offset:
                 continue
             if len(checked) == limit:
-                more = True
+                next_offset = offset + limit
                 break
             checked[id] = proof
         rows = tx.conn.execute(query.where(cards.c.id.in_(checked))).mappings() if checked else ()
     else:
-        page_rows = tx.conn.execute(query.offset(offset).limit(limit + 1)).mappings().all()
-        rows, more = page_rows[:limit], len(page_rows) > limit
-    return {"items": details(tx, rows, checked), "next_offset": offset + limit if more else None}
+        rows, next_offset = recent_page(tx.conn, tx.library, c.updated_at, offset, limit, *filters)
+    return {"items": details(tx, rows, checked), "next_offset": next_offset}
 
 
 def details(tx, rows, checked=None):

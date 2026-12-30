@@ -497,6 +497,10 @@ def test_card_search_matches_displayed_fields_across_tied_and_hidden_rows(client
     assert not any("sources_json" in statement for statement in sql_calls)
     rendered = page()["items"] + page(offset=100)["items"]
     assert len(rendered) == 142
+    assert [item["id"] for item in rendered] == sorted([initial, *(row["id"] for row in entries)])
+    assert page(offset=139, limit=2) == {"items": rendered[139:141], "next_offset": 141}
+    assert page(offset=141, limit=1) == {"items": rendered[141:], "next_offset": None}
+    assert page(offset=142) == {"items": [], "next_offset": None}
     for term, offset in (("strasse", 100), ("来源不可用", 4), ("NULL", 9), ("原文", 117)):
         matches = [
             row for row in rendered
