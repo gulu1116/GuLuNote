@@ -553,6 +553,26 @@ it("ignores a missing page and drops late older entries after a complete empty f
   expect(messages().entries).toEqual([]);
 });
 
+it.each([false, true])("keeps a newer project draft when a previous save completes (reopened %s)", async (reopen) => {
+  await open(false);
+  const first = { ...card, scope_json: { folder_id: "a" } };
+  const second = { ...card, id: "second", scope_json: { folder_id: "b" } };
+  const select = (value: typeof first) =>
+    act(async () => slot(KnowledgeCardView).onRegenerate(value));
+  await select(first);
+  const finish = slot(ProjectCard).onSaved;
+  await select(second);
+  if (reopen) await select(first);
+  const active = slot(ProjectCard);
+  await act(async () => finish());
+  expect(page.api).toHaveBeenCalledTimes(2);
+  expect(slot(ProjectCard)?.card.id).toBe(active.card.id);
+  expect(slot(ProjectCard)?.scope).toEqual(active.card.scope_json);
+  await act(async () => active.onSaved());
+  expect(page.api).toHaveBeenCalledTimes(3);
+  expect(slot(ProjectCard)).toBeUndefined();
+});
+
 it.each(["session", "tab", "denial", "second card", "unmount"])(
   "never previews an old collection after a change of %s",
   async (reason) => {

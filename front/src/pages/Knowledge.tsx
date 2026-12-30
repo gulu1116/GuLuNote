@@ -136,7 +136,7 @@ export function Knowledge() {
           collection_id: chosen.id,
         });
       } else setScope({ ...c.scope_json });
-      setUpdating(c);
+      setUpdating({ ...c });
       setError("");
     } catch (e) {
       if (current()) setError((e as Error).message);
@@ -211,7 +211,9 @@ export function Knowledge() {
                   title={updating.title}
                   onSaved={() => {
                     if (!currentView()) return;
-                    setUpdating(undefined);
+                    setUpdating((active) =>
+                      active === updating ? undefined : active,
+                    );
                     void load();
                   }}
                 />
