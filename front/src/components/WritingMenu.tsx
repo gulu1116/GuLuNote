@@ -21,11 +21,14 @@ export function WritingMenu({
   const [query, setQuery] = useState("");
   const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const needle = query.trim().toLocaleLowerCase();
-  const references = data!.notes
-    .filter(
-      (n) => n.id !== note.id && n.title.toLocaleLowerCase().includes(needle),
-    )
-    .slice(0, 30);
+  const references: Note[] = [];
+  if (command.kind === "reference") {
+    for (const n of data!.notes) {
+      if (n.id === note.id || (needle && !n.title.toLocaleLowerCase().includes(needle))) continue;
+      references.push(n);
+      if (references.length === 30) break;
+    }
+  }
   function apply(text: string) {
     try {
       command.apply(text);
