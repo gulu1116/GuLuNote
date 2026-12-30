@@ -515,6 +515,9 @@ def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(cl
 
 
 def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch, sql_calls):
+    from sqlalchemy import event
+    from sqlalchemy.exc import SQLAlchemyError
+
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
     notes = [post(client, "/notes", title=f"整理{i}", markdown="正文").json()["data"] for i in range(5)]
@@ -559,11 +562,30 @@ def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkey
     payload[keys[3]]["new_folder_proposal"] = {**proposal, "segments": ["未确认"]}
     payload[keys[3]]["tag_names"] = ["不应写入"]
     body = dict(operation_id=op, library_epoch=client.epoch, items=payload)
+    writes = ("UPDATE ai_analyses ", "INSERT INTO ai_organization_operations ")
+    before = snapshot(db)
+    engine = client.app.state.db.engine
+
+    def interrupt(conn, cursor, query, *args):
+        if query.startswith(statement):
+            raise SQLAlchemyError("interrupted application")
+
+    for statement in writes:
+        event.listen(engine, "after_cursor_execute", interrupt)
+        try:
+            failed = post(client, "/ai/organization/apply", **body)
+            assert failed.status_code == 503 and failed.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        finally:
+            event.remove(engine, "after_cursor_execute", interrupt)
+        assert snapshot(db) == before
+
     sql_calls.clear()
     response = post(client, "/ai/organization/apply", **body)
     assert response.is_success
     notes_read = [q for q in sql_calls if q.startswith("SELECT notes.id")]
     assert len(notes_read) == 1 and "notes.markdown" not in notes_read[0]
+    for statement in writes:
+        assert sum(q.startswith(statement) for q in sql_calls) == 1
     assert sum(q.startswith("SELECT app_settings.") for q in sql_calls) == 1
     result = response.json()["data"]["items"]
     assert post(client, "/ai/organization/apply", **body).json()["data"]["items"] == result

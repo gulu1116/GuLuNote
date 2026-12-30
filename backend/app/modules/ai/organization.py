@@ -1,5 +1,7 @@
 """Apply and undo confirmed suggestions through the normal note/catalog services."""
 
+from itertools import batched
+
 from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
@@ -8,6 +10,7 @@ from app.modules.notes import editing, read as notes, tag_changes
 from app.modules.catalog.queries import location, location_lookup, paths_for, tag_links
 from app.modules.catalog.schema import note_tags
 from app.modules.catalog.service import NoteDestinations, undo_created
+from .commands import BATCH_LIMIT
 from .schema import analyses, operations
 
 
@@ -124,7 +127,9 @@ def _target(tx, a, cmd, folders):
 def apply_one(tx, analysis, cmd, note, operation_id, *, automatic=False):
     folders = _Folders(tx, [cmd], [note])
     _applicable(tx, analysis, cmd, note, folders)
-    return _apply(tx, cmd, analysis, note, operation_id, folders, automatic=automatic)
+    record = _apply(tx, cmd, analysis, note, operation_id, folders, automatic=automatic)
+    _save_operations(tx, [record])
+    return {"applied": True, "operation_id": operation_id}
 
 
 def apply_analysis(tx, id, cmd):
@@ -156,17 +161,22 @@ def apply_group(tx, items):
             results[rid] = {"error": exc.code}
     links = _tag_links(tx, (n["id"] for _, cmd, _, n in ready if cmd.tag_ids or cmd.tag_names))
     known = {}
-    for rid, cmd, a, note in ready:
-        try:
-            with tx.savepoint():
-                # 外层命令统一去重，每篇保留独立的可撤销记录。
-                operation_id = uid()
-                names = tag_changes.resolve(tx, cmd.tag_names, known)
-                results[rid] = _apply(tx, cmd, a, note, operation_id, folders,
-                                      links=links.get(note["id"]), names=names)
-            known.update(names)
-        except Problem as exc:
-            results[rid] = {"error": exc.code}
+    for group in batched(ready, BATCH_LIMIT):
+        applied = []
+        for rid, cmd, a, note in group:
+            try:
+                with tx.savepoint():
+                    operation_id = uid()
+                    names = tag_changes.resolve(tx, cmd.tag_names, known)
+                    record = _apply(tx, cmd, a, note, operation_id, folders,
+                                    links=links.get(note["id"]), names=names)
+                known.update(names)
+                applied.append(record)
+                results[rid] = {"applied": True, "operation_id": operation_id}
+            except Problem as exc:
+                results[rid] = {"error": exc.code}
+        if applied:
+            _save_operations(tx, applied)
     return {"items": results}
 
 
@@ -200,27 +210,30 @@ def _apply(tx, cmd, a, n, operation_id, folders, *, links=None, names=None, auto
         if tag_ids:
             n["tag_ids"] = visible
         after = {**n, **editing.amend(tx, n, move, tag_ids.difference(visible), set())}
-    tx.conn.execute(update(analyses).where(analyses.c.id == a["id"]).values(state="applied"))
-    tx.conn.execute(
-        operations.insert().values(
-            id=operation_id,
-            library_id=tx.lid,
-            epoch=tx.epoch,
-            note_id=n["id"],
-            request_id=a["id"],
-            state="applied",
-            created_at=now(),
-            payload_json={
-                "title": n["title"],
-                "automatic": automatic,
-                "before": folders.describe(n),
-                "after": folders.describe(after),
-                "added_tag_ids": sorted(added),
-                "created_folders": created_folders,
-            },
-        )
+    return dict(
+        id=operation_id,
+        library_id=tx.lid,
+        epoch=tx.epoch,
+        note_id=n["id"],
+        request_id=a["id"],
+        state="applied",
+        created_at=now(),
+        payload_json={
+            "title": n["title"],
+            "automatic": automatic,
+            "before": folders.describe(n),
+            "after": folders.describe(after),
+            "added_tag_ids": sorted(added),
+            "created_folders": created_folders,
+        },
     )
-    return {"applied": True, "operation_id": operation_id}
+
+
+def _save_operations(tx, applied):
+    """Persist only successful entries. Later items use the original analysis snapshot."""
+    ids = [row["request_id"] for row in applied]
+    tx.conn.execute(update(analyses).where(analyses.c.id.in_(ids)).values(state="applied"))
+    tx.conn.execute(operations.insert(), applied)
 
 
 def undo(tx, id):
