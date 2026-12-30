@@ -1,5 +1,6 @@
 import { secondaryButton, textButton } from "../components/buttons";
 import { fixedSelect, checkbox, toggleOption } from "../components/options";
+import { moveDay } from "../lib/plan-date";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -62,11 +63,7 @@ function label(row: Row) {
     ? "还有 " + delta + " 天"
     : (row.mode === "since" ? "已过 " : "过去 ") + Math.abs(delta) + " 天";
 }
-function before(day: string, n: number) {
-  return new Date(Date.parse(day + "T00:00Z") - n * 86400000)
-    .toISOString()
-    .slice(0, 10);
-}
+const before = (day: string, n: number) => moveDay(day + "T00:00Z", -n);
 const entryUrl = (r: Row["entries"][number]) =>
   r.trashed ? "/trash" : "/planner?task=" + r.id;
 const values = (r: Values): Values => ({

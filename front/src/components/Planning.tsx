@@ -23,7 +23,7 @@ import {
   offsets,
 } from "../lib/task-time";
 import { displayPlanLabel } from "../lib/domain";
-import { planDate } from "../lib/plan-date";
+import { mondayIndex, planDate } from "../lib/plan-date";
 import { moveFields } from "../lib/plan-move";
 import { Icon } from "./Primitives";
 import { TaskTime, useTaskAction } from "./Actions";
@@ -530,7 +530,7 @@ export function Planning({
       : drag.current?.from || selected;
     const cell = s.days[detailDay];
     const start = planDate(unit, s.start);
-    const first = (new Date(start + "T12:00:00Z").getUTCDay() + 6) % 7;
+    const first = mondayIndex(new Date(start + "T12:00:00Z"));
     const dates = Object.keys(s.days)
       .filter((day) => day !== "goals")
       .sort();

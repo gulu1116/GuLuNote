@@ -3,7 +3,8 @@ import { fixedSelect } from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
-import { type Clock, useRoutine, percent, moveDay } from "./shared";
+import { mondayIndex, moveDay } from "../lib/plan-date";
+import { type Clock, useRoutine, percent } from "./shared";
 import { ask as askConfirm } from "../lib/confirm";
 
 type Habit = {
@@ -471,8 +472,7 @@ export default function Habits() {
                   style={
                     !i
                       ? {
-                          gridColumnStart:
-                            ((new Date(start).getUTCDay() + 6) % 7) + 1,
+                          gridColumnStart: mondayIndex(new Date(start)) + 1,
                         }
                       : undefined
                   }

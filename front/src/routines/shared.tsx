@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, libraryScope, write } from "../data/session";
 import "./routines.css";
 
-export const moveDay = (iso: string, n: number) =>
-  new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10);
 export const percent = (count: number, total: number) =>
   total ? Math.round((count / total) * 100) + "%" : "—";
 

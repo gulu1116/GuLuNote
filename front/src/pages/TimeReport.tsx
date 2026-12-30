@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getLibraryId, libraryScope } from "../data/session";
 import { balance, loadLife, saveLife, type Life } from "../lib/life";
-import { planDate } from "../lib/plan-date";
+import { DAY_MS, mondayIndex, planDate } from "../lib/plan-date";
 import { reportBuckets, spanDays } from "../lib/report-periods";
 import { Icon, Modal, type Tone } from "../components/Primitives";
 import {
@@ -96,7 +96,6 @@ function dateMetrics(dates: NonNullable<TimeData["dates"]>) {
   return cards;
 }
 
-const DAY = 86400000;
 /** 把逐日数据按区间长度汇总为日、周、月或年，返回柱状图的列。 */
 function series(
   rows: [string, ...number[]][],
@@ -128,11 +127,11 @@ function LifeReport({ profile, today }: { profile: Life; today: string }) {
   const month = date.getUTCMonth(),
     year = date.getUTCFullYear();
   const until = (month: number) =>
-    Math.round((Date.UTC(year, month, 1) - date.getTime()) / DAY) - 1;
-  const weekday = (date.getUTCDay() + 6) % 7;
+    Math.round((Date.UTC(year, month, 1) - date.getTime()) / DAY_MS) - 1;
+  const weekday = mondayIndex(date);
   const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const yearDays = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / DAY;
-  const dayOfYear = (date.getTime() - Date.UTC(year, 0, 1)) / DAY + 1;
+  const yearDays = (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / DAY_MS;
+  const dayOfYear = (date.getTime() - Date.UTC(year, 0, 1)) / DAY_MS + 1;
   const rows: [string, number, Tone][] = [
     ["人生", b.calendar, "violet"],
     ["今年", dayOfYear / yearDays, "blue"],
@@ -733,8 +732,10 @@ export default function TimeReport({
             const change = a.minutes - a.previous;
             const days = Object.keys(a.days);
             const totals = Array<number>(7).fill(0);
+            const cursor = new Date(0);
             for (const day of days) {
-              totals[(new Date(day).getUTCDay() + 6) % 7] += a.days[day];
+              cursor.setTime(Date.parse(day));
+              totals[mondayIndex(cursor)] += a.days[day];
             }
             const weekdays = [..."一二三四五六日"].map((s, i) => ({
               key: "w" + i,

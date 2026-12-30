@@ -1,7 +1,7 @@
-import { planDate } from "./plan-date";
+import { DAY_MS, mondayIndex, planDate } from "./plan-date";
 
 export const spanDays = (start: string, end: string) =>
-  (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
+  (Date.parse(end) - Date.parse(start)) / DAY_MS + 1;
 
 /** 日期来自资料库。周一开周，首尾两个不完整的周期只显示查询范围内的日期。 */
 export function reportBuckets(start: string, end: string, dailyLimit = 21) {
@@ -45,15 +45,12 @@ export function reportBuckets(start: string, end: string, dailyLimit = 21) {
 /** ISO 周序号，与计划页的周一至周日一致。 */
 export function isoWeek(day: string) {
   const date = new Date(day + "T00:00:00Z");
-  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7) + 3);
+  date.setUTCDate(date.getUTCDate() - mondayIndex(date) + 3);
   const first = Date.UTC(date.getUTCFullYear(), 0, 4);
   return (
     1 +
     Math.round(
-      ((date.getTime() - first) / 86400000 -
-        3 +
-        ((new Date(first).getUTCDay() + 6) % 7)) /
-        7,
+      ((date.getTime() - first) / DAY_MS - 3 + mondayIndex(new Date(first))) / 7,
     )
   );
 }

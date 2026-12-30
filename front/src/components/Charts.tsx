@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { DAY_MS, mondayIndex, utcDay } from "../lib/plan-date";
 import { Link } from "react-router-dom";
 import { CardIcon, type Tone } from "./Primitives";
 
@@ -578,9 +579,6 @@ export function HourlyInsight({
   );
 }
 
-const DAY = 86400000;
-const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
-
 /** 按周排列的日历热力图，最新的一周在右侧，超出宽度时横向滚动。 */
 export function CalendarInsight({
   title,
@@ -608,10 +606,13 @@ export function CalendarInsight({
   const box = useLatestPeriod(start, end);
   const first = Date.parse(start),
     last = Date.parse(end);
-  const offset = (new Date(first).getUTCDay() + 6) % 7;
+  const cursor = new Date(first);
+  const offset = mondayIndex(cursor);
   const cells: (string | null)[] = [];
-  for (let t = first - offset * DAY; t <= last; t += DAY)
-    cells.push(t < first ? null : iso(t));
+  for (let t = first - offset * DAY_MS; t <= last; t += DAY_MS) {
+    cursor.setTime(t);
+    cells.push(t < first ? null : utcDay(cursor));
+  }
   while (cells.length % 7) cells.push(null);
   const weeks = cells.length / 7;
   let peak = 1;

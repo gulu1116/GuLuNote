@@ -1,5 +1,5 @@
 import type { Task } from "../data/types";
-import { planDate } from "./plan-date";
+import { DAY_MS, planDate } from "./plan-date";
 import { dayOf, endOf, offsets, timingError } from "./task-time";
 
 export function moveFields(
@@ -9,7 +9,7 @@ export function moveFields(
   zone: string,
   intent: "arrange" | "shift" | "deadline",
 ) {
-  const delta = (Date.parse(to) - Date.parse(from)) / 86400000;
+  const delta = (Date.parse(to) - Date.parse(from)) / DAY_MS;
   if (!Number.isInteger(delta)) throw Error("请选择改期日期。");
   if (intent === "arrange") {
     if (task.startAt) throw Error("此项已有开始，请编辑排期。");
