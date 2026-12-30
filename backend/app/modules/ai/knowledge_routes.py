@@ -134,7 +134,6 @@ def register(app):
             from app.modules.notes import service as notes, read as note_read
             from sqlalchemy import update
             from app.core.types import now
-            from app.infrastructure.schema import jobs
 
             row = service.get(tx, id)
             require(row["kind"] == "summary", "INVALID_INPUT", "不是已保存的资料总结", 422)
@@ -144,12 +143,9 @@ def register(app):
                 "REVISION_CONFLICT",
                 "这篇总结已有编辑，请重新核对",
             )
-            r, evidence = sources.confirmed(tx, cmd.request_id)
-            job_payload = (
-                tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"])) or {}
-            )
+            r, evidence = sources.confirmed(tx, cmd.request_id, "target")
             require(
-                job_payload.get("target")
+                r["target"]
                 == {"note_id": n["id"], "revision": cmd.expected_revision},
                 "REVISION_CONFLICT",
                 "总结在生成期间已变化，请重新核对",

@@ -3,7 +3,7 @@
 from sqlalchemy import false, select
 from app.core.errors import require
 from app.core.types import digest
-from app.infrastructure.schema import id_key
+from app.infrastructure.schema import id_key, jobs
 from app.modules.notes.scope import scope_query, validate_scope
 from app.modules.notes.read import get_many
 from app.modules.assets.queries import linked_note_asset
@@ -266,11 +266,18 @@ def validate(tx, request, evidence):
         check(e)
 
 
-def confirmed(tx, id):
-    """Only current, completed results with live evidence may be applied."""
-    request = tx.conn.execute(select(requests).where(
-        requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch
-    )).mappings().first()
+def confirmed(tx, id, *job_fields):
+    """Load the requested job metadata with a current result, then verify its live evidence."""
+    c = requests.c
+    query = select(c.id, c.kind, c.state, c.scope_json, c.result_json).where(
+        c.id == id, c.library_id == tx.lid, c.epoch == tx.epoch
+    )
+    if job_fields:
+        # Missing metadata must not mask a failed result or a stale citation.
+        query = query.outerjoin(jobs, jobs.c.id == c.job_id).add_columns(
+            *(jobs.c.payload_json[key].label(key) for key in job_fields)
+        )
+    request = tx.conn.execute(query).mappings().first()
     require(request and request["state"] == "completed" and request["result_json"],
             "SOURCES_CHANGED", "此结果当前不可使用", 422)
     result = request["result_json"]

@@ -4,7 +4,6 @@ import re
 from sqlalchemy import select, update
 from app.core.types import uid, now
 from app.core.errors import require
-from app.infrastructure.schema import jobs
 from app.modules.notes import service as notes, read as note_read
 from . import sources
 from .schema import knowledge_cards as cards
@@ -22,12 +21,9 @@ def apply(tx, cmd):
     )
     if existing:
         return {"id": existing, "already_applied": True}
-    r, evidence = sources.confirmed(tx, cmd.request_id)
-    payload = tx.conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == r["job_id"])) or {}
-    s = payload.get("selection")
-    require(
-        payload.get("workflow") == "rewrite" and s, "INVALID_INPUT", "不是可应用的选段建议", 422
-    )
+    r, _ = sources.confirmed(tx, cmd.request_id, "workflow", "selection")
+    s = r["selection"]
+    require(r["workflow"] == "rewrite" and s, "INVALID_INPUT", "不是可应用的选段建议", 422)
     n = note_read.get(tx.conn, tx.lid, s["note_id"])
     require(
         str(n["revision"]) == cmd.expected_revision == str(s["source_revision"])

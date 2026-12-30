@@ -104,7 +104,13 @@ def test_natural_filter_interpretation_does_not_send_note_bodies(client, db, mon
     assert not seen[0]["evidence"]
 
 
-def test_project_card_caches_real_sources_and_preserves_personal_notes(client, db, monkeypatch):
+def assert_no_separate_job_read(queries):
+    assert not any("FROM jobs WHERE jobs.id =" in " ".join(sql.split()) for sql in queries)
+
+
+def test_project_card_caches_real_sources_and_preserves_personal_notes(
+    client, db, monkeypatch, sql_calls
+):
     n, p = setup(client)
     calls = []
     monkeypatch.setattr(
@@ -124,9 +130,11 @@ def test_project_card_caches_real_sources_and_preserves_personal_notes(client, d
         scope={"kind": "selected_notes", "note_ids": [n["id"]], "include_tasks": True,
                "task_ids": [task["id"]]},
     )
+    sql_calls.clear()
     card = post(client, "/ai/cards", request_id=r["id"], kind="project", title="项目接续").json()[
         "data"
     ]["ids"][0]
+    assert_no_separate_job_read(sql_calls)
     assert client.get("/api/v1/ai/cards/" + card).json()["data"]["state"] == "current"
     assert client.get("/api/v1/ai/cards/" + card).json()["data"]["tasks"][0]["title"] == "实际待办"
     assert len(calls) == 1
@@ -456,7 +464,9 @@ def selection_apply(result):
                 authorization_version=origin["authorization_version"], operation_id=uid())
 
 
-def test_selection_edit_reads_only_selection_and_preserves_rest_with_undo(client, db, monkeypatch):
+def test_selection_edit_reads_only_selection_and_preserves_rest_with_undo(
+    client, db, monkeypatch, sql_calls
+):
     n, p = setup(client)
     text = "未选择的 PRIVATE_UNSELECTED\n选段😀不能提高20个连接。\n未选择的末尾"
     edit(client, n, text)
@@ -486,7 +496,9 @@ def test_selection_edit_reads_only_selection_and_preserves_rest_with_undo(client
     assert "PRIVATE_UNSELECTED" not in json.dumps(seen, ensure_ascii=False)
     proof = selection_apply(r)
     assert proof["expected_revision"] == "2"
+    sql_calls.clear()
     applied = post(client, "/ai/selection/apply", **proof).json()["data"]
+    assert_no_separate_job_read(sql_calls)
     actual = client.get("/api/v1/notes/" + n["id"]).json()["data"]
     assert actual["markdown"] == text.replace(quote, "不能提高20个连接😀。")
     replay = post(client, "/ai/selection/apply", **proof)
@@ -578,7 +590,7 @@ def test_deleted_selection_is_not_exposed_by_request_recovery(client, db, monkey
 
 
 def test_saved_answer_keeps_source_watch_and_requires_confirmation_to_refresh(
-    client, db, monkeypatch
+    client, db, monkeypatch, sql_calls
 ):
     n, p = setup(client)
     monkeypatch.setattr(
@@ -597,6 +609,7 @@ def test_saved_answer_keeps_source_watch_and_requires_confirmation_to_refresh(
     r = ask(
         client, db, p, n, "project", target_note_id=saved["id"], target_revision=old["revision"]
     )
+    sql_calls.clear()
     assert (
         post(
             client,
@@ -606,6 +619,7 @@ def test_saved_answer_keeps_source_watch_and_requires_confirmation_to_refresh(
         ).status_code
         == 200
     )
+    assert_no_separate_job_read(sql_calls)
     assert client.get("/api/v1/ai/cards/" + watch["id"]).json()["data"]["state"] == "current"
 
 

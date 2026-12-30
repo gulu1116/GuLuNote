@@ -5,7 +5,6 @@ from itertools import batched
 from sqlalchemy import select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, digest, canonical
-from app.infrastructure.schema import jobs
 from app.modules import features
 from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import scope_query
@@ -180,11 +179,8 @@ def _detail(tx, row, projects):
 
 
 def confirm(tx, cmd):
-    request, evidence = sources.confirmed(tx, cmd.request_id)
-    workflow = tx.conn.scalar(
-        select(jobs.c.payload_json["workflow"]).where(jobs.c.id == request["job_id"])
-    )
-    require(workflow == cmd.kind, "INVALID_INPUT", "生成结果与卡片类型不符", 422)
+    request, evidence = sources.confirmed(tx, cmd.request_id, "workflow")
+    require(request["workflow"] == cmd.kind, "INVALID_INPUT", "生成结果与卡片类型不符", 422)
     snapshots = knowledge_sources.snapshot(tx, evidence)
     result = request["result_json"]
     study = cmd.kind == "study"
