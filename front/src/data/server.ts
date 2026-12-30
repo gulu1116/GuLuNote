@@ -39,6 +39,7 @@ import {
   offlineBody,
   cacheMatches,
   completeBody,
+  updateOfflinePin,
   type OfflinePin,
 } from "./note-cache";
 import { descendants } from "../lib/domain";
@@ -615,22 +616,17 @@ export async function pinOfflineFolder(
   } catch {
     throw Error("固定离线缓存需要先连接本机服务；已有缓存仍可阅读。");
   }
-  const db = await local;
-  const pins: OfflinePin[] = (await db.get("state", "offline_pins")) || [];
-  const next = pins.some(
-    (p) => p.section === section && p.folderId === folderId,
-  )
-    ? pins
-    : [...pins, { section, folderId }];
-  await db.put("state", next, "offline_pins");
+  const pin = { section, folderId };
+  const claim = await updateOfflinePin(pin, "pin");
   try {
     // An earlier listing may already have read the old pin set.
     if (refreshing) await refreshing;
     const data = await loadServer();
     if (!connection.online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
+    if (claim) await updateOfflinePin(pin, { claim, success: true });
     return data;
   } catch (e) {
-    await db.put("state", pins, "offline_pins");
+    if (claim) await updateOfflinePin(pin, { claim, success: false });
     throw e;
   }
 }
@@ -638,13 +634,7 @@ export async function unpinOfflineFolder(
   section: string,
   folderId: string | null,
 ) {
-  const db = await local;
-  const pins: OfflinePin[] = (await db.get("state", "offline_pins")) || [];
-  await db.put(
-    "state",
-    pins.filter((p) => p.section !== section || p.folderId !== folderId),
-    "offline_pins",
-  );
+  await updateOfflinePin({ section, folderId }, "unpin");
 }
 let synchronizing:
   | Promise<{ data?: LibraryData; pending: number; message: string }>

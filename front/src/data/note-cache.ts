@@ -46,6 +46,43 @@ export async function deviceId<Stores extends string[]>(
 
 export type BodyIndex = Record<string, { revision: string; hash?: string }>;
 export type OfflinePin = { section: string; folderId: string | null };
+
+// Keep the legacy pin list visible while loading. Concurrent attempts for the same
+// folder share one claim until one succeeds, all fail, or the user unpins it.
+export async function updateOfflinePin(
+  pin: OfflinePin,
+  action: "pin" | "unpin" | { claim: string; success: boolean },
+) {
+  const tx = (await local).transaction("state", "readwrite");
+  const key = "pin_claim:" + JSON.stringify([pin.section, pin.folderId]);
+  const store = tx.store;
+  const [saved, prior] = await Promise.all([store.get("offline_pins"), store.get(key)]);
+  const pins: OfflinePin[] = saved || [];
+  const same = (p: OfflinePin) => p.section === pin.section && p.folderId === pin.folderId;
+  let claim: { id: string; pending: number } | undefined = prior;
+  const writes: Promise<unknown>[] = [tx.done];
+  let remove = action === "unpin";
+  if (action === "pin") {
+    if (!pins.some(same)) {
+      claim = { id: uid(), pending: 0 };
+      writes.push(store.put([...pins, pin], "offline_pins"));
+    }
+    if (claim) {
+      claim.pending++;
+      writes.push(store.put(claim, key));
+    }
+  } else if (action !== "unpin" && claim?.id === action.claim) {
+    if (action.success) writes.push(store.delete(key));
+    else if (--claim.pending > 0) writes.push(store.put(claim, key));
+    else remove = true;
+  }
+  if (remove) {
+    writes.push(store.delete(key), store.put(pins.filter((p) => !same(p)), "offline_pins"));
+  }
+  await Promise.all(writes);
+  return action === "pin" ? claim?.id : undefined;
+}
+
 export const cacheMatches = (
   n: Note,
   h?: { revision: string; hash?: string },

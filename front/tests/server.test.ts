@@ -482,6 +482,64 @@ it("assigns separate writers even when a duplicated tab inherits sessionStorage"
   expect((await second.draftGet(note.id)).body).toBe("第二份未提交草稿");
 });
 
+it("merges simultaneous unpins from independent windows", async () => {
+  const { local } = await import("../src/data/note-cache");
+  const pins = ["one", "two", "keep"].map((folderId) => ({ section: "inbox", folderId }));
+  await (await local).put("state", pins, "offline_pins");
+  vi.resetModules();
+  const peer = await import("../src/data/server");
+  await peer.offlinePins();
+  await Promise.all([
+    server.unpinOfflineFolder("inbox", "one"),
+    peer.unpinOfflineFolder("inbox", "two"),
+  ]);
+  expect(await server.offlinePins()).toEqual(pins.slice(2));
+});
+
+it.each(["different", "same", "repin", "already pinned", "both failed"])(
+  "isolates a late offline pin failure from another window (%s)",
+  async (mode) => {
+    const db = await (await import("../src/data/note-cache")).local;
+    const existing = { section: "inbox", folderId: "keep" };
+    const target = { section: "inbox", folderId: null };
+    await db.put("state", mode === "already pinned" ? [existing, target] : [existing], "offline_pins");
+    vi.resetModules();
+    const peer = await import("../src/data/server");
+    const original = fetch;
+    let began!: () => void, release!: () => void;
+    const waiting = new Promise<void>((resolve) => (began = resolve));
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let blocked = false;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (new URL(url, "http://localhost").pathname === "/api/v1/tags") {
+        if (!blocked) {
+          blocked = true;
+          began();
+          await held;
+          throw Error("first failure");
+        }
+        if (mode === "both failed") throw Error("second failure");
+      }
+      return original(url, options);
+    });
+    const first = server.pinOfflineFolder("inbox", null);
+    await waiting;
+    const wanted = mode === "different" ? "other" : null;
+    if (mode === "already pinned" || mode === "repin") await peer.unpinOfflineFolder("inbox", null);
+    if (mode === "different") await peer.unpinOfflineFolder("inbox", "keep");
+    if (mode === "both failed")
+      await expect(peer.pinOfflineFolder("inbox", null)).rejects.toThrow("second failure");
+    else if (mode !== "already pinned") await peer.pinOfflineFolder("inbox", wanted);
+    release();
+    await expect(first).rejects.toThrow("first failure");
+    const expected = mode === "different" ? [{ ...existing, folderId: wanted }]
+      : mode === "both failed" || mode === "already pinned" ? [existing] : [existing, target];
+    expect(await server.offlinePins()).toEqual(expected);
+    expect(await db.get("state", "offline_pins")).toEqual(expected);
+    expect((await db.getAllKeys("state")).filter((key) => String(key).startsWith("pin_claim:"))).toEqual([]);
+  },
+);
+
 it("旧服务的完整缓存仍可离线打开，断网时不能谎报已固定整个目录", async () => {
   await server.loadServer();
   offline = true;
