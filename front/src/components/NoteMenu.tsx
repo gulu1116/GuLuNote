@@ -1,3 +1,4 @@
+import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { patchNote } from "../data/commands";
@@ -211,7 +212,7 @@ function NoteMenu({
               navigate(
                 current.section === "inbox"
                   ? "/inbox"
-                  : `/sections/${current.section}/folders/${current.folderId || "root"}`,
+                  : noteFolderRoute(current),
               );
           })
         }

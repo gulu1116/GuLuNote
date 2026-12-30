@@ -1,3 +1,4 @@
+import { noteFolderRoute } from "../lib/routes";
 import { isEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { useMediaState } from "../hooks/media";
@@ -1093,11 +1094,7 @@ function NoteEditor({
             <>
               <span className="note-path">
                 <button
-                  onClick={() =>
-                    navigate(
-                      `/sections/${note.section}/folders/${note.folderId || "root"}`,
-                    )
-                  }
+                  onClick={() => navigate(noteFolderRoute(note))}
                 >
                   {folderPath(data!.folders, note.folderId, note.section)}
                 </button>

@@ -1,3 +1,4 @@
+import { folderRoute, sectionRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { workspace, remember } from "../data/workspace";
 import { openBranch } from "../data/listing";
@@ -144,12 +145,7 @@ export function FolderTree({
     }
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
   }, [selectedFolderId, currentNoteId, section, openedBranches]);
-  const open = (id: string) =>
-    navigate(
-      section === "inbox" && id === "root"
-        ? "/inbox"
-        : `/sections/${section}/folders/${id}`,
-    );
+  const open = (id: string) => navigate(sectionRoute(section, id));
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -691,7 +687,7 @@ export function FolderTree({
                     }),
                   () => {
                     setMoving(null);
-                    navigate(`/sections/${target.s}/folders/${moving.id}`);
+                    navigate(folderRoute(target.s, moving.id));
                   },
                   "ignore",
                 )

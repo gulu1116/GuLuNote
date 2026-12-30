@@ -1,3 +1,4 @@
+import { folderRoute } from "../lib/routes";
 import { listCollections, requireCollection } from "../data/collections";
 import { observeResult } from "../lib/observe";
 import { useState, useEffect, useMemo, type ReactNode } from "react";
@@ -228,13 +229,7 @@ export function Target({ children }: { children: ReactNode }) {
           }
           if (!actual) throw Error("无法核实目录位置");
           if (actual !== section)
-            return (
-              "/sections/" +
-              actual +
-              "/folders/" +
-              encodeURIComponent(folderId) +
-              search
-            );
+            return folderRoute(actual, encodeURIComponent(folderId)) + search;
         }
       }
     }

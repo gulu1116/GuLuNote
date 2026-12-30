@@ -1,3 +1,17 @@
+import type { Note } from "../data/types";
+
+export function folderRoute(section: string, id: string) {
+  return `/sections/${section}/folders/${id}`;
+}
+
+export function sectionRoute(section: string, id = "root") {
+  return section === "inbox" && id === "root" ? "/inbox" : folderRoute(section, id);
+}
+
+export function noteFolderRoute(note: Pick<Note, "section" | "folderId">) {
+  return folderRoute(note.section, note.folderId || "root");
+}
+
 const exact: Record<string, string> = {
   "/captures": "日记录与速记",
   "/templates": "模板",

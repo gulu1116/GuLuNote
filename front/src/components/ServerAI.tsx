@@ -1,3 +1,4 @@
+import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { write } from "../data/session";
@@ -224,11 +225,7 @@ export function ServerAnalysis({
               {applied ? (
                 <>
                   <p role="status">所选整理建议已应用。</p>
-                  <Link
-                    to={`/sections/${note.section}/folders/${note.folderId || "root"}`}
-                  >
-                    打开当前目录
-                  </Link>
+                  <Link to={noteFolderRoute(note)}>打开当前目录</Link>
                   <RememberClassification
                     noteId={note.id}
                     keyword={output.keywords?.[0] || ""}

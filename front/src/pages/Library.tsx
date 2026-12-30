@@ -1,3 +1,4 @@
+import { folderRoute } from "../lib/routes";
 import { ask, askText } from "../lib/confirm";
 import "../styles/note-workspace.css";
 import { moveNoteFocus, toggleSelection } from "./note-list";
@@ -662,9 +663,7 @@ export function Library() {
                 <button
                   className="secondary"
                   key={f.id}
-                  onClick={() =>
-                    navigate(`/sections/${section}/folders/${f.id}`)
-                  }
+                  onClick={() => navigate(folderRoute(section, f.id))}
                 >
                   <Icon name="folder" />
                   {f.name}

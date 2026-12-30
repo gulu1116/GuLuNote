@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { describe, it, expect } from "vitest";
 import { findById, indexById } from "../src/lib/group-by";
 import { seed } from "../src/data/seed";
+import { folderRoute, noteFolderRoute, sectionRoute } from "../src/lib/routes";
 import {
   applyCommand,
   execute,
@@ -24,6 +25,16 @@ import {
 import { normalizeAppearance } from "../src/hooks/appearance";
 import { richDocument } from "../src/lib/rich-document";
 describe("目录和笔记不变量", () => {
+  it("目录链接保留已编码的标识和笔记所属分区的根目录", () => {
+    expect(sectionRoute("inbox")).toBe("/inbox");
+    expect(sectionRoute("inbox", "child")).toBe("/sections/inbox/folders/child");
+    expect(sectionRoute("life")).toBe("/sections/life/folders/root");
+    expect(folderRoute("work", "x%2Fy")).toBe("/sections/work/folders/x%2Fy");
+    expect(folderRoute("study", "favorites")).toBe("/sections/study/folders/favorites");
+    expect(noteFolderRoute({ section: "inbox", folderId: null })).toBe("/sections/inbox/folders/root");
+    expect(noteFolderRoute({ section: "work", folderId: "" })).toBe("/sections/work/folders/root");
+    expect(noteFolderRoute({ section: "life", folderId: "child" })).toBe("/sections/life/folders/child");
+  });
   it("标签建议按首次出现排序并保留大小写，下一次读取反映编辑", () => {
     const notes = [{ tags: ["T", "星空", "T"] }, { tags: ["星空", "t"] }];
     expect(noteTags(notes)).toEqual(["T", "星空", "t"]);

@@ -1,3 +1,4 @@
+import { sectionRoute } from "../lib/routes";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -121,7 +122,7 @@ export function Sidebar({
         nav(
           sectionNames[s],
           s,
-          s === "inbox" ? "/inbox" : "/sections/" + s + "/folders/root",
+          sectionRoute(s),
           s === "inbox"
             ? path === "/inbox"
             : path.startsWith("/sections/" + s + "/"),
