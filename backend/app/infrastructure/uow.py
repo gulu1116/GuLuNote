@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timezone
 from zoneinfo import ZoneInfo
-from sqlalchemy import select, update
+from sqlalchemy import and_, select, update
 from app.core.errors import require
 from app.core.types import now, uid
 from . import lan_scope
@@ -39,11 +39,13 @@ class ReadContext:
         self.conn, self.library = conn, dict(library)
         self.lid, self.epoch = library["id"], library["epoch"]
 
+    def current_events(self, kind, entity_id):
+        return and_(events.c.library_id == self.lid, events.c.epoch == self.epoch,
+                    events.c.entity_type == kind, events.c.entity_id == entity_id)
+
     def event_id(self, kind, row):
         return self.conn.scalar(select(events.c.id).where(
-            events.c.library_id == self.lid, events.c.epoch == self.epoch,
-            events.c.entity_type == kind, events.c.entity_id == row["id"],
-            events.c.after_revision == int(row["revision"])))
+            self.current_events(kind, row["id"]), events.c.after_revision == int(row["revision"])))
 
 
 class SignedSnapshot(ReadContext):

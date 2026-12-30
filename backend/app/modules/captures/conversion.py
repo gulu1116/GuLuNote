@@ -161,12 +161,7 @@ def preview(db, tx, cmd):
     elif cmd.target_type == "task":
         require(not fields.folder_id and not fields.note_type and not fields.tag_ids,
                 "INVALID_INPUT", "Check task fields", 422)
-        revisions = notes.visible_revisions(tx.conn, tx.lid, fields.note_ids)
-        # Resolve missing entries in request order to preserve the original error.
-        dependencies["linked"] = [
-            revisions[nid] if nid in revisions else notes.get(tx.conn, tx.lid, nid, body=False)["revision"]
-            for nid in fields.note_ids
-        ]
+        dependencies["linked"] = notes.checked_revisions(tx.conn, tx.lid, fields.note_ids)
     else:
         require(not fields.note_ids and not fields.start_at and not fields.end_at
                 and not fields.plan_start and fields.plan_kind == "none", "INVALID_INPUT",
@@ -323,8 +318,7 @@ def processed_unchanged(tx, row, revision):
     if previous == revision:
         return True
     history = tx.conn.execute(select(events.c.after_revision, events.c.delta).where(
-        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-        events.c.entity_type == "capture", events.c.entity_id == row["source_id"],
+        tx.current_events("capture", row["source_id"]),
         events.c.after_revision > previous).order_by(events.c.after_revision))
     for current, delta in history:
         if current != previous + 1 or "fields" not in delta or "processed" in delta["fields"]:

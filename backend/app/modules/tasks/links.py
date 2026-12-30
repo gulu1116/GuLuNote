@@ -131,9 +131,8 @@ def update_availability(tx, before, after, available):
                     pending.extend(delta)
                     pending.sort(key=lambda edge: edge["note_id"])
                     result = tx.conn.execute(update(events).where(
-                        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-                        events.c.operation_id == tx.operation_id, events.c.entity_type == "task",
-                        events.c.entity_id == tid, events.c.action == "edit", events.c.item == 0,
+                        tx.current_events("task", tid), events.c.operation_id == tx.operation_id,
+                        events.c.action == "edit", events.c.item == 0,
                     ).values(delta={"availability": pending}))
                     require(result.rowcount == 1, "INVALID_LINK", "Missing availability event")
                     continue

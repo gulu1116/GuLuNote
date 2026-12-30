@@ -7,7 +7,7 @@ from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import iso
 from app.worker import ACTIVE_JOBS
-from app.infrastructure.schema import history_epochs, id_key, jobs
+from app.infrastructure.schema import id_key, jobs, readable_epoch
 from app.modules.notes import service as notes
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
@@ -19,18 +19,11 @@ job_summary = func.json_remove(
 ).label("payload_json")
 
 
-def _origin(table, library):
-    known = select(history_epochs.c.epoch).where(history_epochs.c.library_id == library["id"])
-    return (table.c.library_id == library["id"]) & (
-        (table.c.epoch == library["epoch"]) | table.c.epoch.in_(known)
-    )
-
-
 def _request_scope(library):
     foreign = select(sessions.c.id).where(
-        sessions.c.id == requests.c.session_id, ~_origin(sessions, library)
+        sessions.c.id == requests.c.session_id, ~readable_epoch(sessions, library)
     ).correlate(requests).exists()
-    return _origin(requests, library) & ~foreign
+    return readable_epoch(requests, library) & ~foreign
 
 
 def _owns_request(job):
@@ -51,7 +44,7 @@ def readable(table, library):
         job = jobs.alias()
         owner = select(job.c.id).where(_owns_request(job)).correlate(table).exists()
         return _request_scope(library) & owner
-    origin = _origin(table, library)
+    origin = readable_epoch(table, library)
     if table in (knowledge_cards, operations):
         parent = select(requests.c.id).where(
             readable(requests, library), requests.c.id == table.c.request_id

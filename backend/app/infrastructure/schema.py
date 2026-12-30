@@ -1,6 +1,7 @@
 from sqlalchemy import (
     MetaData,
     column,
+    select,
     table as sql_table,
     Date,
     Table,
@@ -175,3 +176,11 @@ history_epochs = table(
     C("library_id", ID, primary_key=True),
     C("epoch", ID, primary_key=True),
 )
+
+
+def readable_epoch(table, library):
+    """Read current or restored history only. Commands still require the live epoch."""
+    known = select(history_epochs.c.epoch).where(history_epochs.c.library_id == library["id"])
+    return (table.c.library_id == library["id"]) & (
+        (table.c.epoch == library["epoch"]) | table.c.epoch.in_(known)
+    )

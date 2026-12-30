@@ -83,6 +83,60 @@ def test_events(client, db):
     assert [e["id"] for e in history["items"]] == [result["event_id"]]
 
 
+def test_event_coverage_uses_revision_order_across_pages_and_mapped_epochs(client, db, sql_calls):
+    from datetime import datetime, timedelta
+    from sqlalchemy import delete, select
+    from app.core.types import iso
+    from app.infrastructure.schema import events, history_epochs
+
+    path, _, task = create(client)
+    start = datetime(2026, 10, 1)
+    prior = uid()
+    # 事件时间与修订反序。相同修订按事件 id 排，空修订仍展示，未知世代不可见。
+    facts = [
+        (None, None, client.epoch), (None, 2, prior), (3, 4, client.epoch),
+        (4, 4, prior), (4, 5, client.epoch), (8, 9, prior), (9, 10, uid()),
+    ]
+    with db.engine.begin() as conn:
+        template = dict(conn.execute(select(events).where(
+            events.c.entity_id == path.rsplit("/", 1)[1])).mappings().one())
+        conn.execute(history_epochs.insert().values(library_id=template["library_id"], epoch=prior))
+        conn.execute(delete(events).where(events.c.id == template["id"]))
+        conn.execute(events.insert(), [
+            dict(template, id=str(i).zfill(36), epoch=epoch, item=i, before_revision=before,
+                 after_revision=after, effective_at=start - timedelta(hours=i))
+            for i, (before, after, epoch) in enumerate(facts)
+        ])
+        conn.execute(update(notes).where(notes.c.id == template["entity_id"]).values(revision=12))
+
+    def read(suffix):
+        sql_calls.clear()
+        data = get(client, path + "/events" + suffix)
+        assert data["coverage_start"] == iso(start - timedelta(hours=1))
+        assert data["gaps"] == [
+            dict(after_revision="2", through_revision="3"), dict(after_revision="5", through_revision="8"),
+            dict(after_revision="9", through_revision="12"),
+        ]
+        return data
+
+    full = read("")
+    full_calls = list(sql_calls)
+    assert [int(event["id"]) for event in full["items"]] == list(range(6))
+    batch, pages = read("?limit=2"), []
+    while True:
+        pages.extend(batch["items"])
+        if not batch["has_more"]:
+            break
+        batch = read("?limit=2&cursor=" + batch["next_cursor"])
+    assert pages == full["items"]
+    sql_calls.clear()
+    assert get(client, task + "/events")["gaps"] == []
+    assert not any("tasks.description" in q or "notes.markdown" in q or "notes.remark" in q
+                   for q in [*sql_calls, *full_calls])
+    for calls in (full_calls, sql_calls):
+        assert sum("FROM business_events" in q for q in calls) == 1
+
+
 def test_event_backup(client, db):
     from app.supervisor.backup import backup
     from app.supervisor.inventory import read_package

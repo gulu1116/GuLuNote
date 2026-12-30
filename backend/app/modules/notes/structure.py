@@ -43,8 +43,7 @@ def history(tx, row):
         events.c.id, events.c.action, events.c.delta, events.c.before_revision, events.c.after_revision,
         events.c.source, events.c.operation_id, events.c.effective_at,
     ).where(
-        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-        events.c.entity_type == "note", events.c.entity_id == row["id"],
+        tx.current_events("note", row["id"]),
         events.c.after_revision.is_not(None)
     ).order_by(events.c.after_revision.desc(), events.c.id).limit(100)
     for event in tx.conn.execute(query).mappings():

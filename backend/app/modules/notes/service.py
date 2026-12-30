@@ -79,6 +79,7 @@ def _lookup(*columns):
 
 
 _STATUS, _ = _lookup(notes.c.id, notes.c.state)
+_REVISIONS, _ = _lookup(notes.c.id, notes.c.state, notes.c.revision)
 _HEADER = _lookup(*HEADER_COLUMNS)
 _FULL = _lookup(notes)
 
@@ -106,6 +107,11 @@ def _checked(c, lid, ids, query):
 
 def require_notes(c, lid, *ids):
     _checked(c, lid, ids, _STATUS)
+
+
+def checked_revisions(c, lid, ids):
+    found = _checked(c, lid, ids, _REVISIONS)
+    return [found[id_key(nid)].revision for nid in ids]
 
 
 def visible_revisions(c, lid, ids):
