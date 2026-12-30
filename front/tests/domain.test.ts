@@ -306,6 +306,14 @@ describe("检索、计划与原文保护", () => {
     expect(findById(rows, null)).toBeUndefined();
   });
 
+  it("重复行调序后仍按当前位置取第一条，即使旧位置的编号仍然匹配", () => {
+    const second = { id: "a", name: "第二条" };
+    const rows = [{ id: "b", name: "其他" }, { id: "a", name: "第一条" }, second];
+    expect(findById(rows, "a")).toBe(rows[1]);
+    rows.reverse();
+    expect(findById(rows, "a")).toBe(second);
+  });
+
   it("中文短词、下划线、C++ 与 WBC 精确词可检索", () => {
     const notes = seed().notes;
     notes[0].body = "保存 C++ run_id WBC";

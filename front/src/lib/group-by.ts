@@ -22,7 +22,9 @@ export function findById<T extends Identified>(
   let index = positions.get(rows);
   if (!index) {
     index = new Map();
-    for (let i = rows.length - 1; i >= 0; i--) index.set(rows[i].id, i);
+    for (let i = 0; i < rows.length; i++) index.set(rows[i].id, i);
+    // A reordered duplicate can still have the same ID at the old position.
+    if (index.size !== rows.length) index.clear();
     positions.set(rows, index);
   }
   const item = rows[index.get(id) ?? -1];
