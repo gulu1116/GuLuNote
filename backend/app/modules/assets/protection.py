@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID, uuid5
 from fastapi import Request
-from sqlalchemy import select, delete, update
+from sqlalchemy import delete, func, literal, select, update
 from app.core.types import Command, digest
 from app.core.errors import require
 from app.http import response, write_command
@@ -60,34 +60,44 @@ def release(tx, nid, writer):
             assets.c.library_id == tx.lid, assets.c.owner_note_id == nid))))
 
 
+def _owned(tx, nid, ids, states):
+    query = select(assets.c.id).where(assets.c.library_id == tx.lid, assets.c.owner_note_id == nid,
+                                      assets.c.state.in_(states))
+    if ids:
+        found = tx.conn.scalars(query.where(assets.c.id.in_(ids)))
+        require(set(found) == ids, "ASSET_NOT_READY", "Check file ownership")
+    return query
+
+
 def device_guard(tx, nid, cmd):
     """Persist a conservative owner scope until an explicit, scoped recheck."""
     note = notes.get(tx.conn, tx.lid, nid, body=cmd.action != "hold")
     row = note_proof(tx, notes.public(note))
     check(cmd, row, cmd.expected_revision)
-    require(cmd.library_id == tx.lid and cmd.authorization_version == row["authorization_version"],
+    require(cmd.authorization_version == row["authorization_version"],
             "EDIT_TOKEN_INVALID", "Reopen the original note")
     require_id(cmd.device_id, "device")
     # v5 keeps owner-scope holds disjoint from legacy v4 writer-only pins.
     holder = str(uuid5(UUID(tx.epoch), ":".join((tx.lid, nid, cmd.device_id, cmd.writer_id))))
-    files = tx.conn.execute(select(assets).where(
-        assets.c.library_id == tx.lid, assets.c.owner_note_id == nid,
-        assets.c.state.in_(["ready", "delete_pending"])).order_by(assets.c.id)).mappings().all()
-    owned = {a["id"] for a in files}
-    require(set(cmd.asset_ids) <= owned, "ASSET_NOT_READY", "Check file ownership")
-    held = set(tx.conn.scalars(select(refs.c.asset_id).where(
-        refs.c.asset_id.in_(owned), refs.c.ref_kind == "draft", refs.c.ref_owner_id == holder)))
+    owned = _owned(tx, nid, set(cmd.asset_ids), ("ready", "delete_pending"))
+    match = ((refs.c.asset_id == assets.c.id) & (refs.c.ref_kind == "draft") &
+             (refs.c.ref_owner_id == holder))
     if cmd.action == "hold":
-        if owned - held:
-            tx.conn.execute(refs.insert(), [dict(asset_id=aid, ref_kind="draft", ref_owner_id=holder)
-                                            for aid in sorted(owned - held)])
-        return {"protected": len(owned)}
-    require(not cmd.asset_ids and cmd.action in ("preview_release", "release"),
-            "INVALID_INPUT", "Confirm the entire writer scope", 422)
-    selected = [a for a in files if a["id"] in held]
-    dependencies_before = sorted(tuple(r) for r in tx.conn.execute(select(refs).where(
-        refs.c.asset_id.in_(held))))
-    signature = digest([tx.lid, tx.epoch, nid, holder, row["edit_token"], dependencies_before,
+        count = tx.conn.scalar(owned.with_only_columns(func.count(assets.c.id)))
+        if count:
+            missing = owned.outerjoin(refs, match).where(refs.c.asset_id.is_(None))
+            tx.conn.execute(refs.insert().from_select(
+                ["asset_id", "ref_kind", "ref_owner_id"],
+                missing.add_columns(literal("draft"), literal(holder)).order_by(assets.c.id)))
+        return {"protected": count}
+    require(not cmd.asset_ids, "INVALID_INPUT", "Confirm the entire writer scope", 422)
+    selected = tx.conn.execute(owned.with_only_columns(
+        assets.c.id, assets.c.owner_note_id, assets.c.upload_id, assets.c.capture_id,
+        assets.c.original_name, assets.c.bytes, assets.c.sha256, assets.c.state
+    ).join(refs, match).order_by(assets.c.id)).mappings().all()
+    held = [a["id"] for a in selected]
+    links = sorted(tuple(r) for r in tx.conn.execute(select(refs).where(refs.c.asset_id.in_(held)))) if held else []
+    signature = digest([tx.lid, tx.epoch, nid, holder, row["edit_token"], links,
                         [(a["id"], a["sha256"], a["state"]) for a in selected]])
     preview = cmd.action == "preview_release"
     if preview:
@@ -96,7 +106,8 @@ def device_guard(tx, nid, cmd):
         require(matches(tx, cmd.preview_token, "draft_release", nid, signature, consume=True),
                 "PREVIEW_CHANGED", "Recheck the draft impact")
         release(tx, nid, holder)
-    reasons = protections(tx, note, held, dependencies_before if preview else None)
+        links = [r for r in links if r[1:] != ("draft", holder)]
+    reasons = protections(tx, note, held, links)
     result = []
     for a in selected:
         aid = a["id"]
@@ -104,7 +115,8 @@ def device_guard(tx, nid, cmd):
         item = dict(id=aid)
         if preview:
             item.update(name=a["original_name"], sha256=a["sha256"], bytes=a["bytes"])
-        result.append(dict(item, protected=protected))
+        item["protected"] = protected
+        result.append(item)
     if preview:
         return {"preview_token": token, "files": result}
     return {"released": len(result), "files": result}
@@ -124,10 +136,7 @@ def register(app):
             require(not cmd.device_id, "INVALID_INPUT", "Specify device action", 422)
             notes.require_notes(tx.conn, tx.lid, id)
             ids = set(cmd.asset_ids)
-            found = set(tx.conn.scalars(select(assets.c.id).where(
-                assets.c.id.in_(ids), assets.c.owner_note_id == id, assets.c.library_id == tx.lid,
-                assets.c.state == "ready")))
-            require(ids == found, "ASSET_NOT_READY", "Check file ownership")
+            _owned(tx, id, ids, ("ready",))
             release(tx, id, cmd.writer_id)
             if ids:
                 tx.conn.execute(refs.insert(), [dict(asset_id=aid,ref_kind="draft",

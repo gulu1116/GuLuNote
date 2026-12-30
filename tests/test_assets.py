@@ -266,6 +266,62 @@ def test_same_name_retry(client):
     assert len(set(ids))==3
 
 
+def test_device_hold_uses_only_owned_ids_and_release_preserves_preview_order(client, db, sql_calls):
+    from uuid import UUID, uuid5
+    from sqlalchemy import select, update
+    from app.core.types import digest
+    from app.modules.assets.schema import assets, refs
+    from app.modules.notes.schema import previews
+    from api_client import data
+
+    note = data(post(client, "/notes"))
+    nid, lid = note["id"], note["library_id"]
+    writer, device = uid(), uid()
+    holder = str(uuid5(UUID(client.epoch), ":".join((lid, nid, device, writer))))
+    path = "/api/v1/notes/" + nid + "/draft-assets"
+
+    def send(action, ids=(), **fields):
+        cmd = dict(scope(note), operation_id=uid(), device_id=device, writer_id=writer,
+                   expected_revision=note["revision"], action=action, asset_ids=ids)
+        return client.put(path, json={**cmd, **fields})
+
+    assert data(send("hold")) == {"protected": 0}
+    ids = [upload(client, nid, name=f"附件{i}.md") for i in range(4)]
+    with db.engine.begin() as conn:
+        conn.execute(update(assets).where(assets.c.id == ids[0]).values(state="delete_pending"))
+        conn.execute(update(assets).where(assets.c.id == ids[1]).values(state="deleted"))
+    for invalid in (ids[1], ids[2] + " ", uid()):
+        assert send("hold", [invalid]).json()["error"]["code"] == "ASSET_NOT_READY"
+    assert send("preview_release", [ids[1]]).json()["error"]["code"] == "ASSET_NOT_READY"
+    assert send("preview_release", [ids[2]]).json()["error"]["code"] == "INVALID_INPUT"
+    sql_calls.clear()
+    assert data(send("hold")) == {"protected": 3}
+    hold = list(sql_calls)
+    assert data(send("hold", [ids[0], ids[0]])) == {"protected": 3}
+    extra = upload(client, nid, name="后来上传.md")
+    preview = data(send("preview_release"))
+    with db.engine.connect() as conn:
+        included = set(ids) - {ids[1]}
+        rows = conn.execute(select(assets).where(
+            assets.c.library_id == lid, assets.c.owner_note_id == nid,
+            assets.c.state.in_(["ready", "delete_pending"]))).all()
+        raw = [(a.id, a.sha256, a.state) for a in rows if a.id in included]
+        links = sorted(tuple(r) for r in conn.execute(select(refs).where(refs.c.asset_id.in_(included))))
+        assert {aid for aid, kind, owner in links if (kind, owner) == ("draft", holder)} == included
+        signature = digest([lid, client.epoch, nid, holder, note["edit_token"], links, raw])
+        assert conn.scalar(select(previews.c.dependency_hash).where(
+            previews.c.id == preview["preview_token"])) == signature
+    assert extra not in included
+    assert [r["id"] for r in preview["files"]] == [aid for aid, _, _ in raw]
+    sql_calls.clear()
+    released = data(send("release", preview_token=preview["preview_token"]))
+    assert released["released"] == 3
+    assert [r["id"] for r in released["files"]] == [aid for aid, _, _ in raw]
+    assert all("draft" not in r["protected"] for r in released["files"])
+    assert not any("assets.original_name" in q for q in hold)
+    assert sum(q.startswith("SELECT") and "FROM asset_refs" in q for q in sql_calls) == 1
+
+
 def test_lost_device_release_rescans_and_preserves_unknown(client, db):
     from sqlalchemy import delete, select
     from app.modules.assets.schema import refs
@@ -275,12 +331,7 @@ def test_lost_device_release_rescans_and_preserves_unknown(client, db):
     url = "/api/v1/notes/"+nid+"/draft-assets"
 
     def attachment(owner):
-        upload = post(client, "/uploads", note_id=owner, category="attachment",
-                      file_name="offline.txt", expected_bytes=4).json()["data"]["upload_id"]
-        assert client.put("/api/v1/uploads/"+upload+"/body", content=b"file",
-                          headers={"x-library-epoch":client.epoch,
-                                   "content-type":"application/octet-stream"}).status_code == 200
-        aid = post(client, "/uploads/"+upload+"/complete").json()["data"]["asset_id"]
+        aid = upload(client, owner, b"file", "offline.txt")
         assert post(client, "/notes/"+owner+"/assets/"+aid+"/detach",expected_revision="1").status_code == 200
         return aid
 
