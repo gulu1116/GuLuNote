@@ -437,6 +437,10 @@ def test_cancel_finalized_owner(client, db):
     aid = proof["asset_id"]
     assert post(client, path).json()["data"] == {"state": "finalized"}
     assert post(client, path, note_id=nid).status_code == 422
+    for bad, expected in [(dict(upload_operation_id=uid()), "缺少原上传回执"),
+                          (dict(writer_id=uid()), "请核对原上传及写入者")]:
+        error = post(client, path, **{**proof, **bad}).json()["error"]
+        assert error["code"] == "ASSET_IN_USE" and error["message"] == expected
     for mismatch in (dict(writer_id=other["writer_id"]), dict(upload_operation_id=uid()),
                      dict(upload_operation_id=other["upload_operation_id"]), dict(asset_id=other["asset_id"]),
                      dict(note_id=uid()), dict(sha256="0"*64), dict(library_id=uid()),

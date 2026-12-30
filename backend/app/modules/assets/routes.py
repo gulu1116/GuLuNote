@@ -10,16 +10,15 @@ from fastapi import Depends, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require, Problem
 from app.http import response, write_command
 from app.infrastructure.uow import internal
-from app.operations import lookup
 from app.modules.notes import service as notes
 from . import service
 from .queries import public_assets
-from .schema import uploads, assets, refs
+from .schema import uploads, assets
 
 
 class _DownloadResponse(FileResponse):
@@ -87,57 +86,6 @@ class New(Command):
     file_name: str = Field(min_length=1, max_length=255)
     declared_mime: str = Field(default="application/octet-stream", max_length=255)
     expected_bytes: int = Field(ge=0)
-
-
-def release_capture(tx, upload, cmd):
-    source = lookup(tx, cmd.upload_operation_id)
-    require(source and source["route"] == "POST /uploads" and
-            source["response_json"].get("upload_id") == upload["id"]
-            and cmd.library_id == tx.lid and cmd.authorization_version == str(upload["capture_authorization"])
-            and upload["state"] == "finalized" and upload["capture_id"] == cmd.capture_id
-            and upload["note_id"] is None and upload["reserved_asset_id"] == cmd.asset_id
-            and upload["sha256"] == cmd.sha256 and upload["expected_bytes"] == upload["received_bytes"],
-            "ASSET_IN_USE", "请核对速记和原上传回执")
-    require(tx.conn.scalar(select(assets.c.id).where(
-        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
-        assets.c.upload_id == upload["id"], assets.c.owner_note_id.is_(None),
-        assets.c.capture_id == cmd.capture_id, assets.c.bytes == upload["received_bytes"],
-        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")),
-        "ASSET_IN_USE", "无法核对速记原件")
-    held = tx.conn.execute(select(refs.c.ref_kind, refs.c.ref_owner_id).where(
-        refs.c.asset_id == cmd.asset_id)).all()
-    require(held == [("pending_insert", cmd.capture_id)], "ASSET_IN_USE", "原件已引用或暂存关系已变化")
-    tx.conn.execute(delete(refs).where(refs.c.asset_id == cmd.asset_id,
-        refs.c.ref_kind == "pending_insert", refs.c.ref_owner_id == cmd.capture_id))
-    # 仅解除暂存保护，磁盘原件仍须经过预览、确认和清理任务的再次核对。
-    tx.conn.execute(update(uploads).where(uploads.c.id == upload["id"]).values(state="cancelled"))
-    tx.change("asset", cmd.asset_id, 1, "detached")
-    return {"state": "finalized", "released": True, "asset_id": cmd.asset_id}
-
-
-def release_pending(tx, upload, cmd):
-    source = lookup(tx, cmd.upload_operation_id)
-    require(source and source["route"] == "POST /uploads", "ASSET_IN_USE", "缺少原上传回执")
-    proof = source["response_json"]
-    require(cmd.library_id == tx.lid and cmd.authorization_version == str(tx.head["authorization_version"])
-            and proof.get("authorization_version") == cmd.authorization_version
-            and proof.get("writer_id") == cmd.writer_id and proof.get("upload_id") == upload["id"]
-            and upload["state"] == "finalized" and upload["category"] == "image"
-            and upload["note_id"] == cmd.note_id and upload["reserved_asset_id"] == cmd.asset_id
-            and upload["sha256"] == cmd.sha256,
-            "ASSET_IN_USE", "请核对原上传及写入者")
-    require(tx.conn.scalar(select(assets.c.id).where(
-        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
-        assets.c.upload_id == upload["id"], assets.c.owner_note_id == cmd.note_id,
-        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")),
-        "ASSET_IN_USE", "无法核对原件")
-    released = tx.conn.execute(delete(refs).where(
-        refs.c.asset_id == cmd.asset_id, refs.c.ref_kind == "pending_insert",
-        refs.c.ref_owner_id == cmd.note_id)).rowcount
-    if released:
-        tx.change("asset", cmd.asset_id, 1, "detached")
-        tx.head["search_revision"] += 1
-    return {"state": "finalized", "released": bool(released), "asset_id": cmd.asset_id}
 
 
 def register(app):
@@ -260,14 +208,15 @@ def register(app):
                 require(cmd.writer_id is None and cmd.note_id is None and cmd.capture_id
                         and cmd.asset_id and cmd.sha256 and cmd.upload_operation_id,
                         "INVALID_INPUT", "请提供完整的速记原上传信息", 422)
-                return release_capture(tx, u, cmd)
-            proof = (cmd.note_id, cmd.asset_id, cmd.sha256, cmd.writer_id, cmd.upload_operation_id)
-            if any(x is not None for x in proof):
+            else:
+                proof = (cmd.note_id, cmd.asset_id, cmd.sha256, cmd.writer_id, cmd.upload_operation_id)
+                if all(x is None for x in proof):
+                    if u["state"] == "finalized":
+                        return {"state": "finalized"}
+                    tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="cancelled"))
+                    return {"state": "cancelled"}
                 require(all(proof), "INVALID_INPUT", "请提供完整的原上传信息", 422)
-                return release_pending(tx, u, cmd)
-            if u["state"] != "finalized":
-                tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="cancelled"))
-            return {"state": "finalized" if u["state"] == "finalized" else "cancelled"}
+            return protection.release_pending(tx, u, cmd)
 
         return write_command(request, cmd, action)
 

@@ -72,6 +72,10 @@ def check(command, current, revision):
             "Keep your input and compare the current revision",
             details={"current_revision": current["revision"], "recovery": "compare"},
         )
+    check_token(command, current)
+
+
+def check_token(command, current):
     if (
         not command.library_id
         or not command.edit_token

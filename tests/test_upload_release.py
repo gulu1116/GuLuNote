@@ -3,7 +3,7 @@ from hashlib import sha256
 from sqlalchemy import select
 
 from app.core.types import uid
-from app.modules.assets.schema import refs
+from app.modules.assets.schema import assets, refs
 from api_client import API, data
 from capture_commands import command, scope
 
@@ -62,6 +62,23 @@ def test_release_capture_pending(client, db, tmp_path):
         dict(library_id=uid()),
     ]:
         assert client.post(url, json={**a, **bad}).status_code >= 400
+    for bad in [dict(note_id=uid()), dict(writer_id=uid()), dict(upload_operation_id="")]:
+        error = client.post(url, json={**a, **bad})
+        assert error.status_code == 422
+        assert error.json()["error"]["message"] == "请提供完整的速记原上传信息"
+    missing = client.post(url, json={**a, "upload_operation_id": uid()}).json()["error"]
+    assert missing["code"] == "ASSET_IN_USE" and missing["message"] == "请核对速记和原上传回执"
+
+    aid = a["asset_id"]
+    with db.engine.begin() as conn:
+        conn.execute(assets.update().where(assets.c.id == aid).values(bytes=0))
+    assert client.post(url, json=a).json()["error"]["message"] == "无法核对速记原件"
+    with db.engine.begin() as conn:
+        conn.execute(assets.update().where(assets.c.id == aid).values(bytes=1))
+        conn.execute(refs.insert().values(asset_id=aid, ref_kind="draft", ref_owner_id=cid))
+    assert client.post(url, json=a).json()["error"]["message"] == "原件已引用或暂存关系已变化"
+    with db.engine.begin() as conn:
+        conn.execute(refs.delete().where(refs.c.asset_id == aid, refs.c.ref_kind == "draft"))
     released = data(client.post(url, json=a))
     assert released["released"] and data(client.post(url, json=a)) == released
     with db.engine.connect() as conn:

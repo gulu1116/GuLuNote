@@ -13,8 +13,54 @@ from app.modules.notes.proofs import note_proof
 from app.infrastructure.edit import check
 from .dependencies import dependencies, protections
 from app.worker.jobs import enqueue
-from .schema import refs, assets
+from app.operations import lookup
+from .schema import refs, assets, uploads
 from .service import require_id
+
+
+def release_pending(tx, upload, cmd):
+    """仅解除暂存保护。磁盘原件仍须经过预览、确认和清理任务的再次核对。"""
+    capture = cmd.capture_id is not None
+    source = lookup(tx, cmd.upload_operation_id)
+    require(source and source["route"] == "POST /uploads", "ASSET_IN_USE",
+            "请核对速记和原上传回执" if capture else "缺少原上传回执")
+    proof = source["response_json"]
+    if capture:
+        valid = (cmd.authorization_version == str(upload["capture_authorization"])
+                 and upload["capture_id"] == cmd.capture_id and upload["note_id"] is None
+                 and upload["expected_bytes"] == upload["received_bytes"])
+    else:
+        valid = (cmd.authorization_version == str(tx.head["authorization_version"])
+                 and proof.get("authorization_version") == cmd.authorization_version
+                 and proof.get("writer_id") == cmd.writer_id and upload["category"] == "image"
+                 and upload["note_id"] == cmd.note_id)
+    require(cmd.library_id == tx.lid and valid and proof.get("upload_id") == upload["id"]
+            and upload["state"] == "finalized" and upload["reserved_asset_id"] == cmd.asset_id
+            and upload["sha256"] == cmd.sha256, "ASSET_IN_USE",
+            "请核对速记和原上传回执" if capture else "请核对原上传及写入者")
+
+    original = select(assets.c.id).where(
+        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
+        assets.c.upload_id == upload["id"], assets.c.owner_note_id == cmd.note_id,
+        assets.c.sha256 == cmd.sha256, assets.c.state == "ready")
+    if capture:
+        original = original.where(assets.c.capture_id == cmd.capture_id, assets.c.bytes == upload["received_bytes"])
+    require(tx.conn.scalar(original), "ASSET_IN_USE", "无法核对速记原件" if capture else "无法核对原件")
+    if capture:
+        held = tx.conn.execute(select(refs.c.ref_kind, refs.c.ref_owner_id).where(
+            refs.c.asset_id == cmd.asset_id)).all()
+        require(held == [("pending_insert", cmd.capture_id)], "ASSET_IN_USE", "原件已引用或暂存关系已变化")
+
+    released = tx.conn.execute(delete(refs).where(
+        refs.c.asset_id == cmd.asset_id, refs.c.ref_kind == "pending_insert",
+        refs.c.ref_owner_id == (cmd.capture_id or cmd.note_id))).rowcount
+    if capture:
+        tx.conn.execute(update(uploads).where(uploads.c.id == upload["id"]).values(state="cancelled"))
+    if released:
+        tx.change("asset", cmd.asset_id, 1, "detached")
+        if not capture:
+            tx.head["search_revision"] += 1
+    return {"state": "finalized", "released": bool(released), "asset_id": cmd.asset_id}
 
 
 class Pin(Command):

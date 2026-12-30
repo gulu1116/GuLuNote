@@ -11,7 +11,7 @@ from app.core.types import uid, now, uuid_v4
 from app.modules.ai.withdrawal import invalidate
 from app.modules import features
 from app.modules.notes import service as notes
-from app.infrastructure.edit import check
+from app.infrastructure.edit import check_token
 from app.modules.notes.document_parser import locations
 from app.modules.notes.proofs import note_proof
 from app.modules.notes.schema import notes as note_table, versions
@@ -99,7 +99,7 @@ def create(tx, cmd):
     if cmd.writer_id is not None:
         owner = notes.get(tx.conn, tx.lid, cmd.note_id, body=False)
         current = note_proof(tx, notes.public(owner))
-        check(cmd, current, current["revision"])
+        check_token(cmd, current)
         require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
                 "AUTHORIZATION_CHANGED", "请核对上传授权", 403)
     cid = cmd.capture_id
