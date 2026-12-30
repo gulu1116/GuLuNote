@@ -105,7 +105,8 @@ export function AnalysisActions({
           ...value,
           operation_id: operation,
         });
-        sessionStorage.removeItem(key);
+        if (sessionStorage.getItem(key) === operation)
+          sessionStorage.removeItem(key);
         setCreated((old = []) =>
           old.some((c) => c.id === r.id) ? old : [...old, r],
         );

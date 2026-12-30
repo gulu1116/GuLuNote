@@ -146,13 +146,16 @@ export async function writeRecoverable(
   if (path === "/ai/questions") return submitAI(key, data, path, delivery);
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
+  const clear = () => {
+    if (sessionStorage.getItem(key) === operation) sessionStorage.removeItem(key);
+  };
   try {
     const result = await write(path, { ...data, operation_id: operation });
-    sessionStorage.removeItem(key);
+    clear();
     return result;
   } catch (e) {
     const status = (e as { status?: number }).status;
-    if (status && status < 500) sessionStorage.removeItem(key);
+    if (status && status < 500) clear();
     throw e;
   }
 }

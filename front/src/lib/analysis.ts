@@ -145,16 +145,19 @@ async function submitApplication<T>(
 ) {
   const operation = sessionStorage.getItem(key) || uid();
   sessionStorage.setItem(key, operation);
+  const clear = () => {
+    if (sessionStorage.getItem(key) === operation) sessionStorage.removeItem(key);
+  };
   try {
     const response = await send(operation);
-    sessionStorage.removeItem(key);
+    clear();
     return response;
   } catch (e) {
     if (
       (e as { status?: number }).status &&
       (e as { status: number }).status < 500
     )
-      sessionStorage.removeItem(key);
+      clear();
     throw e;
   }
 }

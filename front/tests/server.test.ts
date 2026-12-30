@@ -5218,6 +5218,88 @@ it.each(["epoch", "permission"])(
   },
 );
 
+it.each([
+  ["request", 200],
+  ["request", 409],
+  ["analysis", 200],
+  ["group", 409],
+] as const)(
+  "keeps the newer uncertain operation when an older %s returns %i",
+  async (kind, lateStatus) => {
+    await server.connect();
+    const { applyAnalysis, applySuggestions } = await import("../src/lib/analysis");
+    const result = {
+      id: "analysis-a",
+      created_at: note.created_at,
+      state: "completed",
+      analysis: {
+        note_id: note.id,
+        source_revision: "1",
+        tree_revision: "2",
+        content_hash: "body",
+        state: "completed",
+      },
+      apply_origin: {
+        library_id: "lib",
+        library_epoch: epoch,
+        authorization_version: "1",
+        edit_token: "test",
+      },
+      result_json: {
+        summary: "摘要",
+        keywords: [],
+        tag_suggestions: [],
+        folder_candidates: [],
+      },
+    };
+    const baseFetch = globalThis.fetch;
+    const writes: { id: string; finish: (status: number) => void }[] = [];
+    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
+    vi.stubGlobal("fetch", (url: string, options: RequestInit) => {
+      if (url.endsWith("/bootstrap")) return baseFetch(url, options);
+      return new Promise<Response>((resolve) => {
+        writes.push({
+          id: JSON.parse(String(options.body)).operation_id,
+          finish: (status) =>
+            resolve(Response.json({ data: { items: {} } }, { status })),
+        });
+      });
+    });
+    const send = () => {
+      if (kind === "request")
+        return server.writeRecoverable("/templates", { name: "模板" }, "template");
+      if (kind === "analysis") return applyAnalysis(result, "", ["标记"]);
+      return applySuggestions([{ result, folder: "", tags: ["标记"] }]);
+    };
+    const start = async () => {
+      const n = writes.length;
+      const response = send();
+      await vi.waitFor(() => expect(writes).toHaveLength(n + 1), { interval: 1 });
+      return { ...writes[n], response };
+    };
+    try {
+      const first = await start();
+      const delayed = await start();
+      expect(delayed.id).toBe(first.id);
+      first.finish(200);
+      await first.response;
+      const next = await start();
+      expect(next.id).not.toBe(first.id);
+      next.finish(503);
+      await expect(next.response).rejects.toMatchObject({ status: 503 });
+      delayed.finish(lateStatus);
+      if (lateStatus === 200) await delayed.response;
+      else await expect(delayed.response).rejects.toMatchObject({ status: 409 });
+      const retry = await start();
+      retry.finish(200);
+      await retry.response;
+      expect(retry.id).toBe(next.id);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it("checks an uncertain question by original receipt across renewal and reload, and never replaces a pending intent", async () => {
   const path = "/ai/questions",
     context = "original-chat",
