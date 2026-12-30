@@ -228,7 +228,12 @@ export async function rememberBodies(
     bodies = tx.objectStore("bodies");
   try {
     const key = "body_index:" + epoch;
-    const index: BodyIndex = (await store.get(key)) || {};
+    // A task or tree patch still commits under the cursor lock. Its empty note
+    // delta needs only the index key, not a clone of every cached revision.
+    const noNotes = snapshot?.patch && !snapshot.prune && !snapshot.migrate &&
+      !snapshot.covered?.length && !snapshot.removed?.length && !data.notes.length;
+    const saved = noNotes ? await store.getKey(key) : await store.get(key);
+    const index: BodyIndex = noNotes ? {} : saved || {};
     const boot = await store.get("bootstrap");
     if (
       boot &&
@@ -254,7 +259,7 @@ export async function rememberBodies(
     }
     const previous: LibraryData | undefined =
       cached?.epoch === epoch ? cached.data : undefined;
-    const priorNotes = indexById(previous?.notes ?? []);
+    const priorNotes = indexById(noNotes ? [] : previous?.notes ?? []);
     for (const n of snapshot?.covered || []) {
       const stored = priorNotes.get(n.id);
       if (
@@ -274,8 +279,12 @@ export async function rememberBodies(
         if (!visible.has(id)) removed.add(id);
     }
     const bundleFor = groupBodies(data);
-    // Keep writes ordered within this transaction, without one round trip per body.
-    const storeBody = async (n: Note) => {
+    // Issue requests in order, bounding each burst within the same transaction.
+    async function write<T>(rows: T[], apply: (row: T) => Promise<void>) {
+      for (let i = 0; i < rows.length; i += 32)
+        await Promise.all(rows.slice(i, i + 32).map(apply));
+    }
+    await write(data.notes, async (n) => {
       if (n.bodyLoaded === false) return;
       if (
         [index[n.id], priorNotes.get(n.id)].some(
@@ -288,21 +297,20 @@ export async function rememberBodies(
         bundleFor({ ...n, bodyLoaded: true, cached: true }),
         epoch + ":" + n.id,
       );
-    };
-    for (let i = 0; i < data.notes.length; i += 32)
-      await Promise.all(data.notes.slice(i, i + 32).map(storeBody));
-    for (const id of removed) {
+    });
+    await write([...removed], async (id) => {
       delete index[id];
       await bodies.delete(epoch + ":" + id);
-    }
-    await store.put(index, key);
+    });
+    if (!saved || data.notes.length || removed.size) await store.put(index, key);
     if (snapshot) {
       // A page owns only the IDs in this patch. Merge under the same
       // transaction that validated the watermark and updated body records.
       const patch = snapshot.patch && (previous || snapshot.data);
       const incoming = patch ? data : snapshot.data;
-      const touched = new Set([...removed, ...incoming.notes.map((n) => n.id)]);
       const keep = snapshot.partial || patch;
+      const touched = removed;
+      if (keep) for (const n of incoming.notes) touched.add(n.id);
       const base = previous || patch || undefined;
       const notes = keep
         ? (base?.notes || []).filter((n) => !touched.has(n.id))

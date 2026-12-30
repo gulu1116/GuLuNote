@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import {
   local,
   migrateCache,
@@ -62,6 +62,59 @@ test.each(["late revision", "duplicate revision", "uncloneable row"])(
     expect(await read()).toEqual(before);
   },
 );
+
+test("rolls back a late body removal and keeps the last committed cursor", async () => {
+  const db = await local;
+  const notes = Array.from({ length: 75 }, (_, i) => ({ ...note, id: "entry-" + i }));
+  const data = { notes, versions: [], assets: [], tasks: [], folders: [], preferences: defaultPreferences };
+  await rememberBodies(data, "e1", { data, cursor: "11" });
+  const before = await db.getAll("state");
+  const original = IDBObjectStore.prototype.delete;
+  const fault = vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(function (
+    this: IDBObjectStore, key,
+  ) {
+    if (this.name === "bodies" && key === "e1:entry-68") throw Error("late removal");
+    return original.call(this, key);
+  });
+  try {
+    await expect(rememberBodies({ notes: [], versions: [], assets: [] }, "e1", {
+      data, prior: "11", cursor: "12", patch: true, removed: notes.map((n) => n.id),
+    })).rejects.toThrow("late removal");
+  } finally {
+    fault.mockRestore();
+  }
+  expect(await db.getAll("state")).toEqual(before);
+  expect(await db.count("bodies")).toBe(notes.length);
+});
+
+test("keeps the body index untouched for task and folder-only windows", async () => {
+  const db = await local;
+  const data = {
+    notes: [note], versions: [], assets: [], tasks: [], folders: [],
+    preferences: defaultPreferences,
+  };
+  await rememberBodies(data, "e1", { data, cursor: "10" });
+  const key = "body_index:e1";
+  const index = await db.get("state", key);
+  const empty = { notes: [], versions: [], assets: [] };
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const put = vi.spyOn(IDBObjectStore.prototype, "put");
+  try {
+    await rememberBodies(empty, "e1", { patch: true, data, mergeTasks: (value) => value });
+    await rememberBodies(empty, "e1", { patch: true, data, tree: true, prior: "10", cursor: "11" });
+    await expect(rememberBodies(empty, "e1", {
+      patch: true, data, prior: "10", cursor: "12",
+    })).rejects.toBeInstanceOf(SnapshotChanged);
+    expect(get.mock.calls.filter(([k]) => k === key)).toEqual([]);
+    expect(put.mock.calls.filter(([, k]) => k === key)).toEqual([]);
+  } finally {
+    get.mockRestore();
+    put.mockRestore();
+  }
+  expect((await db.get("state", "cache")).cursor).toEqual("11");
+  expect(await db.get("state", key)).toEqual(index);
+  expect((await cachedBody("e1", note.id))?.note.body).toBe(note.body);
+});
 
 test("groups interleaved and shared attachments by owner in original order", async () => {
   const notes = [note, { ...note, id: "n2" }, { ...note, id: "n3" }];
