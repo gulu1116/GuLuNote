@@ -200,6 +200,49 @@ it("按列表原序显示任务依赖，保留已取消的前置任务，隐藏�
   expect(html).toContain('<option value="b"');
 });
 
+it("领域可关联来自项目的剪藏，直接关联只列出一次，搜索按全部关联数显示", () => {
+  const area = {
+    id: "a",
+    title: "阅读",
+    status: "Doing",
+    milestones: [],
+    revision: 1,
+    description: "",
+    next_step: "",
+  };
+  const project = { ...area, id: "p", title: "书目" };
+  const direct = { id: "old-10", title: "摘录" };
+  const via = { id: "via-20", title: "摘录" };
+  const link = { owner_type: "area", owner_id: "a", role: "member" };
+  const b: Board = {
+    ...emptyBoard,
+    areas: [area],
+    projects: [project],
+    clips: [via, direct],
+    links: [
+      { ...link, kind: "project", target_id: "p" },
+      { ...link, kind: "clip", target_id: direct.id },
+      ...[via.id, direct.id, ..."1234567"].map((target_id) => ({
+        owner_type: "project",
+        owner_id: "p",
+        role: "reference",
+        kind: "clip" as const,
+        target_id,
+      })),
+    ],
+  };
+  const html = renderToStaticMarkup(
+    <MemoryRouter initialEntries={["/projects/areas/a?tab=clip"]}>
+      <Detail b={b} p={area} area run={vi.fn()} edit={vi.fn()} create={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(html).toContain('<option value="via-20">摘录 · via-2</option>');
+  expect(html).not.toContain('<option value="old-10"');
+  expect(html).toContain("搜索关联内容");
+  expect(html).toMatch(/clips\/via-20.*来自 书目.*clips\/old-10.*直接关联 · 来自 书目/);
+  expect(html.match(/>解除</g)).toHaveLength(1);
+});
+
 it("keeps the project completion deep link while leaving secondary actions out of the daily view", () => {
   const p = {
     id: "p",

@@ -61,7 +61,8 @@ export const states: Record<string, string> = {
   Cancelled: "已取消",
   Archived: "已归档",
 };
-export const labels: Record<Kind, string> = {
+export const labels: Record<Kind | "milestone", string> = {
+  milestone: "里程碑",
   task: "行动",
   project: "项目",
   note: "笔记",

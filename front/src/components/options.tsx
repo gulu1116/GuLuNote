@@ -26,6 +26,10 @@ export function selectOption(value: string | number, label: ReactNode) {
   );
 }
 
+export function identifiedOption(id: string, label: string) {
+  return selectOption(id, [label, " · ", id.slice(0, 5)]);
+}
+
 export function entryOption([value, label]: readonly [string, string]) {
   return selectOption(value, label);
 }

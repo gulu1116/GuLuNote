@@ -1,4 +1,4 @@
-import { formSubmit, titleOption } from "../components/options";
+import { formSubmit, titleOption, identifiedOption } from "../components/options";
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Link,
@@ -422,11 +422,7 @@ function Workspace({ path }: { path: string }) {
                     绑定接续卡
                     <select name="card_id">
                       <option value="">无</option>
-                      {b.cards.map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.title} · {x.id.slice(0, 5)}
-                        </option>
-                      ))}
+                      {b.cards.map((x) => identifiedOption(x.id, x.title))}
                     </select>
                   </label>
                 )}

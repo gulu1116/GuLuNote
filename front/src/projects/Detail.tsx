@@ -4,9 +4,9 @@ import {
   secondaryButton,
   textButton,
 } from "../components/buttons";
-import { formSubmit, bindValue, checkbox } from "../components/options";
+import { formSubmit, bindValue, checkbox, identifiedOption } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
-import { useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnchoredMenu, Icon, Modal } from "../components/Primitives";
 import { ask as askConfirm, discard, confirmDanger } from "../lib/confirm";
@@ -20,11 +20,9 @@ import {
   states,
   progress,
   href,
-  type Item,
   type Project,
   type Task,
   type Board,
-  type Kind,
   type Run,
 } from "./model";
 
@@ -70,7 +68,7 @@ function ProjectExport({ id }: { id: string }) {
   );
 }
 
-function Attributes({
+const Attributes = memo(function Attributes({
   b,
   run,
   id,
@@ -185,7 +183,8 @@ function Attributes({
       </form>
     </details>
   );
-}
+});
+
 export function Detail({
   b,
   p,
@@ -211,35 +210,40 @@ export function Detail({
   const [menu, setMenu] = useState<HTMLButtonElement>();
   const own = area ? "area" : "project",
     id = p.id;
-  const options: Record<string, Item[]> = {
-    project: b.projects,
-    note: b.notes,
-    clip: b.clips,
-    delivery: b.deliveries,
-    card: b.cards,
-  };
-  const tabs = [
-    ...(area ? ["project"] : []),
-    "task",
-    "note",
-    ...(capabilities()?.clips_enabled ? ["clip"] : []),
-    ...(area ? [] : ["milestone", "delivery", "card"]),
-  ] as Kind[];
-  const tab: string = tabs.find((k) => k === params.get("tab")) || tabs[0],
-    kind = tab as Kind;
-  const data = matches(b, id, kind);
-  const items =
-    kind === "task" ? b.tasks.filter(active) : (options[kind] ?? []);
-  const needle = query.trim().toLocaleLowerCase();
-  const selected = items.filter(
-    (x) =>
-      data.has(x.id) &&
-      (!needle || x.title.toLocaleLowerCase().includes(needle)),
-  );
+  const tabs: (keyof typeof labels)[] = area
+    ? ["project", "task", "note"]
+    : ["task", "note"];
+  if (capabilities()?.clips_enabled) tabs.push("clip");
+  if (!area) tabs.push("milestone", "delivery", "card");
+  const requested = params.get("tab");
+  const tab = tabs.find((k) => k === requested) || tabs[0];
   const can = b.enabled && open(p);
-  const available = can ? items.filter((x) => !data.get(x.id)?.direct) : [];
-  const summary = area ? null : progress(b, id, all);
-  const children = b.projects.filter((c) => c.parent_id === id);
+  const { linked, available, matchCount } = useMemo(() => {
+    if (tab === "milestone") return { linked: [], available: [], matchCount: 0 };
+    const options = {
+      project: b.projects,
+      note: b.notes,
+      clip: b.clips,
+      delivery: b.deliveries,
+      card: b.cards,
+    };
+    const data = matches(b, id, tab);
+    const items = tab === "task" ? b.tasks.filter(active) : options[tab] ?? [];
+    const linked = [],
+      available = [];
+    for (const x of items) {
+      const hit = data.get(x.id);
+      if (hit) linked.push({ x, hit });
+      if (can && !hit?.direct) available.push(identifiedOption(x.id, x.title));
+    }
+    return { linked, available, matchCount: data.size };
+  }, [b, id, tab, can]);
+  const needle = query.trim().toLocaleLowerCase();
+  const selected = needle
+    ? linked.filter(({ x }) => x.title.toLocaleLowerCase().includes(needle))
+    : linked;
+  const summary = useMemo(() => (area ? null : progress(b, id, all)), [b, id, all, area]);
+  const children = useMemo(() => b.projects.filter((c) => c.parent_id === id), [b, id]);
   const outstanding = archive &&
     can &&
     summary && [
@@ -251,7 +255,7 @@ export function Detail({
     ];
   const status = (status: string) =>
     run({ id, owner_type: own, action: "status", status }, () => ask(false));
-  const link = { id, owner_type: own, action: "link", kind };
+  const link = { id, owner_type: own, action: "link", kind: tab };
   const origin = p.origin;
   return (
     <>
@@ -431,7 +435,7 @@ export function Detail({
               search("");
             }}
           >
-            {labels[k] || "里程碑"}
+            {labels[k]}
           </button>
         ))}
       </nav>
@@ -480,13 +484,11 @@ export function Detail({
               <input
                 ref={entry}
                 name="title"
-                aria-label={"新建" + (labels[kind] || "里程碑")}
+                aria-label={"新建" + labels[tab]}
                 autoComplete="off"
                 onKeyDown={preventComposingEnter}
                 className="pj-grow"
-                placeholder={
-                  "新建" + (labels[kind] || "里程碑") + "，按回车添加"
-                }
+                placeholder={"新建" + labels[tab] + "，按回车添加"}
                 required
                 maxLength={512}
               />
@@ -501,15 +503,11 @@ export function Detail({
               className="pj-linker"
               open={!["task", "note"].includes(tab)}
             >
-              <summary>关联已有{labels[kind]}</summary>
+              <summary>关联已有{labels[tab]}</summary>
               <div className="pj-row">
                 <select {...bindValue(target, pick)} aria-label="关联已有">
-                  <option value="">选已有{labels[kind]}</option>
-                  {available.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.title} · {x.id.slice(0, 5)}
-                    </option>
-                  ))}
+                  <option value="">选已有{labels[tab]}</option>
+                  {available}
                 </select>
                 {secondaryButton(
                   "关联",
@@ -544,7 +542,7 @@ export function Detail({
                   !target,
                 )}
                 {!area &&
-                  kind === "task" &&
+                  tab === "task" &&
                   textButton(
                     "仅引用",
                     () =>
@@ -573,17 +571,16 @@ export function Detail({
         ))
       ) : (
         <>
-          {(data.size > 8 || query) && (
+          {(matchCount > 8 || query) && (
             <input placeholder="搜索关联内容" {...bindValue(query, search)} />
           )}
           {!selected.length && (
             <p className="pj-empty">
-              {query ? "未找到匹配的内容" : "暂无" + labels[kind]}
+              {query ? "未找到匹配的内容" : "暂无" + labels[tab]}
             </p>
           )}
-          {selected.map((x) => {
-            const hit = data.get(x.id)!,
-              t = kind === "task" ? (x as Task) : null;
+          {selected.map(({ x, hit }) => {
+            const t = tab === "task" ? (x as Task) : null;
             return (
               <div className="pj-row pj-item" key={x.id}>
                 {t && (
@@ -599,7 +596,7 @@ export function Detail({
                   className={
                     "pj-grow" + (t?.status === "Done" ? " pj-done" : "")
                   }
-                  to={href(kind, x.id)}
+                  to={href(tab, x.id)}
                   title={x.title}
                   state={t ? { project: id, area } : undefined}
                 >

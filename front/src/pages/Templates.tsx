@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { formSubmit, bindValue, fixedSelect, titleOption } from "../components/options";
+import { formSubmit, bindValue, fixedSelect, titleOption, identifiedOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -402,11 +402,7 @@ export default function Templates() {
                     }
                   >
                     <option value="">{edit ? "无" : "收件箱"}</option>
-                    {board.folders.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} · {f.id.slice(0, 5)}
-                      </option>
-                    ))}
+                    {board.folders.map((f) => identifiedOption(f.id, f.name))}
                   </select>
                 </label>
               )}
