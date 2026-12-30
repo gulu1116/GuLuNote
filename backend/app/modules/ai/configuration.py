@@ -14,6 +14,11 @@ def provider(tx, id):
     return dict(row)
 
 
+def provider_secret(config, p):
+    ref = p["secret_ref"]
+    return (config.root / "secrets" / ref).read_text(encoding="utf-8") if ref else ""
+
+
 def test_statuses(conn, library, rows, *, completed_only=False):
     """The management page shows 50 recent checks per configuration, upgrades use all completed checks."""
     versions = [(row["id"], row["revision"]) for row in rows]

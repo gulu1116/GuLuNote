@@ -201,6 +201,5 @@ def register(app):
             )
         else:
             require(p["secret_ref"], "PROVIDER_AUTH_REQUIRED", "请先保存 API Key", 422)
-            secret = (db.config.root / "secrets" / p["secret_ref"]).read_text(encoding="utf-8")
-            result = list_models(p, secret)
+            result = list_models(p, configuration.provider_secret(db.config, p))
         return response(request, result)

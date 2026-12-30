@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 import os
 import json
 from pathlib import Path
+from uuid import UUID, uuid5
 
 import httpx
 from app.core.errors import Problem
@@ -28,6 +29,14 @@ MESSAGES = {
     "PROVIDER_FORMAT": "Codex 返回格式不符合要求，请重试",
     "AI_CANCELLED": "请求已取消或输入条件已变化",
 }
+
+
+def turn_id(request, step):
+    return str(uuid5(UUID(request["id"]), str(step)))
+
+
+def turn_fields(provider, request_id, messages, epoch):
+    return dict(request_id=request_id, model=provider["model"], messages=messages, library_epoch=epoch)
 
 
 def wire(data):
@@ -87,10 +96,7 @@ def invoke(config, library_id, epoch, provider, request_id, messages, still_vali
             provider["id"],
             "invoke",
             _authorize=authorize,
-            request_id=request_id,
-            model=provider["model"],
-            messages=messages,
-            library_epoch=epoch,
+            **turn_fields(provider, request_id, messages, epoch),
         )
         # A completed call can itself raise TimeoutError. Poll only while it is pending.
         while not wait([future], timeout=0.3).done:

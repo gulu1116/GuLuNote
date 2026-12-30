@@ -4,7 +4,7 @@ import hmac
 import json
 import time
 from typing import NamedTuple
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from sqlalchemy import select, update
 
@@ -29,9 +29,8 @@ from .schema import analyses, requests, citations
 
 def wire(r, p, messages, step):
     if p["kind"] == "codex":
-        return codex.wire(dict(library_id=r["library_id"], provider_id=p["id"], action="invoke",
-                               request_id=str(uuid5(UUID(r["id"]), str(step))), model=p["model"],
-                               messages=messages, library_epoch=r["epoch"]))
+        fields = codex.turn_fields(p, codex.turn_id(r, step), messages, r["epoch"])
+        return codex.wire(dict(library_id=r["library_id"], provider_id=p["id"], action="invoke", **fields))
     return provider.wire(p, messages)
 
 

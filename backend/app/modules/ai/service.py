@@ -11,11 +11,11 @@ from app.modules.notes import read as notes
 from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, finalize_analysis, split_document
-from .configuration import provider
+from .configuration import provider, provider_secret
 from .schema import requests, analyses, events
 from .submission import persist
-from .provider import invoke
-from . import automation, rule_access, preparation, scope, workflow_generation, global_context
+from .provider import dispatch_guard, invoke
+from . import automation, codex, rule_access, preparation, scope, workflow_generation, global_context
 from .commands import Analysis
 
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
@@ -80,6 +80,27 @@ def run_prepare(db, job):
     return publish(db, job, lambda tx, state: prepare_automatic(tx, job, state))
 
 
+def _dispatch(config, request, provider, secret, messages, step, check, authorize):
+    """Recheck while waiting for Codex and at the handoff to either transport."""
+    if provider["kind"] == "codex":
+        def valid():
+            try:
+                check()
+                return True
+            except Problem:
+                return False
+
+        return codex.invoke(
+            config, request["library_id"], request["epoch"], provider, codex.turn_id(request, step),
+            messages, valid, authorize,
+        )
+    token = dispatch_guard.set(authorize)
+    try:
+        return invoke(provider, secret, messages, request["kind"])
+    finally:
+        dispatch_guard.reset(token)
+
+
 def run(db, job):
     rid = job["payload_json"]["request_id"]
     # Per job, keyed by full text and part limit. Every boundary still rebuilds its own preview.
@@ -105,11 +126,9 @@ def run(db, job):
             "no_evidence": True,
         }
     else:
-        secret = (
-            (db.config.root / "secrets" / p["secret_ref"]).read_text(encoding="utf-8") if p["secret_ref"] else ""
-        )
+        secret = provider_secret(db.config, p)
         try:
-            from . import agent, codex
+            from . import agent
 
             def verified(tx):
                 _, state = fenced(tx, job)
@@ -121,35 +140,9 @@ def run(db, job):
 
             def generate(current_messages, step=0):
                 authorize = scope.permit(db, job, p, current_messages, step, split)
-                if p["kind"] != "codex":
-                    from .provider import dispatch_guard
-
-                    if p["kind"] == "mock":
-                        authorize()
-                    token = dispatch_guard.set(authorize)
-                    try:
-                        return invoke(p, secret, current_messages, r["kind"])
-                    finally:
-                        dispatch_guard.reset(token)
-                from uuid import UUID, uuid5
-
-                def valid():
-                    try:
-                        tools.check()
-                        return True
-                    except Problem:
-                        return False
-
-                return codex.invoke(
-                    db.config,
-                    r["library_id"],
-                    r["epoch"],
-                    p,
-                    str(uuid5(UUID(rid), str(step))),
-                    current_messages,
-                    valid,
-                    authorize,
-                )
+                if p["kind"] == "mock":
+                    authorize()
+                return _dispatch(db.config, r, p, secret, current_messages, step, tools.check, authorize)
 
             if r["kind"] == "analysis":
 
@@ -285,41 +278,15 @@ def test_provider(db, job):
         return p
 
     p = internal(db, job["epoch"], prepare)
-    secret = (db.config.root / "secrets" / p["secret_ref"]).read_text(encoding="utf-8") if p["secret_ref"] else ""
+    secret = provider_secret(db.config, p)
+    request = dict(id=job["id"], library_id=p["library_id"], epoch=job["epoch"], kind="question")
 
     def check(_content=None):
         internal(db, job["epoch"], prepare)
 
-    def valid():
-        try:
-            check()
-            return True
-        except Problem:
-            return False
-
     def generate(messages, step=0):
         check()
-        if p["kind"] == "codex":
-            from uuid import UUID, uuid5
-            from . import codex
-
-            return codex.invoke(
-                db.config,
-                p["library_id"],
-                job["epoch"],
-                p,
-                str(uuid5(UUID(job["id"]), str(step))),
-                messages,
-                valid,
-                check,
-            )
-        from .provider import dispatch_guard
-
-        token = dispatch_guard.set(check)
-        try:
-            return invoke(p, secret, messages, "question")
-        finally:
-            dispatch_guard.reset(token)
+        return _dispatch(db.config, request, p, secret, messages, step, check, check)
 
     if job["payload_json"].get("agent_test"):
         from .probe import run as probe
@@ -342,8 +309,6 @@ def test_provider(db, job):
 
 
 def cleanup_codex_auth(db, job):
-    from . import codex
-
     internal(db, job["epoch"], lambda tx: fenced(tx, job))
     codex.call(
         db.config,

@@ -291,6 +291,47 @@ def test_preview_and_submission_each_authorize_the_current_snapshot(client):
         assert read.call_count == 1
 
 
+def test_codex_probe_and_review_send_only_the_authorized_turn(client, db, monkeypatch):
+    from uuid import UUID, uuid5
+    from app.modules.ai import codex
+
+    enable(client)
+    pid = post(client, "/providers", display_name="local", model="demo", kind="codex").json()["data"]["id"]
+    row = post(client, "/notes", title="中文", markdown="sample text").json()["data"]
+    seen = []
+
+    def bridge(config, library_id, provider_id, action, _authorize=None, **values):
+        assert action == "invoke" and provider_id == pid and library_id == row["library_id"]
+        assert values["library_epoch"] == client.epoch and values["model"] == "demo"
+        wire = codex.wire(dict(library_id=library_id, provider_id=provider_id, action=action, **values))
+        _authorize(wire)
+        seen.append((values["request_id"], wire))
+        return dict(answer="ok", citations=["E1"] if len(seen) > 1 else [])
+
+    invoke = codex.invoke
+
+    def checked(config, lid, epoch, p, rid, messages, valid, authorize):
+        assert valid()
+        return invoke(config, lid, epoch, p, rid, messages, valid, authorize)
+
+    monkeypatch.setattr(codex, "call", bridge)
+    monkeypatch.setattr(codex, "invoke", checked)
+    probe = post(client, f"/providers/{pid}/test", expected_revision="1").json()["data"]
+    drain(db)
+    client.headers["X-Feature-Version"] = bootstrap(client)["capabilities"]["feature_state"]["version"]
+    body, view = review(client, provider_id=pid, question="test",
+                        scope=dict(kind="selected_notes", note_ids=[row["id"]]))
+    sent = submit(client, body)
+    drain(db)
+    result = client.get(API + "requests/" + sent["request_id"]).json()["data"]
+    assert result["state"] == "completed" and result["result_json"]["answer"] == "ok"
+    assert [rid for rid, _ in seen] == [
+        str(uuid5(UUID(key), "0")) for key in (probe["job_id"], sent["request_id"])]
+    wire = seen[1][1]
+    assert b"sample text" not in seen[0][1] and b"sample text" in wire
+    assert view["payloads"] == [dict(step=0, bytes=len(wire), sha256=sha256(wire).hexdigest())]
+
+
 def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transactions(client, db):
     from app.modules import features
 
