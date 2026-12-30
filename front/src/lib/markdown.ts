@@ -1,6 +1,6 @@
-import type { Root, RootContent, Parent, Heading, ListItem } from "mdast";
+import type { Root, RootContent, Heading, ListItem } from "mdast";
 import { defaultSchema } from "rehype-sanitize";
-import type { Root as HtmlRoot, Element } from "hast";
+import type * as Hast from "hast";
 
 export const markdownSchema = {
   ...defaultSchema,
@@ -17,29 +17,22 @@ export const markdownSchema = {
 
 // Sanitization prefixes ids against DOM clobbering; keep local links aligned.
 export function localAnchors() {
-  return (tree: HtmlRoot) => {
-    const elements: Element[] = [];
-    const visit = (node: HtmlRoot | Element) => {
-      for (const child of node.children)
-        if (child.type === "element") {
-          elements.push(child);
-          visit(child);
-        }
-    };
-    visit(tree);
-    const ids = new Set(
-      elements.map((node) => String(node.properties.id || "")),
-    );
-    for (const node of elements) {
-      const href = node.properties.href;
-      if (
-        typeof href === "string" &&
-        href.startsWith("#") &&
-        !ids.has(href.slice(1)) &&
-        ids.has("user-content-" + href.slice(1))
-      ) {
-        node.properties.href = "#user-content-" + href.slice(1);
-      }
+  return (tree: Hast.Root) => {
+    const ids = new Set<string>();
+    const links: Hast.Properties[] = [];
+    function visit(node: Hast.RootContent) {
+      if (node.type !== "element") return;
+      const { id, href } = node.properties;
+      ids.add(id ? String(id) : "");
+      if (typeof href === "string" && href.startsWith("#"))
+        links.push(node.properties);
+      node.children.forEach(visit);
+    }
+    tree.children.forEach(visit);
+    for (const link of links) {
+      const target = String(link.href).slice(1);
+      if (!ids.has(target) && ids.has("user-content-" + target))
+        link.href = "#user-content-" + target;
     }
   };
 }
@@ -52,10 +45,11 @@ export function readingOptions(options: {
 }) {
   return (tree: Root) => {
     const headings: Heading[] = [];
-    function visit(node: RootContent | Root): RootContent | Root {
+    function visit(node: RootContent, i: number, siblings: RootContent[]) {
       if (
         !options.footnotes &&
-        ["footnoteReference", "footnoteDefinition"].includes(node.type)
+        (node.type === "footnoteReference" ||
+          node.type === "footnoteDefinition")
       ) {
         const text = {
           type: "text" as const,
@@ -64,9 +58,11 @@ export function readingOptions(options: {
             node.position?.end.offset,
           ),
         };
-        return node.type === "footnoteDefinition"
-          ? { type: "paragraph", children: [text] }
-          : text;
+        siblings[i] =
+          node.type === "footnoteDefinition"
+            ? { type: "paragraph", children: [text] }
+            : text;
+        return;
       }
       if (node.type === "heading") {
         headings.push(node);
@@ -78,15 +74,9 @@ export function readingOptions(options: {
           },
         };
       }
-      if ("children" in node) {
-        const parent = node as Parent;
-        parent.children = parent.children.map(
-          (child) => visit(child) as RootContent,
-        );
-      }
-      return node;
+      if ("children" in node) node.children.forEach(visit);
     }
-    visit(tree);
+    tree.children.forEach(visit);
     const plain = (node: RootContent): string =>
       "value" in node
         ? String(node.value)

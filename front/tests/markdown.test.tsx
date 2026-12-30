@@ -70,6 +70,18 @@ it("preserves raw footnotes when disabled and renders navigable references when 
   for (const id of targets) expect(html).toContain(`id="${id}"`);
 });
 
+it("resolves forward anchors without changing direct or unmatched targets", () => {
+  preferences.html = true;
+  const html = render(
+    "[先](#a) [原](#user-content-a) [无](#missing) [首](#)\n\n" +
+      '<div id="a"><span id="user-content-a">内容</span><span id=""></span></div>',
+  );
+  expect(html).toContain('href="#user-content-a">先</a>');
+  expect(html).toContain('href="#user-content-a">原</a>');
+  expect(html).toContain('href="#missing">无</a>');
+  expect(html).toContain('href="#">首</a>');
+});
+
 it("enables a table of contents without mistaking code samples for headings", () => {
   preferences.toc = true;
   const html = render("# 真实标题\n\n```md\n# 代码样例\n```\n");
