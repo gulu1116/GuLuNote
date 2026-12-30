@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "./buttons";
-import { fixedSelect, checkbox, selectOption } from "./options";
+import { formSubmit, fixedSelect, checkbox, selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -406,8 +406,7 @@ export function AutoRules({
           <form
             id="automation-form"
             className="rule-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               save({
                 ...form,
                 name: form.name.trim(),
@@ -417,7 +416,7 @@ export function AutoRules({
                 tag_names:
                   form.mode === "organize" ? words(form.tag_names) : [],
               });
-            }}
+            })}
           >
             <ErrorMessage message={error} />
             <label>

@@ -1,3 +1,4 @@
+import { formSubmit } from "./options";
 import { secondaryButton, textButton } from "./buttons";
 import { useLazyRef } from "../hooks/latest";
 import { Sidebar, useSectionCounts } from "./Sidebar";
@@ -407,10 +408,9 @@ export function AppShell() {
               if (e.key === "Enter" && e.nativeEvent.isComposing)
                 e.preventDefault();
             }}
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               navigate("/search?q=" + encodeURIComponent(query));
-            }}
+            })}
           >
             <label className="search side-search">
               <Icon name="search" />

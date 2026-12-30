@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { bindValue, selectOption } from "../components/options";
+import { formSubmit, bindValue, selectOption } from "../components/options";
 import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -272,15 +272,14 @@ export function WritingPanel({
         {tab === "草稿" ? (
           <>
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
+              onSubmit={formSubmit(() => {
                 if (hasText)
                   void commit(
                     editing ? "edit" : "add",
                     { title: name, body: text },
                     editing,
                   );
-              }}
+              })}
             >
               {editing && (
                 <input
@@ -465,15 +464,14 @@ export function WritingPanel({
               )}
               <form
                 key={goal?.id}
-                onSubmit={(e) => {
-                  e.preventDefault();
+                onSubmit={formSubmit((e) => {
                   const f = new FormData(e.currentTarget);
                   void commit("goal", {
                     target: Number(f.get("target")),
                     deadline: f.get("deadline") || null,
                     goal_id: goal?.id,
                   });
-                }}
+                })}
               >
                 <label>
                   正文目标
@@ -523,8 +521,7 @@ export function WritingPanel({
                 </>
               ) : (
                 <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
+                  onSubmit={formSubmit((e) => {
                     const f = new FormData(e.currentTarget);
                     const start = Date.now();
                     tick(start);
@@ -536,7 +533,7 @@ export function WritingPanel({
                       added: 0,
                       status: "写作中",
                     });
-                  }}
+                  })}
                 >
                   <div className="writing-pair">
                     <label>

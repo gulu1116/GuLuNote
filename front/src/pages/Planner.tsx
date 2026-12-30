@@ -1,5 +1,6 @@
 import { textButton } from "../components/buttons";
 import {
+  formSubmit,
   bindValue,
   fixedSelect,
   checkbox,
@@ -560,10 +561,7 @@ export function Planner() {
           {quick && (
             <form
               className="quick-task"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void add(title);
-              }}
+              onSubmit={formSubmit(() => void add(title))}
             >
               <input
                 ref={quickInput}

@@ -1,3 +1,4 @@
+import { formSubmit } from "../components/options";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getLibraryId, libraryScope } from "../data/session";
@@ -776,8 +777,7 @@ export default function TimeReport(period: Period & { data: TimeData }) {
           </p>
           <form
             className="life-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit((e) => {
               const values = new FormData(e.currentTarget);
               store({
                 birth: String(values.get("birth")),
@@ -785,7 +785,7 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                 sleep: Number(values.get("sleep")),
                 retire: Number(values.get("retire")) || undefined,
               });
-            }}
+            })}
           >
             <label>
               出生日期

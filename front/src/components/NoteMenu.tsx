@@ -1,4 +1,4 @@
-import { bindValue } from "./options";
+import { formSubmit, bindValue } from "./options";
 import { menuItem } from "./buttons";
 import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
@@ -205,14 +205,13 @@ export function RenameNote({
   return (
     <Modal title="重命名笔记" onClose={onClose}>
       <form
-        onSubmit={(e) => {
-          e.preventDefault();
+        onSubmit={formSubmit(() => {
           return submit(
             () =>
               run({ type: "note.rename", original: note, id: note.id, title }),
             onClose,
           );
-        }}
+        })}
       >
         <input
           className="form-input"

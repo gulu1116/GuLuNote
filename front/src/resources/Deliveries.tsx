@@ -1,6 +1,6 @@
 import { primaryButton } from "../components/buttons";
-import { bindValue, entryOption, titleOption } from "../components/options";
-import { useEffect, useState, type FormEvent } from "react";
+import { formSubmit, bindValue, entryOption, titleOption } from "../components/options";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal, Empty } from "../components/Primitives";
 import { api } from "../data/session";
@@ -35,8 +35,7 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
       ok = false;
     };
   }, [id]);
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  const submit = formSubmit(async (e) => {
     const fields = Object.fromEntries(new FormData(e.currentTarget));
     const note = d.notes.find((n) => n.id === fields.note_id);
     if (!fields.project_id && !fields.task_id) return fail("请选择项目或任务");
@@ -53,7 +52,7 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
     } catch (e) {
       fail((e as Error).message);
     }
-  }
+  });
   const content = detail?.id === id ? detail?.content : undefined;
   return (
     <>

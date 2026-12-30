@@ -1,3 +1,4 @@
+import { formSubmit } from "./options";
 import { primaryButton, textButton } from "./buttons";
 import { preventComposingEnter } from "../lib/keyboard";
 import { ask, discard } from "../lib/confirm";
@@ -464,10 +465,7 @@ export function Planning({
           <form
             className="plan-add"
             ref={entry}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void quick(day, view === "schedule");
-            }}
+            onSubmit={formSubmit(() => void quick(day, view === "schedule"))}
           >
             <input
               autoFocus

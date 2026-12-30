@@ -4,7 +4,7 @@ import {
   secondaryButton,
   textButton,
 } from "./buttons";
-import { bindValue, checkbox, selectOption } from "./options";
+import { formSubmit, bindValue, checkbox, selectOption } from "./options";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { waitForJob } from "../data/jobs";
@@ -486,8 +486,7 @@ export function ProviderSettings({
           <form
             id="provider-form"
             className="provider-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               void act(async () => {
                 const secret = form.key.trim();
                 if (form.key && !/^[!-~]+$/.test(secret))
@@ -520,7 +519,7 @@ export function ProviderSettings({
                 setSelected(p.id);
                 setMessage("配置已保存");
               });
-            }}
+            })}
           >
             <label>
               服务名称

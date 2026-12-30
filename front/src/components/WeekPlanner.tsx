@@ -1,3 +1,4 @@
+import { formSubmit } from "./options";
 import { groupBy } from "../lib/group-by";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Task } from "../data/types";
@@ -88,13 +89,12 @@ export function WeekPlanner({
                 {adding === day ? (
                   <form
                     className="week-quick-add"
-                    onSubmit={async (e) => {
-                      e.preventDefault();
+                    onSubmit={formSubmit(async () => {
                       if (await onAdd(day, draft)) {
                         setDraft("");
                         setAdding("");
                       }
-                    }}
+                    })}
                   >
                     <input
                       className="form-input"

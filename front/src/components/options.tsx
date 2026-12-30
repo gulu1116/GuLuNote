@@ -1,6 +1,14 @@
-import type { ChangeEvent, ReactNode, SelectHTMLAttributes } from "react";
+import type { ChangeEvent, FormEvent, ReactNode, SelectHTMLAttributes } from "react";
 
 type ValueField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+// Stop native navigation before validation, including Enter and external submit buttons.
+export function formSubmit<T>(submit: (event: FormEvent<HTMLFormElement>) => T) {
+  return (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return submit(event);
+  };
+}
 
 // Plain string bindings only. Fields with validation or custom event handling stay explicit.
 export function bindValue(value: string, change: (next: string) => void) {

@@ -1,5 +1,5 @@
 import { primaryButton, secondaryButton } from "../components/buttons";
-import { bindValue, checkbox } from "../components/options";
+import { formSubmit, bindValue, checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, libraryScope } from "../data/session";
@@ -667,8 +667,7 @@ export default function Focus() {
         <Modal title="更正记录" onClose={() => setEdit(undefined)}>
           <form
             className="rt rt-form"
-            onSubmit={async (e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(async (e) => {
               const fields = new FormData(e.currentTarget),
                 start = shiftTime(
                   String(fields.get("start")),
@@ -688,7 +687,7 @@ export default function Focus() {
                 })
               )
                 setEdit(undefined);
-            }}
+            })}
           >
             <small>按 {timezone} 更正起止，保留原暂停区间。</small>
             <label>

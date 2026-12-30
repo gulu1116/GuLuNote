@@ -1,6 +1,7 @@
 import { textButton } from "../components/buttons";
 import { findById } from "../lib/group-by";
 import {
+  formSubmit,
   bindValue,
   fixedSelect,
   selectOption,
@@ -34,17 +35,17 @@ const state = (r: Clip) =>
       : r.status === "reading"
         ? "在读"
         : "待读";
+const submitAction = (e: FormEvent) =>
+  (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+
 export function Collect({ c, close }: { c: Controls; close: () => void }) {
   const [method, set] = useState("链接"),
     [error, fail] = useState(""),
     [duplicate, found] = useState<Clip>();
   const navigate = useNavigate();
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  const submit = formSubmit(async (e) => {
     const form = new FormData(e.currentTarget);
-    const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
-      "value",
-    );
+    const action = submitAction(e);
     try {
       if (action === "append" && duplicate) {
         if (!String(form.get("excerpt") || "").trim())
@@ -73,7 +74,7 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
     } catch (e) {
       fail((e as Error).message);
     }
-  }
+  });
   return (
     <Modal title="新建剪藏" onClose={close} confirmDiscard>
       <form
@@ -234,11 +235,8 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
       ok = false;
     };
   }, [r.id, r.revision]);
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
-      "value",
-    );
+  const submit = formSubmit(async (e) => {
+    const action = submitAction(e);
     const fields = Object.fromEntries(new FormData(e.currentTarget));
     try {
       const result = await c.save("clips/" + r.id, {
@@ -252,7 +250,7 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
     } catch (e) {
       fail((e as Error).message);
     }
-  }
+  });
   return (
     <Modal title="阅读剪藏" onClose={close} confirmDiscard>
       <div className="resource-form clip-reader">

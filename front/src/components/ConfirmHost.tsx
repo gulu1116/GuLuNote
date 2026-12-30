@@ -1,3 +1,4 @@
+import { formSubmit } from "./options";
 import { useEffect, useRef, useState } from "react";
 import {
   registerConfirm,
@@ -79,13 +80,12 @@ export function ConfirmHost() {
         {input && (
           <form
             id={formId}
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit((e) => {
               const value = String(
                 new FormData(e.currentTarget).get("value"),
               ).trim();
               if (value || input.optional) settle(value);
-            }}
+            })}
           >
             <label>
               {input.label}

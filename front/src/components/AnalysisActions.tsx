@@ -1,4 +1,4 @@
-import { bindValue } from "./options";
+import { formSubmit, bindValue } from "./options";
 import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { useEffect, useId, useState } from "react";
@@ -231,10 +231,9 @@ export function AnalysisActions({
           <form
             id={formId}
             className="save-answer"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               if (canSave) void save("note");
-            }}
+            })}
           >
             <fieldset disabled={busy}>
               <label>

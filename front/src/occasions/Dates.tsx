@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { fixedSelect, checkbox, toggleOption } from "../components/options";
+import { formSubmit, fixedSelect, checkbox, toggleOption } from "../components/options";
 import { moveDay } from "../lib/plan-date";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
@@ -312,12 +312,11 @@ export default function Dates() {
         >
           <form
             className="occasion-tool oc-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               void (editing
                 ? update(editing, draft, sync)
                 : save("", { ...activeAuthorization(), ...draft }));
-            }}
+            })}
           >
             <label>
               名称
@@ -411,15 +410,14 @@ export default function Dates() {
         <Modal title="加入日程" onClose={close}>
           <form
             className="occasion-tool oc-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               void save("/" + schedule.id + "/schedule", {
                 ...expected(schedule),
                 day: schedule.day,
                 offsets,
                 clock,
               });
-            }}
+            })}
           >
             <strong>
               {schedule.title} · {schedule.day}

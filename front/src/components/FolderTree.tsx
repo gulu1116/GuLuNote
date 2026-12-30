@@ -1,4 +1,4 @@
-import { bindValue } from "./options";
+import { formSubmit, bindValue } from "./options";
 import { menuItem, primaryButton, textButton } from "./buttons";
 import { folderRoute, sectionRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
@@ -251,10 +251,7 @@ export function FolderTree({
   const input = (
     <form
       className="inline-create"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
+      onSubmit={formSubmit(() => void save())}
     >
       <input
         autoFocus
@@ -313,8 +310,7 @@ export function FolderTree({
           <form
             className="inline-create"
             key={n.id}
-            onSubmit={async (e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(async () => {
               setError("");
               try {
                 await run({
@@ -327,7 +323,7 @@ export function FolderTree({
               } catch (e) {
                 setError((e as Error).message);
               }
-            }}
+            })}
           >
             <input
               className="form-input"

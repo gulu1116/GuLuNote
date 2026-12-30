@@ -4,7 +4,7 @@ import {
   secondaryButton,
   textButton,
 } from "../components/buttons";
-import { bindValue, checkbox } from "../components/options";
+import { formSubmit, bindValue, checkbox } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -95,8 +95,7 @@ function Attributes({
             <form
               key={f.id + f.type}
               className="pj-row"
-              onSubmit={(e) => {
-                e.preventDefault();
+              onSubmit={formSubmit((e) => {
                 const raw = new FormData(e.currentTarget).get(
                   "value",
                 ) as string;
@@ -114,7 +113,7 @@ function Attributes({
                           ? Number(raw)
                           : raw,
                 });
-              }}
+              })}
             >
               <label>
                 {f.title}
@@ -164,8 +163,7 @@ function Attributes({
         })}
       <form
         className="pj-row"
-        onSubmit={(e) => {
-          e.preventDefault();
+        onSubmit={formSubmit((e) => {
           const form = e.currentTarget;
           run(
             {
@@ -175,7 +173,7 @@ function Attributes({
             },
             () => form.reset(),
           );
-        }}
+        })}
       >
         <input required name="title" placeholder="字段名称" />
         <select name="field_type" aria-label="字段类型">
@@ -443,8 +441,7 @@ export function Detail({
           {["task", "note", "milestone"].includes(tab) && (
             <form
               className="pj-row pj-add"
-              onSubmit={(e) => {
-                e.preventDefault();
+              onSubmit={formSubmit((e) => {
                 const form = e.currentTarget,
                   values = new FormData(form);
                 if (!entry.current?.value.trim()) {
@@ -478,7 +475,7 @@ export function Detail({
                       entry.current?.focus();
                   },
                 );
-              }}
+              })}
             >
               <input
                 ref={entry}

@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "../components/buttons";
-import { bindValue, fixedSelect, titleOption } from "../components/options";
+import { formSubmit, bindValue, fixedSelect, titleOption } from "../components/options";
 import { discard } from "../lib/confirm";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -104,8 +104,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                 ))}
                 <form
                   className="pj-row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
+                  onSubmit={formSubmit(() => {
                     run(
                       {
                         action: "relation",
@@ -121,7 +120,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                           );
                       },
                     );
-                  }}
+                  })}
                 >
                   <select
                     aria-label={"选择" + label}

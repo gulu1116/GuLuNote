@@ -1,4 +1,4 @@
-import { bindValue } from "./options";
+import { formSubmit, bindValue } from "./options";
 import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { groupBy, withoutExisting } from "../lib/group-by";
@@ -224,8 +224,7 @@ export function Conversations({
         >
           <ErrorMessage message={error} />
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               if (!title || saving) return;
               setSaving(true);
               void write(
@@ -240,7 +239,7 @@ export function Conversations({
                 })
                 .catch((e) => setError(e.message))
                 .finally(() => setSaving(false));
-            }}
+            })}
           >
             <input
               autoFocus

@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { bindValue, fixedSelect, titleOption } from "../components/options";
+import { formSubmit, bindValue, fixedSelect, titleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -346,10 +346,7 @@ export default function Templates() {
       {board && t && (
         <form
           className="pj-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
+          onSubmit={formSubmit(() => void submit())}
         >
           <div className="pj-row">
             {edit && !t.id ? (

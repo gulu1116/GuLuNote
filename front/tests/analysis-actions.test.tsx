@@ -90,8 +90,11 @@ it("已添加状态按建议序号判断，跳转链接保留回执顺序，保�
     return null;
   }
   const nodes = (type: string) => walk(view).filter((n) => n?.type === type);
-  const send = () =>
-    nodes("form")[0].props.onSubmit({ preventDefault: vi.fn() });
+  const send = () => {
+    const preventDefault = vi.fn();
+    nodes("form")[0].props.onSubmit({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  };
   try {
     await act(async () => root.render(<Answer />));
     const buttons = nodes("button");

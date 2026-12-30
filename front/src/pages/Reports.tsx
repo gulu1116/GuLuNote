@@ -1,5 +1,5 @@
 import { textButton } from "../components/buttons";
-import { bindValue, selectOption } from "../components/options";
+import { formSubmit, bindValue, selectOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -881,10 +881,7 @@ export default function Reports() {
       {custom && (
         <form
           className="report-range fade-in"
-          onSubmit={(e) => {
-            e.preventDefault();
-            range(from, until);
-          }}
+          onSubmit={formSubmit(() => void range(from, until))}
         >
           <label>
             开始日期

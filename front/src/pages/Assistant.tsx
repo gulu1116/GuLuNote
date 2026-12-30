@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "../components/buttons";
-import { fixedSelect, checkbox } from "../components/options";
+import { formSubmit, fixedSelect, checkbox } from "../components/options";
 import {
   listCollections,
   matchNotes,
@@ -1171,10 +1171,7 @@ export function Assistant() {
         {(enabled || !!question || pending || waiting) && (
           <form
             className="question-input"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
+            onSubmit={formSubmit(() => void submit())}
           >
             <textarea
               ref={input}

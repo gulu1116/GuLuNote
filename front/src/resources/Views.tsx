@@ -3,6 +3,7 @@ import { findById, groupBy } from "../lib/group-by";
 import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
 import {
+  formSubmit,
   fixedSelect,
   entryOption,
   selectOption,
@@ -218,7 +219,6 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
     }
   }
   async function createTask(e: FormEvent<HTMLFormElement>, column: string) {
-    e.preventDefault();
     const form = e.currentTarget,
       title = String(new FormData(form).get("title")).trim();
     if (!title || moving) return;
@@ -346,14 +346,13 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
       {name !== undefined && (
         <form
           className="resource-tools view-naming"
-          onSubmit={(e) => {
-            e.preventDefault();
+          onSubmit={formSubmit(() => {
             if (cannotSave) return;
             void c
               .save("views", { title: viewTitle, filters: f })
               .then((r) => navigate("/resources/views/" + r.id + "?" + params))
               .catch(() => {});
-          }}
+          })}
         >
           <input
             autoFocus
@@ -472,7 +471,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               </b>
               {groups.get(k)?.map(item)}
               {kind === "task" && k !== "Done" && !project && !area && (
-                <form onSubmit={(e) => createTask(e, k)}>
+                <form onSubmit={formSubmit((e) => createTask(e, k))}>
                   <input
                     name="title"
                     aria-label={"新建" + labels[k] + "任务"}

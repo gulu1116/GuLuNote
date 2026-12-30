@@ -1,4 +1,4 @@
-import { titleOption } from "../components/options";
+import { formSubmit, titleOption } from "../components/options";
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Link,
@@ -324,8 +324,7 @@ function Workspace({ path }: { path: string }) {
           <form
             id="project-editor"
             className="pj-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit((e) => {
               const data = Object.fromEntries(new FormData(e.currentTarget));
               run(
                 {
@@ -344,7 +343,7 @@ function Workspace({ path }: { path: string }) {
                   go((editingArea ? "/projects/areas/" : "/projects/") + r.id);
                 },
               );
-            }}
+            })}
           >
             <label>
               名称

@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { fixedSelect, checkbox, entryOption } from "../components/options";
+import { formSubmit, fixedSelect, checkbox, entryOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
@@ -272,12 +272,11 @@ export function Search() {
       )}
       <form
         className="search-form"
-        onSubmit={(e) => {
-          e.preventDefault();
+        onSubmit={formSubmit(() => {
           if (composing) return;
           setQuery(input);
           saveRecent(input);
-        }}
+        })}
       >
         <Icon name="search" />
         <input

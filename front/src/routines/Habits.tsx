@@ -1,5 +1,5 @@
 import { primaryButton, secondaryButton } from "../components/buttons";
-import { fixedSelect } from "../components/options";
+import { formSubmit, fixedSelect } from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
@@ -492,8 +492,7 @@ export default function Habits() {
         >
           <form
             className="rt rt-form"
-            onSubmit={async (e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(async (e) => {
               const fields = new FormData(e.currentTarget);
               const days = fields.getAll("weekday").map(Number);
               if (!days.length) return setIssue("请至少选择一个计划日。");
@@ -519,7 +518,7 @@ export default function Habits() {
                   setSelected(result.id);
                 }
               }
-            }}
+            })}
           >
             <label>
               目标名称
@@ -637,15 +636,14 @@ export default function Habits() {
         >
           <form
             className="rt rt-form"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit((e) => {
               void check(
                 record.row,
                 record.day,
                 true,
                 String(new FormData(e.currentTarget).get("note")),
               );
-            }}
+            })}
           >
             <label>
               计划日期

@@ -1,4 +1,4 @@
-import { bindValue } from "./options";
+import { formSubmit, bindValue } from "./options";
 import { primaryButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
 import type { ChainedCommands } from "@tiptap/core";
@@ -343,8 +343,7 @@ export function RichEditor(props: {
       {link !== null && (
         <Modal title="编辑链接" onClose={() => setLink(null)}>
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={formSubmit(() => {
               const url = link.trim();
               if (url && !/^(https?:\/\/|mailto:|note:|asset:|#)/i.test(url)) {
                 setError("请输入 http、https、邮件或笔记链接");
@@ -365,7 +364,7 @@ export function RichEditor(props: {
                   .unsetLink()
                   .run();
               setLink(null);
-            }}
+            })}
           >
             <label>
               链接地址
