@@ -3,6 +3,10 @@ from pathlib import Path
 import os
 
 
+def data_root():
+    return Path(os.getenv("GULUNOTE_DATA_ROOT", "./data")).resolve()
+
+
 @dataclass(frozen=True)
 class Config:
     db_url: str
@@ -31,7 +35,7 @@ class Config:
         mode = os.getenv("GULUNOTE_MODE", "real")
         if mode not in {"real", "demo", "test"}:
             raise ValueError("GULUNOTE_MODE 必须为 real/demo/test")
-        root = Path(os.getenv("GULUNOTE_DATA_ROOT", "./data")).resolve()
+        root = data_root()
         hosts = tuple(os.getenv("GULUNOTE_HOSTS", "localhost,127.0.0.1").split(","))
         if mode == "test":
             hosts += ("testserver",)

@@ -113,3 +113,31 @@ def test_listener_shutdown_attempts_every_close_on_error(tmp_path, monkeypatch, 
         manager.stop()
     first.close.assert_called_once()
     second.close.assert_called_once()
+
+
+@pytest.mark.parametrize("role", ["api-admin", "api-lan"])
+@pytest.mark.parametrize("custom", [False, True])
+def test_api_stop_file_uses_the_library_root(tmp_path, monkeypatch, role, custom):
+    import sys
+    from threading import Thread
+    from unittest.mock import patch
+
+    from app.core.config import Config
+    from app.desktop import roles
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", [])
+    monkeypatch.setenv("GULUNOTE_LAN_BIND", "127.0.0.1")
+    if custom:
+        monkeypatch.setenv("GULUNOTE_DATA_ROOT", "有空 格的目录")
+    else:
+        monkeypatch.delenv("GULUNOTE_DATA_ROOT", raising=False)
+    runtime = Config.load().root / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "api-stop.json").write_text('{"action":"stop"}')
+    server = Mock(should_exit=False)
+    monkeypatch.setitem(sys.modules, "uvicorn", Mock(Server=Mock(return_value=server)))
+    # Run the watcher synchronously. The existing stop request must win on its first check.
+    with patch.object(Thread, "start", Thread.run), patch("time.sleep", side_effect=AssertionError):
+        roles.main([role])
+    assert server.should_exit is True

@@ -3,8 +3,8 @@
 import os
 import runpy
 import sys
-from pathlib import Path
 
+from app.core.config import data_root
 from app.platform.processes import MODULES
 from app.supervisor.migrations import alembic_config, upgrade
 
@@ -66,7 +66,7 @@ def main(argv=None):
 
         )
         server = uvicorn.Server(config)
-        stop = Path(os.environ["GULUNOTE_DATA_ROOT"]) / "runtime/api-stop.json"
+        stop = data_root() / "runtime/api-stop.json"
 
         def watch():
             while not server.should_exit:
