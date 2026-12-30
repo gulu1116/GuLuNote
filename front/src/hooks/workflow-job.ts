@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { api, write, getLibraryEpoch } from "../data/session";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { api, write, getLibraryEpoch, recoveryScope, subscribeSession } from "../data/session";
 import { writeRecoverable } from "../data/requests";
+import { useLatest } from "./latest";
 import { useSubmission } from "./submission";
 import { pollStatus } from "../lib/observe";
 import { aiRunning, type AIRequest } from "../lib/providers";
@@ -24,6 +25,9 @@ export type WorkflowJob = AIRequest & {
 
 export function useWorkflowJob(context: string) {
   const key = "gulunote.workflow." + getLibraryEpoch() + "." + context;
+  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
+  const view = useMemo(() => ({ active: false }), [key, access]);
+  const current = () => view.active && access === recoveryScope();
   const storedId = () => {
     try {
       return localStorage.getItem(key) || "";
@@ -34,14 +38,19 @@ export function useWorkflowJob(context: string) {
   const [job, setJob] = useState<WorkflowJob>();
   const { busy: submitting, error, setError, submit } = useSubmission();
   const [storageNotice, setStorageNotice] = useState("");
-  const [id, setId] = useState(storedId);
-  useEffect(() => {
-    setId(storedId());
+  const [request, setRequest] = useState<{ id: string }>();
+  const active = useLatest(request);
+  useLayoutEffect(() => {
+    view.active = true;
+    setRequest({ id: storedId() });
     setJob(undefined);
     setError("");
-  }, [key]);
+    setStorageNotice("");
+    return () => { view.active = false; };
+  }, [view]);
   useEffect(() => {
-    if (!id) return;
+    if (!request?.id) return;
+    const { id } = request;
     return pollStatus(
       () => api<WorkflowJob>("/ai/requests/" + id),
       setJob,
@@ -49,31 +58,47 @@ export function useWorkflowJob(context: string) {
       1200,
       (next) => aiRunning(next.state),
     );
-  }, [id]);
-  const start = (body: Record<string, unknown>) =>
-    submit(
-      () => writeRecoverable("/ai/questions", body, context),
-      ({ request_id }) => {
-        setJob(undefined);
-        setId(request_id);
+  }, [request]);
+  const start = (body: Record<string, unknown>) => {
+    if (!current()) return;
+    return submit(
+      async () => {
         try {
-          localStorage.setItem(key, request_id);
-          setStorageNotice("");
+          return await writeRecoverable("/ai/questions", body, context);
+        } catch (e) {
+          if (current()) throw e;
+        }
+      },
+      (result) => {
+        if (!result) return;
+        // Persist the originating workflow even when the user has moved on.
+        try {
+          localStorage.setItem(key, result.request_id);
+          if (current()) setStorageNotice("");
         } catch {
-          setStorageNotice(
+          if (current()) setStorageNotice(
             "任务已提交，但浏览器不能保存恢复位置；请先在此页查看结果，再检查浏览器存储空间。",
           );
         }
+        if (!current()) return;
+        setJob(undefined);
+        setRequest({ id: result.request_id });
       },
     );
+  };
   const cancel = async () => {
+    const same = () => current() && active.current === request;
+    if (!request?.id || !same()) return;
     try {
-      if (id) {
-        await write("/ai/requests/" + id + "/cancel");
-        setJob(await api("/ai/requests/" + id));
-      }
+      await write("/ai/requests/" + request.id + "/cancel");
+      if (!same()) return;
+      const next = await api<WorkflowJob>("/ai/requests/" + request.id);
+      if (!same()) return;
+      setJob(next);
+      // Retire an outstanding poll only after observing a terminal status.
+      if (!aiRunning(next.state)) setRequest(undefined);
     } catch (e) {
-      setError((e as Error).message);
+      if (same()) setError((e as Error).message);
     }
   };
   return {
