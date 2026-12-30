@@ -189,6 +189,27 @@ def test_settings_commit_increments_each_saved_key_once_and_keeps_hidden_state(c
         assert rows["automation_enabled"] == (False, 1)
 
 
+def test_settings_recalculate_grants_with_one_snapshot_per_commit(client, db, sql_calls):
+    from ai_commands import rule_setup
+    from app.modules import features
+
+    _, values, _ = rule_setup(client, db)
+    another = dict(values, name="同一模型的第二条规则")
+    assert post(client, "/ai/organization/rules", **another).is_success
+    for change, enabled in (({"timezone": "Asia/Taipei"}, 2), ({"ai_enabled": False}, 0)):
+        body = preview(client, change)
+        sql_calls.clear()
+        saved = batch(client, body)
+        assert saved["feature_state"]["enabled_rules"] == enabled
+        assert saved["feature_state"]["verified"] == [values["provider_id"]]
+        for table in ("provider_configs", "ai_automation_rules"):
+            assert sum(f"FROM {table}" in q for q in sql_calls) == 1
+        with db.engine.connect() as conn:
+            current, state = features.read(conn, db.identity(conn))
+        assert saved["values"] == current and saved["feature_state"] == state
+        assert batch(client, body) == saved
+
+
 def test_workspace_batch(client, db):
     from app.infrastructure.schema import settings, heads, libraries, receipts, events, changes
     from app.modules.notes.schema import versions

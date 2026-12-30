@@ -1,5 +1,6 @@
 """库级设置的唯一读模型。授权按世代和开关修订隔离，不改变正文草稿的原读取。"""
 
+from collections import Counter
 from contextvars import ContextVar
 from sqlalchemy import func, select
 from sqlalchemy.dialects.mysql import insert
@@ -88,7 +89,7 @@ def _verified(conn, library):
     return sorted(id for id, tests in statuses.items() if tests.get(False) == "succeeded")
 
 
-def _ai_settings(conn, library, keys=None):
+def _ai_settings(conn, library, keys=None, configured=None):
     names = DEFAULTS if keys is None else ("ai_enabled", *_local_keys(keys))
     values = {
         k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in names
@@ -104,7 +105,8 @@ def _ai_settings(conn, library, keys=None):
             values[key] = dict(value=value, revision=str(revision), source="saved")
     ai = values["ai_enabled"]
     infer = epoch is None and ai["source"] == "default"
-    configured = _verified(conn, library) if infer or keys is None else []
+    if configured is None:
+        configured = _verified(conn, library) if infer or keys is None else []
     if infer:
         ai["value"] = bool(configured)
     same = epoch is None or epoch == library["epoch"]
@@ -120,12 +122,26 @@ def visibility(conn, library, *keys):
     return {key: row["effective" if key == "ai_enabled" else "value"] for key, row in values.items()}
 
 
-def read(conn, library):
+def enabled_rules(conn, lid, *, revisions=False):
+    r = rules.c
+    query = select(r.provider_id).where(r.library_id == lid, r.enabled.is_(True))
+    if not revisions:
+        return dict(conn.execute(query.add_columns(func.count()).group_by(r.provider_id)).all()), []
+    # One row per rule is already needed for the signed preview. Count that same set.
+    enabled, affected = Counter(), []
+    for pid, rid, revision in conn.execute(query.add_columns(r.id, r.revision)):
+        enabled[pid] += 1
+        affected.append([rid, revision])
+    affected.sort()
+    return enabled, affected
+
+
+def read(conn, library, *, enabled=None, verified=None):
+    """Only the settings writer supplies rule counts and completed checks from this same locked review."""
     lid = library["id"]
-    values, epoch, configured = _ai_settings(conn, library)
-    enabled = dict(conn.execute(select(rules.c.provider_id, func.count()).where(
-        rules.c.library_id == lid, rules.c.enabled.is_(True)
-    ).group_by(rules.c.provider_id)).all())
+    values, epoch, configured = _ai_settings(conn, library, configured=verified)
+    if enabled is None:
+        enabled, _ = enabled_rules(conn, lid)
     ai, auto = (values[k] for k in SCOPES)
     if epoch is None and auto["source"] == "default":
         auto["value"] = not enabled.keys().isdisjoint(configured) and ai["value"] is True

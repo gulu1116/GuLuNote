@@ -64,7 +64,10 @@ def valid(key, value):
 
 
 def review(tx, cmd, expires):
-    current, state = features.read(tx.conn, tx.library)
+    permissions = any(item.key in features.SCOPES for item in cmd.changes)
+    enabled, affected = features.enabled_rules(tx.conn, tx.lid, revisions=permissions)
+    active = []
+    current, state = features.read(tx.conn, tx.library, enabled=enabled)
     changes = {}
     for item in cmd.changes:
         key = item.key
@@ -77,7 +80,6 @@ def review(tx, cmd, expires):
     if changes.get("automation_enabled"):
         require(changes.get("ai_enabled", state["ai"]) and state["verified"],
                 "DEPENDENCY_REQUIRED", "Enable AI and verify a service first", 422)
-    permissions = bool(changes.keys() & set(features.SCOPES))
     # 首次修改开关时固化同代有效的继承值。换代后只允许本次明确重授的范围。
     inherited = {}
     if permissions:
@@ -86,17 +88,12 @@ def review(tx, cmd, expires):
             if key not in changes and (value["source"] == "default" or
                                        state["reasons"]["ai_enabled"] == "review"):
                 inherited[key] = value["effective"]
-    history = plan(tx, changes["version_limit"]) if "version_limit" in changes else {}
-    affected = []
-    active = []
-    if permissions:
-        affected = sorted([list(r) for r in tx.conn.execute(select(rules.c.id, rules.c.revision)
-            .where(rules.c.library_id == tx.lid, rules.c.enabled.is_(True)))])
         active = sorted([list(r) for r in tx.conn.execute(select(jobs.c.id, jobs.c.state).where(
             jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
             jobs.c.state.in_(ACTIVE_JOBS),
             jobs.c.type.in_(["ai_auto_apply", "ai_auto_prepare", "ai_question", "ai_analysis", "provider_test"]),
         ))])
+    history = plan(tx, changes["version_limit"]) if "version_limit" in changes else {}
     # 单独重审当前额度下的清理。签入原设置修订，不创建新额度或变更通知。
     history_only = changes == {"version_limit": current["version_limit"]["value"]}
     confirm = ["settings"]
@@ -121,11 +118,11 @@ def review(tx, cmd, expires):
     signature = tx.sign("settings", {
         "id": tx.lid, "revision": state["revision"]
     }, impact)
-    return impact, signature
+    return impact, signature, state["verified"], enabled
 
 
 def commit(tx, cmd):
-    impact, signature = review(tx, cmd, cmd.expires)
+    impact, signature, verified, enabled = review(tx, cmd, cmd.expires)
     check(cmd, signature, cmd.expected_revision)
     require(cmd.expires > time.time() and cmd.confirmed == impact["confirmed"],
             "PREVIEW_CHANGED", "Review the impact and confirm each scope")
@@ -150,6 +147,7 @@ def commit(tx, cmd):
         tx.head["authorization_version"] += 1
     if impact["pause_rules"]:
         # 旧规则须逐条重审，不从停用状态自动恢复。
+        enabled.clear()
         ids = [rid for rid, _ in impact["pause_rules"]]
         tx.conn.execute(update(rules).where(rules.c.id.in_(ids)).values(
             enabled=False, revision=rules.c.revision + 1,
@@ -162,7 +160,8 @@ def commit(tx, cmd):
             jobs.c.state: "needs_confirmation", jobs.c.lease_token: None,
             jobs.c.last_error: "AUTHORIZATION_CHANGED", requests.c.state: "cancelled",
         }))
-    values, state = features.read(tx.conn, tx.library)
+    # Settings were written. No provider revision or completed check changed.
+    values, state = features.read(tx.conn, tx.library, enabled=enabled, verified=verified)
     job_ids = []
     pending = [(nid, item) for nid, item in impact["history"].items() if item["remove"]]
     for start in range(0, len(pending), 20):
@@ -189,7 +188,7 @@ def register(app):
     def preview(cmd: Preview, request: Request):
         with locked_library(db) as tx:
             check_preview(tx, cmd, "Review permissions")
-            impact, signature = review(tx, cmd, int(time.time()) + 300)
+            impact, signature, _, _ = review(tx, cmd, int(time.time()) + 300)
             return response(request, {**impact, "edit_token": signature["edit_token"]}, tx.epoch)
 
     @app.post("/api/v1/settings/batch")
