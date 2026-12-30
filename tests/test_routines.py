@@ -7,6 +7,52 @@ from api_client import get, origin
 from time_commands import F, H, change, goal, post
 
 
+def test_focus_aggregate_picks_the_same_latest_tie_without_private_fields(client, clock, sql_calls):
+    from datetime import date
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.global_extras import _focus
+
+    db = client.app.state.db
+    target = post(client, "/api/v1/notes", title="不应出现在汇总的标题")["id"]
+    ids = []
+    for _ in range(2):
+        key = post(client, F, action="start", kind="note", target_id=target)["id"]
+        ids.append(key)
+        post(client, F, action="stop", id=key, revision=1)
+        post(client, F, action="correct", id=key, revision=2, remark="私有备注")
+    items = get(client, F)["details"]["items"]
+    assert {item["id"] for item in items} == set(ids)
+    assert all(item["target"]["id"] == target and item["remark"] == "私有备注" for item in items)
+    sql_calls.clear()
+    with db.engine.begin() as conn:
+        hit, = _focus(locked_tx(db, conn), date(2026, 11, 24), date(2026, 11, 25))
+    period = get(client, "/api/v1/periods/week/2026-11-24")
+    assert hit["source_id"] == max(ids) and "提前终止 2 轮" in hit["excerpt"]
+    assert any(r[0] == "专注" and r[2] == "0 分钟 · 完成 0 轮" for r in period["items"])
+    assert "私有备注" not in str(hit) and "不应出现在汇总的标题" not in str(hit)
+    queries = [s for s in sql_calls if "FROM focus_sessions" in s]
+    assert len(queries) == 2
+    assert all("focus_sessions.remark" not in s and "focus_sessions.target" not in s for s in queries)
+
+
+def test_pause_and_stop_each_advance_the_running_clock_once(client, clock, monkeypatch):
+    from unittest.mock import Mock
+    from app.modules.routines import focus
+
+    key = post(client, F, action="start")["id"]
+    advance = Mock(wraps=focus.advance)
+    monkeypatch.setattr(focus, "advance", advance)
+    clock("2026-11-24T12:01")
+    post(client, F, action="pause", id=key, revision=1)
+    clock("2026-11-24T12:03")
+    post(client, F, action="resume", id=key, revision=2)
+    clock("2026-11-24T12:07")
+    post(client, F, action="stop", id=key, revision=3)
+    assert advance.call_count == 3
+    row, = get(client, F)["details"]["items"]
+    assert row["seconds"] == row["total"] == 300
+
+
 def test_serial_focus_and_midnight(client, clock):
     clock("2026-11-23T23:50")
 

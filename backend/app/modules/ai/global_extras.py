@@ -42,10 +42,10 @@ def _item(kind, row, text, **meta):
 def _focus(tx, start, end):
     # Use the report's exact midnight splits and pauses. Never expose linked target snapshots.
     zone = features.setting(tx.conn, tx.library, "timezone")
-    data = focus.summary(tx.conn, dict(id=tx.lid, timezone=zone), start, end - DAY, details=True)
-    if not data["items"]:
+    data = focus.summary(tx.conn, dict(id=tx.lid, timezone=zone), start, end - DAY, mode="totals")
+    latest = data["latest"]
+    if not latest:
         return []
-    latest = max(data["items"], key=lambda r: (r["start"], r["id"]))
     title = f"专注记录 · {start}" + (f" 至 {end - DAY}" if end - start > DAY else "")
     minutes, seconds = divmod(data["seconds"], 60)
     text = (

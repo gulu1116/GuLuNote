@@ -59,15 +59,15 @@ def segments(row):
     return [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in row["segments"]]
 
 
-def elapsed(row):
-    return sum(int((b - a).total_seconds()) for a, b in segments(row))
+def elapsed(spans):
+    return sum(int((b - a).total_seconds()) for a, b in spans)
 
 
 def advance(row, stamp):
     if not row["running_since"]:
-        return dict(row)
+        return row
     start = row["running_since"]
-    finish = start + timedelta(seconds=row["minutes"] * 60 - elapsed(row))
+    finish = start + timedelta(seconds=row["minutes"] * 60 - elapsed(segments(row)))
     end = min(max(stamp, start), finish)
     values = dict(segments=[*row["segments"], [str(start), str(end)]], running_since=None)
     if end == finish:
@@ -92,7 +92,7 @@ def settle(tx, stamp):
         return
     projected = advance(row, stamp)
     if projected["status"] != "completed":
-        return row
+        return projected
     persist(tx, row, "completed", **{k: v for k, v in projected.items() if v != row[k]})
 
 
@@ -151,7 +151,7 @@ def change(tx, cmd, flags):
             "pause",
             status="paused",
             running_since=None,
-            segments=advance(row, stamp)["segments"],
+            segments=row["segments"],
         )
     else:
         status = "cancelled" if cmd.action == "cancel" else "stopped"
@@ -163,7 +163,7 @@ def change(tx, cmd, flags):
             ended_at=stamp,
             active_library=None,
             running_since=None,
-            segments=advance(row, stamp)["segments"],
+            segments=row["segments"],
         )
     return {"id": row["id"]}
 
@@ -213,26 +213,32 @@ def correct(tx, cmd, stamp):
     return {"id": row["id"]}
 
 
-def summary(conn, library, start, end, *, details=False, stamp=None):
+def _sessions(conn, lid, left, right, mode):
+    fields = [f.c.id, f.c.revision, f.c.started_at, f.c.ended_at, f.c.status,
+              f.c.minutes, f.c.running_since, f.c.segments]
+    if mode != "totals":
+        fields.append(f.c.target)
+    if mode == "details":
+        fields.append(f.c.remark)
+    query = select(*fields).where(
+        f.c.library_id == lid, f.c.status != "cancelled", f.c.started_at < right,
+        f.c.ended_at.is_(None) | (f.c.ended_at >= left),
+    ).order_by(f.c.started_at.desc())
+    with conn.execute(query.execution_options(yield_per=128)) as rows:
+        yield from rows.mappings()
+
+
+def summary(conn, library, start, end, *, mode: Literal["report", "details", "totals"] = "report", stamp=None):
     zone = library["timezone"]
     stamp = stamp or now()
     left, right = midnight(start, zone), midnight(end + DAY, zone)
-    rows = conn.execute(
-        select(f)
-        .where(
-            f.c.library_id == library["id"],
-            f.c.status != "cancelled",
-            f.c.started_at < right,
-            f.c.ended_at.is_(None) | (f.c.ended_at >= left),
-        )
-        .order_by(f.c.started_at.desc())
-    ).mappings()
+    latest = None
     days = {
         start + DAY * i: dict(day=str(start + DAY * i), seconds=0, completed=0, stopped=0)
         for i in range((end - start).days + 1)
     }
     hours, targets, items = [0] * 24, {}, []
-    for raw in rows:
+    for raw in _sessions(conn, library["id"], left, right, mode):
         row = advance(raw, stamp)
         if not row["ended_at"]:
             continue
@@ -243,7 +249,8 @@ def summary(conn, library, start, end, *, details=False, stamp=None):
         if start_time.date() in days:
             hours[start_time.hour] += 1
         seconds = 0
-        for a, b in segments(row):
+        spans = segments(row)
+        for a, b in spans:
             a, b = max(a, left), min(b, right)
             while a < b:
                 day = local(a, zone).date()
@@ -254,10 +261,14 @@ def summary(conn, library, start, end, *, details=False, stamp=None):
                 a = stop
         if not seconds and ended not in days:
             continue
+        if mode == "totals":
+            if latest is None or (row["started_at"], row["id"]) > (latest["started_at"], latest["id"]):
+                latest = row
+            continue
         target = row["target"] or dict(title="纯专注", id=None, kind=None)
         bucket = targets.setdefault((target["kind"], target["id"]), dict(**target, seconds=0))
         bucket["seconds"] += seconds
-        if details:
+        if mode == "details":
             items.append(
                 dict(
                     id=row["id"],
@@ -268,24 +279,22 @@ def summary(conn, library, start, end, *, details=False, stamp=None):
                     target=target,
                     status=row["status"],
                     remark=row["remark"],
-                    total=elapsed(row),
+                    total=elapsed(spans),
                 )
             )
 
-    def total(field):
-        return sum(d[field] for d in days.values())
-
+    totals = {key: sum(d[key] for d in days.values()) for key in ("seconds", "completed", "stopped")}
+    totals["starts"] = totals["completed"] + totals["stopped"]
+    if mode == "totals":
+        return dict(**totals, latest=latest)
     result = dict(
-        seconds=total("seconds"),
-        completed=total("completed"),
-        stopped=total("stopped"),
-        starts=total("completed") + total("stopped"),
+        **totals,
         active_days=sum(d["seconds"] > 0 for d in days.values()),
         hours=hours,
         targets=sorted(targets.values(), key=lambda r: -r["seconds"]),
         days=list(days.values()),
     )
-    if details:
+    if mode == "details":
         result["items"] = items
     return result
 
@@ -301,10 +310,10 @@ def snapshot(conn, library, clock, day):
             minutes=row["minutes"],
             target=row["target"],
             status=current["status"],
-            elapsed=elapsed(current),
+            elapsed=elapsed(segments(current)),
             started_at=iso(row["started_at"]),
         )
     today = clock.today
     week = summary(conn, library, today - DAY * today.weekday(), today, stamp=clock.as_of)
-    details = summary(conn, library, day or today, day or today, details=True, stamp=clock.as_of)
+    details = summary(conn, library, day or today, day or today, mode="details", stamp=clock.as_of)
     return dict(active=item, week=week, details=details)

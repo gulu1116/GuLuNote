@@ -90,7 +90,7 @@ def facts(conn, lib, start, end, flags):
     if flags["focus_enabled"]:
         from app.modules.routines import focus
 
-        timer = focus.summary(conn, lib, start, last)
+        timer = focus.summary(conn, lib, start, last, mode="totals")
         if timer["starts"] or timer["seconds"]:
             result.append(("专注", lid, f'{timer["seconds"] // 60} 分钟 · 完成 {timer["completed"]} 轮'))
     return result
