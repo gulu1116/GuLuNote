@@ -2,6 +2,7 @@
 from hashlib import sha256
 import hmac
 import time
+from typing import NamedTuple
 from uuid import UUID, uuid5
 
 from sqlalchemy import select, update
@@ -183,6 +184,15 @@ def review(db, tx, cmd, preview=False):
     return prepared
 
 
+class Dispatch(NamedTuple):
+    request: dict
+    provider: dict
+    evidence: list
+    messages: list
+    folders: list
+    rule_mode: str | None
+
+
 def _bound_payload(tx, job):
     payload = job["payload_json"]
     require(payload.get("frozen") and job["epoch"] == tx.epoch and job["library_id"] == tx.lid,
@@ -215,7 +225,10 @@ def _review_sources(tx, db, job_id, payload, *, row=None):
         cmd = Question(**options, scope=scope, question=row["question"], selection=payload["selection"])
     else:
         cmd = Analysis(**options)
-    prepared = preparation.plan(tx, cmd, row["kind"])
+    config = None
+    if approval and row["kind"] == "analysis" and approval.provider["id"] == id_key(cmd.provider_id):
+        config = approval.provider
+    prepared = preparation.plan(tx, cmd, row["kind"], config=config)
     r, meta, p, ev, _ = prepared
     if approval:
         rule = approval.rule
@@ -230,7 +243,7 @@ def _review_sources(tx, db, job_id, payload, *, row=None):
             and frozen["config"] == digest([p["kind"], p["endpoint"], p["parameters_json"]])
             and all(r[k] == row[k] for k in r if k not in ("state", "dispatch_state"))
             and all(meta[k] == payload.get(k) for k in meta), "PREVIEW_CHANGED", CHANGED)
-    return r, p, ev, messages, folders
+    return Dispatch(r, p, ev, messages, folders, approval.rule["mode"] if approval else None)
 
 
 def permit(db, job, p, messages, step):
@@ -241,8 +254,9 @@ def permit(db, job, p, messages, step):
         # Each boundary locks and authorizes the current row, including its exact payload.
         current = fenced(tx, job)
         payload = _bound_payload(tx, current)
-        r, provider_row, _, _, _ = _review_sources(tx, db, current["id"], payload)
-        expected = wire(r, provider_row, messages, step)
+        reviewed = _review_sources(tx, db, current["id"], payload)
+        r = reviewed.request
+        expected = wire(r, reviewed.provider, messages, step)
         if content is not None:
             require(content == expected, "PREVIEW_CHANGED", CHANGED)
         entry = envelope(r, p, messages, step)

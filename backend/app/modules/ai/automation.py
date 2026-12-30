@@ -5,10 +5,10 @@ from zoneinfo import ZoneInfo
 from app.modules import features
 from sqlalchemy import select, update, func
 from app.core.errors import require
-from app.core.types import Command, now, uid, digest
+from app.core.types import Command, now, digest
 from .commands import ApplySelection
 from app.infrastructure.schema import jobs
-from app.worker.jobs import enqueue, enqueue_many, publish
+from app.worker.jobs import enqueue_many, publish
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags
 from .rule_access import approved, validate_job
@@ -221,19 +221,6 @@ def preview(db, tx, rule, state):
         revision=str(rule["revision"]),
         edit_token=signed["edit_token"],
     ), selected
-
-
-def after_analysis(tx, job, result):
-    approval = validate_job(tx, job["payload_json"])
-    if not approval or approval.rule["mode"] != "organize" or not result.get("coverage", {}).get("complete"):
-        return
-    enqueue(
-        tx,
-        "ai_auto_apply",
-        {**job["payload_json"], "operation_id": uid()},
-        "auto-apply:" + job["payload_json"]["request_id"],
-        max_attempts=1,
-    )
 
 
 def apply_rule(tx, job):

@@ -139,13 +139,14 @@ def run(db, job):
                         .values(state="generating", dispatch_state="prepared"))
         return prepared
 
-    r, p, ev, messages, folder_context = internal(db, job["epoch"], prepare)
+    initial = internal(db, job["epoch"], prepare)
+    r, p, messages = initial.request, initial.provider, initial.messages
     agent_mode = (
         (job["payload_json"].get("analysis_mode") == "agent")
         if r["kind"] == "analysis"
         else job["payload_json"]["provider_snapshot"]["agent_mode"]
     )
-    if not ev and r["kind"] == "question" and (not agent_mode or r["scope_json"].get("include_global")) and job["payload_json"].get("workflow") != "collection":
+    if not initial.evidence and r["kind"] == "question" and (not agent_mode or r["scope_json"].get("include_global")) and job["payload_json"].get("workflow") != "collection":
         result = {
             "answer": (
                 "这个时间范围内没有匹配的任务。"
@@ -165,8 +166,8 @@ def run(db, job):
                 fenced(tx, job)
                 # Keep the tool's missing-request failure ahead of the scope check in this lock.
                 request = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
-                current, _, evidence, _, _ = scope.recheck(tx, job, db, request=request)
-                return current, evidence
+                current = scope.recheck(tx, job, db, request=request)
+                return current.request, current.evidence
 
             tools = agent.KnowledgeTools(db, job, verified)
 
@@ -235,7 +236,7 @@ def run(db, job):
                     retry_format=False,
                     max_parts=4 if job["payload_json"].get("rule_id") else MAX_PARTS,
                 )
-                result["folder_context"] = folder_context
+                result["folder_context"] = initial.folders
                 result["source_folder_id"] = job["payload_json"].get("source_folder_id")
             else:
                 result = agent.run(messages, generate, tools) if agent_mode else generate(messages)
@@ -255,7 +256,8 @@ def run(db, job):
             raise
 
     def finish(tx):
-        _, _, current_evidence, _, _ = scope.recheck(tx, job, db)
+        current = scope.recheck(tx, job, db)
+        current_evidence = current.evidence
         # Missing-evidence is a server decision, never a provider-supplied bypass.
         result.pop("no_evidence", None)
         if r["kind"] == "question":
@@ -291,9 +293,9 @@ def run(db, job):
                 result.update(answer=empty or reason, citations=[], no_evidence=True)
         else:
             from .analysis_context import validate_analysis
-            validate_analysis(result, current_evidence, folder_context)
+            validate_analysis(result, current_evidence, initial.folders)
             from .classification import validate_output
-            validate_output(result, folder_context)
+            validate_output(result, initial.folders)
             tx.conn.execute(
                 update(analyses)
                 .where(analyses.c.id == rid)
@@ -312,8 +314,10 @@ def run(db, job):
                 request_id=rid, event_id=1, event_type="completed", payload_json=result
             )
         )
-        if r["kind"] == "analysis":
-            automation.after_analysis(tx, job, result)
+        if (r["kind"] == "analysis" and current.rule_mode == "organize"
+                and result.get("coverage", {}).get("complete")):
+            enqueue(tx, "ai_auto_apply", {**job["payload_json"], "operation_id": uid()},
+                    "auto-apply:" + rid, max_attempts=1)
         return {"request_id": rid}
 
     try:

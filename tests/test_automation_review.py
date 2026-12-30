@@ -86,6 +86,37 @@ def test_removed_service_can_still_be_paused(client, db):
     assert not client.get(path).json()["data"]["items"][0]["enabled"]
 
 
+def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(client, db):
+    from collections import Counter
+    from sqlalchemy import event
+    from app.worker.main import run_once
+
+    note = post(client, "/notes", title="MySQL 审核").json()["data"]
+    rule, _, roots = rule_setup(client, db, "organize")
+    view = preview(client, rule["id"])
+    ack = post(client, RULES + "/" + rule["id"] + "/run", edit_token=view["edit_token"])
+    assert ack.json()["data"]["queued"] == 1
+    assert run_once(db)
+    rules, providers = Counter(), Counter()
+
+    def count(conn, cursor, sql, *args):
+        if "ai_automation_rules.daily_limit" in sql:
+            rules[conn] += 1
+        if "WHERE provider_configs.id =" in sql:
+            providers[conn] += 1
+
+    event.listen(db.engine, "before_cursor_execute", count)
+    try:
+        assert run_once(db)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", count)
+    # Claim, prepare, record intent, hand off and publish are separate decisions.
+    assert list(rules.values()) == [1] * 5
+    assert providers == rules
+    assert run_once(db)
+    assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == roots["work"]
+
+
 def test_an_authorized_move_in_progress_is_not_proposed_again(client, db):
     from app.worker.main import run_once
 
