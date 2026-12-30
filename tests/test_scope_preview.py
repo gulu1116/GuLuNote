@@ -30,6 +30,34 @@ def question(client):
                    scope=dict(kind="selected_notes", note_ids=[n["id"]]))
 
 
+def test_ai_section_preview_binds_both_the_section_and_its_root_to_the_library(client, db):
+    from app.modules.catalog.schema import sections
+
+    _, data = question(client)
+    boot = bootstrap(client)
+    lid = boot["library_id"]
+    with db.engine.begin() as conn:
+        section = conn.execute(select(sections).where(sections.c.library_id == lid)).mappings().first()
+        root = conn.execute(select(folders).where(folders.c.id == section["root_folder_id"])).mappings().one()
+        other, foreign_root, foreign_section, mixed_section = uid(), uid(), uid(), uid()
+        conn.execute(folders.insert().values(dict(root, id=foreign_root, library_id=other,
+                                                section_id=foreign_section, name="private section")))
+        conn.execute(sections.insert().values(id=foreign_section, library_id=other,
+                                              root_folder_id=foreign_root, code=section["code"]))
+        conn.execute(sections.insert().values(id=mixed_section, library_id=lid,
+                                              root_folder_id=foreign_root, code="mixed"))
+    query = dict(data, scope={"kind": "section", "section_id": section["id"], "include_archived": True})
+    body, view = review(client, **query)
+    assert view["scope_label"] == root["name"] + "（含已归档）"
+    for sid in (foreign_section, mixed_section, uid()):
+        for archived in (False, True):
+            scope = dict(kind="section", section_id=sid, include_archived=archived)
+            result = client.post(API+"scope-preview", json=dict(body, operation_id=uid(), scope=scope))
+            assert result.status_code == 404
+            assert result.json()["error"]["code"] == "NOT_FOUND"
+            assert "private section" not in result.text
+
+
 def test_exact_scope(client, db, sql_calls):
     enable(client)
     n, aid, p = setup_pdf(client, db)

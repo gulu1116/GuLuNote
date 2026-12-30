@@ -197,8 +197,10 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         scope_label = tx.conn.scalar(
             select(folders.c.name)
             .join(sections, sections.c.root_folder_id == folders.c.id)
-            .where(sections.c.id == scope["section_id"])
+            .where(sections.c.id == scope["section_id"], sections.c.library_id == tx.lid,
+                   folders.c.library_id == tx.lid)
         )
+        require(scope_label is not None, "NOT_FOUND", "目录不存在", 404)
     elif scope["kind"] == "selected_notes":
         scope_label = f"已选 {len(scope['note_ids'])} 篇笔记"
     elif exact:
