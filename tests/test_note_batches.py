@@ -258,6 +258,49 @@ def test_tag_impact(client):
     assert client.get("/api/v1/notes/"+row["id"]).json()["data"]["tags"]==["right"]
 
 
+def test_matching_freezes_conflicts_and_checks_only_selected_revisions(client, db, sql_calls):
+    from app.modules.catalog.schema import folders
+    from app.modules.notes.schema import batches
+
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    root = next(r["root_folder_id"] for r in boot["sections"] if r["code"] == "work")
+    folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
+    a, b = [post(client, "/notes", folder_id=root).json()["data"]["id"] for _ in range(2)]
+    orphan = post(client, "/notes", folder_id=folder).json()["data"]["id"]
+    with db.engine.begin() as conn:
+        conn.execute(update(folders).where(folders.c.id == folder).values(section_id=uid()))
+    url = "/notes/batch-preview"
+    lid = boot["library_id"]
+    sql_calls.clear()
+    frozen = post(client, url, library_id=lid, action="select", matching={}).json()["data"]
+    assert frozen["revisions"] == {a: "1", b: "1", orphan: "1"}
+    assert frozen["conflicts"] == [orphan] and frozen["reasons"] == {orphan: "REVISION_CONFLICT"}
+    assert set(frozen["ready"]) == {a, b}
+    assert sum("FROM notes " in stmt for stmt in sql_calls) == 1
+
+    def plan(selection):
+        return post(client, url, action="archive", value=True, library_id=lid,
+                    selected=selection, selection_id=frozen["batch_id"])
+
+    for invalid in ({}, {a: "1", uid(): "1", b: "1"}, {a: "2"}, {a + " ": "1"}, {"非编号": "1"}):
+        assert plan(invalid).json()["error"]["code"] == "PREVIEW_CHANGED"
+    sql_calls.clear()
+    assert plan({a: "1"}).json()["data"]["ready"] == [a]
+    assert any("note_batch_items.note_id IN" in q for q in sql_calls if q.startswith("SELECT"))
+    sql_calls.clear()
+    assert plan(frozen["revisions"]).json()["data"]["conflicts"] == [orphan]
+    assert not any("note_batch_items.note_id IN" in q for q in sql_calls if q.startswith("SELECT"))
+
+    with db.engine.begin() as conn:
+        batch = batches.c.id == frozen["batch_id"]
+        params = conn.scalar(select(batches.c.parameters).where(batch))
+        assert params["matching"]["favorite"] is False
+        params.pop("total")
+        conn.execute(update(batches).where(batch).values(parameters=params))
+    assert plan({b: "1"}).json()["data"]["ready"] == [b]
+    assert plan(frozen["revisions"]).json()["data"]["conflicts"] == [orphan]
+
+
 def test_fixed_selection(client):
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]

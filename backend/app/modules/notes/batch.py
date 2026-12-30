@@ -41,26 +41,33 @@ class Confirm(Command):
     note_ids: list[str] = Field(min_length=1)
 
 
-def selection(tx, cmd):
+def batch_parameters(tx, bid, *, selection=False):
+    params = tx.conn.scalar(select(batches.c.parameters).where(
+        batches.c.id == bid, batches.c.library_id == tx.lid, batches.c.epoch == tx.epoch,
+        batches.c.expires_at > now()))
+    require(params and (not selection or params["action"] == "select") and
+            params["authorization"] == str(tx.head["authorization_version"]),
+            "PREVIEW_CHANGED", "请重新选择匹配项" if selection else "Recheck the selection")
+    return params
+
+
+def check_selection(tx, cmd):
     require((cmd.selected is None) != (cmd.matching is None), "INVALID_INPUT", "Choose one scope", 422)
-    if cmd.selection_id:
-        fixed = tx.conn.scalar(select(batches.c.parameters).where(
-            batches.c.id == cmd.selection_id, batches.c.library_id == tx.lid,
-            batches.c.epoch == tx.epoch, batches.c.expires_at > now()))
-        require(fixed and fixed["action"] == "select" and
-                fixed["authorization"] == str(tx.head["authorization_version"]),
-                "PREVIEW_CHANGED", "请重新选择匹配项")
-        original = {nid: str(rev) for nid, rev in tx.conn.execute(
-            select(batch_items.c.note_id, batch_items.c.revision)
-            .where(batch_items.c.batch_id == cmd.selection_id))}
-        require(cmd.selected and all(original.get(nid) == rev for nid, rev in cmd.selected.items()),
-                "PREVIEW_CHANGED", "选择范围或修订发生变化")
-    if cmd.selected is not None:
-        return cmd.selected
-    scope = cmd.matching
-    q = select(notes.c.id, notes.c.revision).join(folders, folders.c.id == notes.c.folder_id).where(
-        notes.c.library_id == tx.lid, notes.c.state == "active", folders.c.state == "active",
-        notes.c.archived_at.is_not(None) if scope.archived else notes.c.archived_at.is_(None))
+    if not cmd.selection_id:
+        return
+    fixed = batch_parameters(tx, cmd.selection_id, selection=True)
+    selected = cmd.selected or {}
+    c = batch_items.c
+    original = select(c.note_id, c.revision).where(c.batch_id == cmd.selection_id)
+    if len(selected) != fixed.get("total"):
+        # IDs are ASCII. Invalid keys must fail the exact comparison, not the SQL conversion.
+        original = original.where(c.note_id.in_(filter(str.isascii, selected)))
+    require(selected and {nid: str(rev) for nid, rev in tx.conn.execute(original)} == selected,
+            "PREVIEW_CHANGED", "选择范围或修订发生变化")
+
+
+def matching_notes(tx, q, scope):
+    q = q.where(notes.c.archived_at.is_not(None) if scope.archived else notes.c.archived_at.is_(None))
     if scope.section_id:
         q = q.where(folders.c.section_id == scope.section_id)
     if scope.folder_id:
@@ -72,26 +79,40 @@ def selection(tx, cmd):
             tags.c.id == scope.tag_id, tags.c.library_id == tx.lid)),
             "INVALID_INPUT", "标签已变化", 422)
         q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == scope.tag_id)))
-    return {nid: str(rev) for nid, rev in tx.conn.execute(q)}
+    return q
 
 
-def eligibility(tx, params, selected, *, preview):
-    """Resolve the same action against the current snapshot for both steps."""
-    action, target, value = params["action"], params["target"], params["value"]
+def snapshot(tx, action, selected, *, preview=None):
+    """Freeze a filter once, or keep only rows at their requested revisions."""
+    if selected == {}:
+        return selected, {}
     fields = {
         "favorite": (notes.c.is_favorite, sections.c.code),
         "archive": (notes.c.archived_at, notes.c.folder_id),
         "move": (notes.c.folder_id, notes.c.manual_folder, notes.c.is_favorite),
     }.get(action, ())
-    if not preview or action == "trash":
+    if preview is None or action == "trash":
         fields += (folders.c.library_id.label("folder_owner"),
                    folders.c.id.in_(blocked_descendants()).label("blocked"))
-    current = {r.id: r for r in tx.conn.execute(
-        select(notes.c.id, notes.c.revision, *fields)
-        .join(folders, folders.c.id == notes.c.folder_id)
-        .join(sections, sections.c.id == folders.c.section_id)
-        .where(notes.c.library_id == tx.lid, notes.c.state == "active",
-               notes.c.id.in_(selected), folders.c.state == "active"))}
+    q = (select(notes.c.id, notes.c.revision, *fields)
+         .join(folders, folders.c.id == notes.c.folder_id)
+         .where(notes.c.library_id == tx.lid, notes.c.state == "active", folders.c.state == "active"))
+    if preview and preview.matching:
+        # Freeze all matches, including notes whose section is missing. They count as conflicts.
+        q = matching_notes(tx, q, preview.matching).outerjoin(sections, sections.c.id == folders.c.section_id)
+        selected, current = {}, {}
+        for row in tx.conn.execute(q.add_columns(sections.c.id.label("section"))):
+            selected[row.id] = str(row.revision)
+            if row.section is not None:
+                current[row.id] = row
+    else:
+        q = q.join(sections, sections.c.id == folders.c.section_id).where(notes.c.id.in_(selected))
+        current = {r.id: r for r in tx.conn.execute(q) if str(r.revision) == str(selected.get(r.id))}
+    return selected, current
+
+
+def eligibility(tx, params, selected, current):
+    action, target, value = params["action"], params["target"], params["value"]
     missing, tagged, tag, parts = False, set(), None, None
     if action == "move":
         missing = not tx.conn.scalar(select(folders.c.id).where(
@@ -105,9 +126,9 @@ def eligibility(tx, params, selected, *, preview):
             tagged = set(tx.conn.scalars(select(note_tags.c.note_id).where(
                 note_tags.c.tag_id == tag, note_tags.c.note_id.in_(selected))))
 
-    def reason(nid, rev):
+    def reason(nid):
         row = current.get(nid)
-        if not row or str(row.revision) != str(rev):
+        if not row:
             return "REVISION_CONFLICT"
         if missing:
             return "MISSING_TARGET"
@@ -119,7 +140,7 @@ def eligibility(tx, params, selected, *, preview):
                 or action == "favorite" and bool(row.is_favorite) == value):
             return "NO_CHANGES"
 
-    return {nid: why for nid, rev in selected.items() if (why := reason(nid, rev))}, current, (tag, parts)
+    return {nid: why for nid in selected if (why := reason(nid))}, (tag, parts)
 
 
 def preview(tx, cmd):
@@ -128,15 +149,18 @@ def preview(tx, cmd):
         require(cmd.target, "INVALID_INPUT", "Missing target", 422)
     if cmd.action in {"archive", "favorite"}:
         require(cmd.value is not None, "INVALID_INPUT", "Missing target state", 422)
-    selected = selection(tx, cmd)
+    check_selection(tx, cmd)
+    selected, current = snapshot(tx, cmd.action, cmd.selected, preview=cmd)
     require(selected, "INVALID_INPUT", "No selection", 422)
     params = dict(action=cmd.action, target=cmd.target, value=cmd.value,
                   tree_revision=str(tx.head["tree_revision"]), dependencies={},
                   authorization=str(tx.head["authorization_version"]))
+    if cmd.action == "select":
+        params["total"] = len(selected)
     if cmd.matching:
         params["matching"] = cmd.matching.model_dump()
     bid, expiry = uid(), now() + timedelta(minutes=5)
-    reasons, current, _ = eligibility(tx, params, selected, preview=True)
+    reasons, _ = eligibility(tx, params, selected, current)
     groups = {"ready": [], "conflict": [], "skipped": []}
     rows, scopes = [], []
     for nid, rev in selected.items():
@@ -225,11 +249,7 @@ def change_fields(tx, params, rows, result, batch_id, target):
 
 
 def confirm(tx, cmd):
-    params = tx.conn.scalar(select(batches.c.parameters).where(
-        batches.c.library_id == tx.lid, batches.c.epoch == tx.epoch,
-        batches.c.id == cmd.batch_id, batches.c.expires_at > now()))
-    require(params and params["authorization"] == str(tx.head["authorization_version"]),
-            "PREVIEW_CHANGED", "Recheck the selection")
+    params = batch_parameters(tx, cmd.batch_id)
     require(params["action"] != "select", "INVALID_INPUT", "请先预览具体操作", 422)
     c = batch_items.c
     result, pending = {}, {}
@@ -245,10 +265,11 @@ def confirm(tx, cmd):
     data = {"items": result, "batch_id": cmd.batch_id}
     if not pending:
         return data
-    reasons, current, target = eligibility(tx, params, pending, preview=False)
+    action = params["action"]
+    _, current = snapshot(tx, action, pending)
+    reasons, target = eligibility(tx, params, pending, current)
     result.update(reasons)
     ready = (current[nid] for nid in pending if nid not in reasons)
-    action = params["action"]
     rows = {}
     if action == "trash":
         trash(tx, params, result, ready)
