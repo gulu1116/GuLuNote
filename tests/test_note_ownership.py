@@ -122,3 +122,37 @@ def test_save_cursor_is_scoped_to_library_epoch_writer_and_note(client, db):
             **prior, (lid, epoch, writer, nid): maximum, (lid, epoch, writer, second["id"]): 1,
             (lid, epoch, peer, nid): 1,
         }
+
+
+@pytest.mark.parametrize("action", ["legacy", "delete", "merge"])
+def test_removing_a_tag_updates_only_local_notes_and_retains_unowned_links(client, db, action):
+    from app.modules.catalog.schema import note_tags
+    from app.modules.notes.schema import notes
+
+    src, dest = [post(client, "/tags", name=name).json()["data"]["id"] for name in ("源", "保留")]
+    local, other = [post(client, "/notes", title=t).json()["data"] for t in ("同库", "异库")]
+    nid, lid = local["id"], local["library_id"]
+    foreign = dict(note_id=other["id"], tag_id=src, library_id=uid())
+    with db.engine.begin() as conn:
+        conn.execute(notes.update().where(notes.c.id == other["id"]).values(library_id=foreign["library_id"]))
+        conn.execute(note_tags.insert(), [dict(note_id=nid, tag_id=src, library_id=lid), foreign])
+        read_other = select(notes).where(notes.c.id == other["id"])
+        before = conn.execute(read_other).one()
+    path = "/tags/" + src + ("/delete" if action == "legacy" else "/changes")
+    fields = dict(expected_revision="1")
+    if action != "legacy":
+        fields.update(action=action, target="保留" if action == "merge" else "")
+        preview = post(client, path, **fields).json()["data"]
+        assert preview["notes"] == 1
+        fields.update(confirmation=preview["confirmation"])
+    fields.update(operation_id=uid())
+    reply = post(client, path, **fields)
+    assert reply.status_code == 200
+    assert post(client, path, **fields).headers["x-operation-replayed"] == "true"
+    current = client.get("/api/v1/notes/" + nid).json()["data"]
+    assert current["revision"] == "2"
+    assert current["tag_ids"] == ([dest] if action == "merge" else [])
+    with db.engine.connect() as conn:
+        assert conn.execute(read_other).one() == before
+        remaining = select(note_tags).where(note_tags.c.tag_id == src)
+        assert conn.execute(remaining).mappings().all() == [foreign]

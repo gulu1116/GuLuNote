@@ -97,7 +97,7 @@ def _tag(tx, tid):
 
 
 def _remove(tx, tid):
-    tx.conn.execute(delete(note_tags).where(note_tags.c.tag_id == tid))
+    tx.conn.execute(delete(note_tags).where(note_tags.c.library_id == tx.lid, note_tags.c.tag_id == tid))
     tx.conn.execute(delete(tags).where(tags.c.id == tid))
     tx.change("tag", tid, 0, "delete")
 
@@ -107,8 +107,9 @@ def delete_tag(tx, tid, cmd):
     tag = _tag(tx, tid)
     require(tag, "NOT_FOUND", "标签不存在", 404)
     require(tag.revision == int(cmd.expected_revision), "REVISION_CONFLICT", "标签已变化")
-    ids = tagged_notes(tid)
-    tx.conn.execute(update(notes).where(notes.c.id.in_(ids)).values(revision=notes.c.revision + 1))
+    tx.conn.execute(update(notes).where(
+        notes.c.library_id == tx.lid, notes.c.id.in_(tagged_notes(tid))
+    ).values(revision=notes.c.revision + 1))
     _remove(tx, tid)
     tx.head["search_revision"] += 1
     return {"id": tid}
