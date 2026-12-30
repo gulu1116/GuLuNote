@@ -11,7 +11,7 @@ from app.modules.tasks.commands import TaskDraft
 from app.modules.tasks import service as tasks
 from .sources import confirmed
 from .history import readable
-from .knowledge_cards import watch_summary
+from .knowledge_cards import summary_body, watch_summary
 from .schema import requests, citations, artifacts
 
 
@@ -139,21 +139,17 @@ def create(tx, id, cmd):
             )
             reference = f"[{label}]({target})" if e["note_id"] or kind in {"task", "project"} else label
             references[f"- {reference}（来源版本 {e['source_revision']}）"] = None
-        body = (
-            "> AI 整理内容，请结合原始资料核对。\n\n"
-            + text
-            + "\n\n## 原始资料\n\n"
-            + "\n".join(references)
-        )
+        body = summary_body(text, references)
+        title = cmd.title or "资料总结"
         created = notes.create(
             tx,
             NoteDraft(
                 folder_id=cmd.folder_id,
-                title=cmd.title or "资料总结",
+                title=title,
                 markdown=body,
             ),
         )
-        watch_summary(tx, r, evidence, created["id"], cmd.title or "资料总结")
+        watch_summary(tx, r, evidence, created["id"], title)
     tx.conn.execute(
         artifacts.insert().values(
             id=uid(),

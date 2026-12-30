@@ -2,10 +2,11 @@
 
 from datetime import timedelta
 from itertools import batched
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, digest, canonical
 from app.modules import features
+from app.modules.notes import read as note_read, service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import scope_query
 from app.modules.captures.calendar import day_key
@@ -102,7 +103,24 @@ def matches(tx, query, term):
                 yield id, inspected[id]
 
 
-def page(tx, query, term, offset, limit):
+def page(tx, term, offset, limit, *, kind, include_summary, note_id, request_id, due):
+    term = term.strip().casefold()
+    c = cards.c
+    kinds = [kind] if kind else ["project", "study"]
+    if not kind and include_summary:
+        kinds.append("summary")
+    query = select(cards).where(readable(cards, tx.library), c.kind.in_(kinds))
+    if note_id:
+        query = query.where(c.note_id == note_id)
+    if request_id:
+        query = query.where(c.request_id == request_id)
+    if due:
+        today = Clock.read(tx.conn, tx.library).today.isoformat()
+        query = query.where(
+            c.kind == "study", c.payload_json["paused"].as_boolean().is_(False),
+            c.payload_json["due_date"].as_string() <= today,
+        )
+    query = query.order_by(c.updated_at.desc(), c.id)
     checked = {}
     if term:
         more = False
@@ -244,6 +262,10 @@ def confirm(tx, cmd):
     return {"ids": [ids[slot] for slot in slots]}
 
 
+def summary_body(text, references):
+    return "> AI 整理内容，请结合原始资料核对。\n\n" + text + "\n\n## 原始资料\n\n" + "\n".join(references)
+
+
 def watch_summary(tx, request, evidence, note_id, title):
     tx.conn.execute(
         cards.insert().values(
@@ -264,6 +286,56 @@ def watch_summary(tx, request, evidence, note_id, title):
             updated_at=now(),
         )
     )
+
+
+def refresh_summary(tx, id, cmd):
+    c = cards.c
+    row = get(tx, id, c.kind, c.note_id, c.payload_json, c.sources_json, c.revision)
+    require(row["kind"] == "summary", "INVALID_INPUT", "不是已保存的资料总结", 422)
+    n = note_read.get(tx.conn, tx.lid, row["note_id"])
+    require(
+        str(n["revision"]) == cmd.expected_revision,
+        "REVISION_CONFLICT",
+        "这篇总结已有编辑，请重新核对",
+    )
+    r, evidence = sources.confirmed(tx, cmd.request_id, "target")
+    require(
+        r["target"] == {"note_id": n["id"], "revision": cmd.expected_revision},
+        "REVISION_CONFLICT",
+        "总结在生成期间已变化，请重新核对",
+    )
+    allowed = {s["note_id"] for s in row["sources_json"] if s.get("note_id")}
+    require(
+        all(e["note_id"] in allowed for e in evidence),
+        "INVALID_INPUT",
+        "更新资料超出原来源，请另存新笔记",
+        422,
+    )
+    body = summary_body(r["result_json"]["answer"], (
+        f"- [来源 {i+1}](note:{e['note_id']})" for i, e in enumerate(evidence)
+    ))
+    _, result = notes.save(tx, n, body, save_kind="protected")
+    payload = dict(row["payload_json"])
+    payload.pop("source_deleted", None)
+    tx.conn.execute(
+        update(cards).where(c.id == id).values(
+            request_id=r["id"],
+            epoch=tx.epoch,
+            sources_json=knowledge_sources.snapshot(tx, evidence),
+            scope_json=r["scope_json"],
+            payload_json=payload,
+            revision=row["revision"] + 1,
+            updated_at=now(),
+        )
+    )
+    return result
+
+
+def remove(tx, id, cmd):
+    row = get(tx, id, cards.c.revision)
+    require(row["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "卡片已变化")
+    tx.conn.execute(delete(cards).where(cards.c.id == id))
+    return {"deleted": True}
 
 
 def update_card(tx, id, cmd):

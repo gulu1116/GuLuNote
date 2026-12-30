@@ -6,11 +6,13 @@ from app.core.types import uid, now
 from app.core.errors import require
 from app.modules.notes import service as notes, read as note_read
 from . import sources
+from .scope import check_apply
 from .schema import knowledge_cards as cards
 from .knowledge_cards import get
 
 
 def apply(tx, cmd):
+    check_apply(tx, cmd.request_id, cmd)
     existing = tx.conn.scalar(
         select(cards.c.id).where(
             cards.c.library_id == tx.lid,

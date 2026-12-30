@@ -3,14 +3,10 @@
 from typing import Literal
 from fastapi import Request, Query
 from pydantic import Field
-from sqlalchemy import select, delete
 from app.core.types import Command, Expected, Counter
 from app.core.errors import require
 from app.infrastructure.uow import ReadContext
-from app.modules.tasks.dates import Clock
 from app.http import response, write_command
-from .history import readable
-from .schema import knowledge_cards as cards
 from . import knowledge_cards as service, selection_edit
 
 
@@ -57,31 +53,10 @@ def register(app):
         include_summary: bool = False,
     ):
         with db.read_library(snapshot=True) as (conn, lib):
-            tx = ReadContext(conn, lib)
-            term = q.strip().casefold()
-            q = select(cards).where(
-                readable(cards, tx.library),
-                cards.c.kind.in_(
-                    [kind]
-                    if kind
-                    else (
-                        ["project", "study", "summary"] if include_summary else ["project", "study"]
-                    )
-                ),
+            result = service.page(
+                ReadContext(conn, lib), q, offset, limit, kind=kind, include_summary=include_summary,
+                note_id=note_id, request_id=request_id, due=due,
             )
-            if note_id:
-                q = q.where(cards.c.note_id == note_id)
-            if request_id:
-                q = q.where(cards.c.request_id == request_id)
-            if due:
-                today = Clock.read(conn, tx.library).today.isoformat()
-                q = q.where(
-                    cards.c.kind == "study",
-                    cards.c.payload_json["paused"].as_boolean().is_(False),
-                    cards.c.payload_json["due_date"].as_string() <= today,
-                )
-            rows = q.order_by(cards.c.updated_at.desc(), cards.c.id)
-            result = service.page(tx, rows, term, offset, limit)
         return response(request, result)
 
     @app.get("/api/v1/ai/cards/{id}")
@@ -103,25 +78,11 @@ def register(app):
 
     @app.post("/api/v1/ai/cards/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
-        def action(tx):
-            row = service.get(tx, id)
-            require(
-                row["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "卡片已变化"
-            )
-            tx.conn.execute(delete(cards).where(cards.c.id == id))
-            return {"deleted": True}
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: service.remove(tx, id, cmd))
 
     @app.post("/api/v1/ai/selection/apply")
     def apply(cmd: Edit, request: Request):
-        from .scope import check_apply
-
-        def action(tx):
-            check_apply(tx, cmd.request_id, cmd)
-            return selection_edit.apply(tx, cmd)
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: selection_edit.apply(tx, cmd))
 
     @app.post("/api/v1/ai/selection/{id}/undo")
     def undo(id: str, cmd: Command, request: Request):
@@ -129,54 +90,4 @@ def register(app):
 
     @app.post("/api/v1/ai/cards/{id}/refresh-summary")
     def refresh_summary(id: str, cmd: RefreshSummary, request: Request):
-        def action(tx):
-            from . import knowledge_sources, sources
-            from app.modules.notes import service as notes, read as note_read
-            from sqlalchemy import update
-            from app.core.types import now
-
-            row = service.get(tx, id)
-            require(row["kind"] == "summary", "INVALID_INPUT", "不是已保存的资料总结", 422)
-            n = note_read.get(tx.conn, tx.lid, row["note_id"])
-            require(
-                str(n["revision"]) == cmd.expected_revision,
-                "REVISION_CONFLICT",
-                "这篇总结已有编辑，请重新核对",
-            )
-            r, evidence = sources.confirmed(tx, cmd.request_id, "target")
-            require(
-                r["target"]
-                == {"note_id": n["id"], "revision": cmd.expected_revision},
-                "REVISION_CONFLICT",
-                "总结在生成期间已变化，请重新核对",
-            )
-            allowed = {s["note_id"] for s in row["sources_json"] if s.get("note_id")}
-            require(
-                all(e["note_id"] in allowed for e in evidence),
-                "INVALID_INPUT",
-                "更新资料超出原来源，请另存新笔记",
-                422,
-            )
-            body = "> AI 整理内容，请结合原始资料核对。\n\n" + r["result_json"]["answer"]
-            body += "\n\n## 原始资料\n\n" + "\n".join(
-                f"- [来源 {i+1}](note:{e['note_id']})" for i, e in enumerate(evidence)
-            )
-            _, result = notes.save(tx, n, body, save_kind="protected")
-            payload = dict(row["payload_json"])
-            payload.pop("source_deleted", None)
-            tx.conn.execute(
-                update(cards)
-                .where(cards.c.id == id)
-                .values(
-                    request_id=r["id"],
-                    epoch=tx.epoch,
-                    sources_json=knowledge_sources.snapshot(tx, evidence),
-                    scope_json=r["scope_json"],
-                    payload_json=payload,
-                    revision=row["revision"] + 1,
-                    updated_at=now(),
-                )
-            )
-            return result
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: service.refresh_summary(tx, id, cmd))
