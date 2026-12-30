@@ -754,6 +754,45 @@ it.each(["library", "epoch"] as const)(
   },
 );
 
+it("limits collection rows to the visible page and supplies every id when a project opens", async () => {
+  setup();
+  page.tab = "collections&collection=c";
+  const selected = { id: "c", revision: "3", name: "initial", filters_json: { tag: "tag" } };
+  let hiddenReads = 0;
+  const items = Array.from({ length: 70 }, (_, i) => ({
+    get id() {
+      if (i >= 50) hiddenReads++;
+      return "n" + i;
+    },
+    title: "match",
+    updated_at: "2026-02-10T12:00:00Z",
+  }));
+  page.api.mockResolvedValue({ items: [selected] });
+  page.write.mockReset().mockResolvedValue({ items });
+  const click = (text: string) => act(async () => {
+    const action = nodes.find((e) => e.type === "button" && e.props.children.includes(text));
+    action.props.onClick();
+  });
+  const field = (label: string) => nodes.find((n) => n.props?.["aria-label"] === label).props;
+  const editName = (value: string) =>
+    act(async () => field("合集名称").onChange({ target: { value } }));
+  await act(async () => root.render(<Browse />));
+  await click("编辑条件");
+  await editName("  renamed  ");
+  expect.soft(hiddenReads).toBe(0);
+  page.write.mockResolvedValueOnce({ revision: "4" });
+  await click("保存合集");
+  expect(slot("h2").children).toBe("renamed");
+  await click("编辑条件");
+  await editName("ignore");
+  await click("取消");
+  expect(slot("h2").children).toBe("renamed");
+  expect.soft(hiddenReads).toBe(0);
+  await click("创建项目接续卡");
+  expect(slot(ProjectCard).scope.note_ids).toEqual(items.map((r) => r.id));
+  expect(selected.name).toBe("initial");
+});
+
 it("waits for the current library snapshot before offering collection folders", async () => {
   setup();
   page.tab = "collections&collection=c";

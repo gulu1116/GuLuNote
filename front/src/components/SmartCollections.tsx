@@ -24,7 +24,8 @@ import { NoteList } from "./NoteList";
 import { ErrorMessage, Icon } from "./Primitives";
 import { ProjectCard } from "./ProjectCard";
 
-export type CollectionDraft = Collection & { query: string; pending?: Promise<unknown> };
+const blank: Collection = { id: "", name: "", revision: "0", filters_json: {} };
+export type CollectionDraft = { form: Collection; query: string; pending?: Promise<unknown> };
 
 export function SmartCollections({ target, drafts, onCardSaved }: {
   target: string | null;
@@ -34,10 +35,7 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
   const { data } = useLibrary(),
     navigate = useNavigate();
   const [items, setItems] = useState<Collection[]>([]),
-    [id, setId] = useState(""),
-    [name, setName] = useState(""),
-    [revision, setRevision] = useState("0"),
-    [filters, setFilters] = useState<SmartFilters>({}),
+    [form, setForm] = useState(blank),
     [query, setQuery] = useState(""),
     [matches, setMatches] = useState<Match[]>(),
     [limit, setLimit] = useState(50),
@@ -47,8 +45,8 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
   const { busy, error, setError, submit } = useSubmission({
     clearOnStart: false,
   });
-  const ids = matches?.map((item) => item.id) || [];
-  const notes = notesById(data!.notes);
+  const { id, name, revision, filters_json: filters } = form;
+  const notes = matches?.length ? notesById(data!.notes) : undefined;
   const library = libraryScope();
   const active = useRef(false);
   const current = () => active.current && libraryScope() === library;
@@ -60,10 +58,9 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
   // The parent keys this page by library and target. Keep only unsaved
   // fields in memory while the collections tab is open, never old matches.
   useLayoutEffect(() => {
-    if (editing)
-      drafts.set(library, { id, name, query, revision, filters_json: filters });
+    if (editing) drafts.set(library, { form, query });
     else if (!loading && !error) drafts.delete(library);
-  }, [editing, name, query, revision, filters, id, loading, error]);
+  }, [editing, form, query, loading, error]);
 
   async function commit(path: string, body: object) {
     if (!current()) return;
@@ -82,16 +79,14 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
     return listCollections();
   }
   useEffect(() => {
-    const controller = new AbortController();
     return observeResult(
       list(),
       async (r) => {
         if (!current()) return;
         setItems(r.items);
         const draft = drafts.get(library);
-        if (draft && draft.id === (target || "")) {
-          choose(draft);
-          setQuery(draft.query);
+        if (draft?.form.id === (target || "")) {
+          choose(draft.form, draft.query);
           setEditing(true);
           return;
         }
@@ -99,26 +94,27 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
           const item = requireCollection(r, target, "原合集已失效，请重新选择");
           choose(item);
           const result = await matchNotes(item.filters_json);
-          if (!controller.signal.aborted) setMatches(result.items);
+          if (current()) setMatches(result.items);
         }
       },
       (e) => setError(e.message),
-      { controller, settled: () => setLoading(false) },
+      { settled: () => setLoading(false) },
     );
   }, [target]);
-  const choose = (c?: Collection) => {
-    setQuery("");
-    setId(c?.id || "");
-    setName(c?.name || "");
-    setRevision(c?.revision || "0");
-    change(c?.filters_json || {});
-    setError("");
-  };
-  const change = (next: SmartFilters) => {
-    setFilters(next);
+  const resetPreview = () => {
     setMatches(undefined);
     setLimit(50);
     setProject(false);
+  };
+  const choose = (item = blank, prompt = "") => {
+    setForm(item);
+    setQuery(prompt);
+    resetPreview();
+    setError("");
+  };
+  const change = (filters_json: SmartFilters) => {
+    setForm((form) => ({ ...form, filters_json }));
+    resetPreview();
   };
   const preview = (selected = filters) =>
     submit(
@@ -164,20 +160,9 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
           navigate("/knowledge?collection=" + r.id);
           return;
         }
-        setName(title);
-        setRevision(r.revision);
-        setItems(
-          items.map((c) =>
-            c.id === id
-              ? {
-                  ...c,
-                  name: title,
-                  revision: r.revision,
-                  filters_json: filters,
-                }
-              : c,
-          ),
-        );
+        const saved = { ...form, name: title, revision: r.revision };
+        setForm(saved);
+        setItems([saved]);
         setEditing(false);
         setError("");
       },
@@ -304,9 +289,8 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
                 aria-label="合集名称"
                 autoFocus
                 placeholder="给合集起个名字"
-                value={name}
                 maxLength={128}
-                onChange={(e) => setName(e.target.value)}
+                {...bindValue(name, (name) => setForm((form) => ({ ...form, name })))}
               />
             </label>
             <label>
@@ -425,7 +409,7 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
         <>
           <div className="knowledge-bar">
             <strong role="status">匹配 {matches.length} 篇笔记</strong>
-            {!editing && !!ids.length && (
+            {!editing && !!matches.length && (
               <div className="action-row">
                 <button
                   className="secondary"
@@ -449,7 +433,7 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
               key={id}
               scope={{
                 kind: "selected_notes",
-                note_ids: ids,
+                note_ids: matches.map((item) => item.id),
                 collection_id: id,
               }}
               scopeRef={{ collection: id }}
@@ -458,7 +442,7 @@ export function SmartCollections({ target, drafts, onCardSaved }: {
             />
           )}
           {matches.slice(0, limit).map((row) => {
-            const note = notes.get(row.id);
+            const note = notes?.get(row.id);
             return note ? (
               <NoteList key={row.id} notes={[note]} showActions compact />
             ) : (
