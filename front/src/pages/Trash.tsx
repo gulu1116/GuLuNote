@@ -260,16 +260,14 @@ type Restore = (
 
 function RestoreDialog({
   recover,
-  reconfirm = false,
+  reconfirm,
   busy,
-  error,
   onClose,
   onConfirm,
 }: {
   recover: ReviewedRestore;
-  reconfirm?: boolean;
+  reconfirm: boolean;
   busy: boolean;
-  error: string;
   onClose: () => void;
   onConfirm: (restore: Restore) => void;
 }) {
@@ -304,7 +302,6 @@ function RestoreDialog({
           上次恢复请求已被拒绝。已重新核对回收对象，请检查恢复选项后重新确认。
         </p>
       )}
-      <ErrorMessage message={error} />
       <select
         className="form-input"
         disabled={busy}
@@ -941,7 +938,6 @@ export function RecoverNote({
           recover={item}
           reconfirm={reconfirm}
           busy={busy}
-          error=""
           onClose={dismiss}
           onConfirm={(restore) => void review(restore)}
         />

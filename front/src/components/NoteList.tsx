@@ -12,7 +12,7 @@ export function NoteList({
   dragNote,
   empty = "还没有笔记",
   showActions = false,
-  compact = false,
+  compact,
   selected,
   onSelect,
 }: {
@@ -22,7 +22,7 @@ export function NoteList({
   dragNote?: React.RefObject<Note | undefined>;
   empty?: string;
   showActions?: boolean;
-  compact?: boolean;
+  compact: boolean;
 }) {
   const { data } = useLibrary();
   const [menu, setMenu] = useState<{ note: Note; anchor: HTMLElement } | null>(

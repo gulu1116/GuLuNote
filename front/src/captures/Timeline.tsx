@@ -36,7 +36,7 @@ function useTimeline({
   compact = false,
   picked = "",
   current = "",
-} = {}) {
+}) {
   const { disconnected } = useLibrary();
   const [page, setPage] = useState<Timeline>();
   const [q, query] = useState("");
@@ -157,14 +157,17 @@ export function CaptureEntry({
   const period = flags().period_enabled;
   const prefs = preferences();
   const original = useRef(row);
-  async function change(action = "", payload: object = {}, source = row) {
+  async function change(
+    action: "/restore" | "/trash" | "/attach-day",
+    payload: object = {},
+  ) {
     setError("");
     setBusy(true);
     try {
       const result = await writeRecoverable(
         base + action,
-        { ...expected(source), ...payload },
-        source.id,
+        { ...expected(row), ...payload },
+        row.id,
       );
       edit(false);
       setCorrection(false);
@@ -917,7 +920,7 @@ export function CapturePage() {
   );
 }
 
-export function CaptureTrash({ search = "" }: { search?: string }) {
+export function CaptureTrash({ search }: { search: string }) {
   const { page, error, load } = useTimeline({ trash: true });
   if (!flags().capture_enabled) return null;
   if (error)

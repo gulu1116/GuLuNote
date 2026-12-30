@@ -109,8 +109,8 @@ export function freeze(
   input: Input,
   zone: string,
   timelineOnly: boolean,
-  at = new Date(),
 ): Pending {
+  const at = new Date();
   return {
     origin: scope(),
     capture_id: uid(),

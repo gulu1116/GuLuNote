@@ -31,13 +31,11 @@ export function FolderTree({
   currentId,
   currentNoteId,
   dragNote: sharedDrag,
-  onOpen,
 }: {
   section: Section;
   currentId: string;
   currentNoteId?: string;
   dragNote?: React.RefObject<Note | undefined>;
-  onOpen?: (id: string) => void;
 }) {
   const { data, run, replace, notify } = useLibrary();
   const navigate = useNavigate();
@@ -148,13 +146,11 @@ export function FolderTree({
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
   }, [selectedFolderId, currentNoteId, section, data!.openedBranches]);
   const open = (id: string) =>
-    onOpen
-      ? onOpen(id)
-      : navigate(
-          section === "inbox" && id === "root"
-            ? "/inbox"
-            : `/sections/${section}/folders/${id}`,
-        );
+    navigate(
+      section === "inbox" && id === "root"
+        ? "/inbox"
+        : `/sections/${section}/folders/${id}`,
+    );
   useEffect(() => {
     try {
       localStorage.setItem(
