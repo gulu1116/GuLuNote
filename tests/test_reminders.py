@@ -77,6 +77,38 @@ def test_reschedule_deduplicate_and_snooze(client, monkeypatch):
     assert current["status"] == "Doing" and current["revision"] == task["revision"]
 
 
+def test_replace_many_deliveries_keeps_unchanged_ids_and_claims(client, db, sql_calls):
+    from sqlalchemy import select, update
+    from app.modules.reminders.schema import reminders
+
+    rules = [dict(anchor="fixed", at=f"2098-05-07T12:{m:02}+08:00") for m in range(12)]
+    task = send(client, TASKS, title="Interview", start_at="2098-05-07T12:00+08:00", reminders=rules)
+    original = task["reminder_ids"]
+    assert len(set(original)) == 12
+    with db.engine.begin() as conn:
+        conn.execute(update(reminders).where(reminders.c.id.in_(original[:2])).values(devices=["phone"]))
+    revised = [
+        dict(anchor="start"),
+        rules[1],
+        *(dict(anchor="fixed", at=f"2098-05-08T12:{m:02}+08:00") for m in range(10)),
+    ]
+    sql_calls.clear()
+    result = send(
+        client, TASKS + "/" + task["id"], "PATCH", **origin(task),
+        fields=dict(reminder_ids=original, reminders=revised),
+    )
+    assert set(original).intersection(result["reminder_ids"]) == {original[1]}
+    assert result["reminder_ids"][1] == original[1]
+    assert result["reminders"] == [dict(item, minutes=0) for item in revised]
+    with db.engine.connect() as conn:
+        rows = conn.execute(select(reminders.c.id, reminders.c.devices).where(
+            reminders.c.entity_id == task["id"]).order_by(reminders.c.due_at)).all()
+    assert [r.id for r in rows] == result["reminder_ids"]
+    assert [r.devices for r in rows] == [["phone"], ["phone"]] + [[]] * 10
+    assert sum(s.startswith("DELETE FROM reminders") for s in sql_calls) == 1
+    assert sum(s.startswith("INSERT INTO reminders") for s in sql_calls) == 1
+
+
 def test_snooze_reuses_the_existing_delivery_at_the_same_minute(client, monkeypatch, sql_calls):
     stamp = datetime(2031, 11, 25, 5, 0)
     monkeypatch.setattr(routes, "now", lambda: stamp)

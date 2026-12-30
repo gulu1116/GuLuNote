@@ -127,7 +127,6 @@ def sync(tx, kind, row, rules=None, expected=None):
 
 def reschedule(tx, kind, row, old, rules=None):
     """Apply the locked instances. Explicit rules require prior eligibility and version checks."""
-    key = row["id"]
     has_input = rules is not None
     if not has_input:
         rules = saved_rules(old)
@@ -151,24 +150,20 @@ def reschedule(tx, kind, row, old, rules=None):
         if data not in grouped[stamp]:
             grouped[stamp].append(data)
     # 未变化的投递保持原 ID 和设备认领状态，编辑其它属性不重投。
+    removed = []
     for stamp, instance in prior.items():
         if stamp in grouped and instance["rules"] == grouped[stamp]:
             grouped.pop(stamp)
         else:
-            tx.conn.execute(delete(r).where(r.c.id == instance["id"]))
-    for stamp, rules_at_time in grouped.items():
-        tx.conn.execute(
-            r.insert().values(
-                id=uid(),
-                library_id=tx.lid,
-                epoch=tx.epoch,
-                entity_type=kind,
-                entity_id=key,
-                due_at=stamp,
-                rules=rules_at_time,
-                devices=prior[stamp]["devices"] if stamp in prior else [],
-            )
-        )
+            removed.append(instance["id"])
+    if removed:
+        tx.conn.execute(delete(r).where(r.c.id.in_(removed)))
+    if grouped:
+        tx.conn.execute(r.insert(), [
+            dict(id=uid(), library_id=tx.lid, epoch=tx.epoch, entity_type=kind, entity_id=row["id"],
+                 due_at=stamp, rules=values, devices=prior[stamp]["devices"] if stamp in prior else [])
+            for stamp, values in grouped.items()
+        ])
 
 
 def disable(tx, changes):
