@@ -4,7 +4,6 @@ import argparse
 import os
 from pathlib import Path
 import sys
-from uuid import uuid4
 from xml.etree import ElementTree
 
 import pytest
@@ -14,29 +13,6 @@ from app.desktop.config import DesktopConfig
 from app.desktop.database import PrivateMySQL
 from app.desktop.roles import migrate
 from app.platform.processes import ProcessTree
-
-
-class TrialSchemas:
-    """Give each restore trial a fresh pair of empty schemas under a different user."""
-
-    def __init__(self, mysql, url):
-        self.mysql = mysql
-        self.url = url
-
-    @pytest.fixture(autouse=True)
-    def trial_schemas(self, request, monkeypatch):
-        if "restore_trial" not in request.function.__code__.co_names:
-            return
-        name = "gulunote_test_" + uuid4().hex
-        with self.mysql.connect() as connection, connection.cursor() as cursor:
-            for schema in (name, name + "_trial"):
-                cursor.execute(
-                    f"CREATE DATABASE `{schema}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"
-                )
-                cursor.execute(f"GRANT ALL ON `{schema}`.* TO 'gulunote'@'localhost'")
-        url = self.url.set(database=name, username="gulunote",
-                           password=self.mysql.config.credentials()["app"])
-        monkeypatch.setenv("GULUNOTE_TEST_TRIAL_BASE_URL", url.render_as_string(hide_password=False))
 
 
 def main(bundle, output):
@@ -67,7 +43,6 @@ def main(bundle, output):
         migrate(initialize_empty=True)
         code = pytest.main(
             ["-q", "-rs", "--tb=short", "--show-capture=no", "--junitxml", str(results), "tests"],
-            plugins=[TrialSchemas(mysql, url)],
         )
         if code:
             return code

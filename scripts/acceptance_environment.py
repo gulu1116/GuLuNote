@@ -9,9 +9,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 
-def create_schema(conn):
+def create_schema(conn, *, created=None, account=None):
     name = "gulunote_test_" + uuid4().hex
     conn.exec_driver_sql(f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")
+    if created is not None:
+        created.append(name)
+    if account:
+        conn.exec_driver_sql(f"GRANT ALL ON `{name}`.* TO %s@'%%'", (account,))
     return name
 
 
@@ -30,16 +34,8 @@ def restore_test_copy(db, source, *, created=None, account=None):
         raise ValueError("A fresh test library is required")
     report = preview(db, "restore", source)
     with db.engine.begin() as conn:
-
-        def fresh_schema():
-            name = create_schema(conn)
-            if created is not None:
-                created.append(name)
-            if account:
-                conn.exec_driver_sql(f"GRANT ALL ON `{name}`.* TO %s@'%%'", (account,))
-            return name
-
-        candidate, trial = fresh_schema(), fresh_schema()
+        candidate = create_schema(conn, created=created, account=account)
+        trial = create_schema(conn, created=created, account=account)
     active = restore(
         db, source, report["confirmation"], report=report, candidate=candidate, trial=trial
     )

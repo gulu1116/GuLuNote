@@ -346,9 +346,8 @@ def test_project_list_keeps_each_signature_and_refreshes_shared_scopes(client, d
     assert last[id] == after[id]
 
 
-def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkeypatch, tmp_path):
+def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkeypatch, tmp_path, trial_restore):
     from app.supervisor import backup
-    from restore_trial import restore_trial
     from app.modules.ai.schema import knowledge_cards, collections
     from sqlalchemy import select
 
@@ -370,7 +369,7 @@ def test_confirmed_knowledge_survives_real_backup_and_restore(client, db, monkey
     target = tmp_path / "knowledge.zip"
     backup.backup(db, target)
     assert post(client, "/ai/cards/" + id + "/delete", expected_revision="2").status_code == 200
-    with restore_trial(db, target, tmp_path) as restored:
+    with trial_restore(target) as restored:
         with restored.engine.connect() as conn:
             row = (
                 conn.execute(select(knowledge_cards).where(knowledge_cards.c.id == id))

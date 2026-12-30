@@ -1,16 +1,9 @@
-"""Read a backup in a fresh generation, without switching the application.
-
-The offline runner supplies a different test account, an empty scratch schema
-and a fresh, empty <scratch>_trial schema for each case. No admin URL is used.
-"""
+"""Read a backup under a dedicated account in two fresh schemas, without switching the source."""
 
 from contextlib import contextmanager
 from dataclasses import replace
-import os
 
-import pytest
 from sqlalchemy import inspect
-from sqlalchemy.engine import make_url
 
 from app.core.types import now, uid
 from app.infrastructure.db import Database
@@ -22,15 +15,12 @@ from app.supervisor.inventory import HEAD, inventory, read_package
 
 
 @contextmanager
-def restore_trial(source, package, tmp_path):
-    base_url = os.environ.get("GULUNOTE_TEST_TRIAL_BASE_URL")
-    if not base_url:
-        pytest.skip("Requires a dedicated pair of empty offline test schemas")
-    base = make_url(base_url)
+def restore_trial(source, tmp_path, base, name, package):
     live = source.engine.url
-    name = base.database + "_trial"
+    base_url = base.render_as_string(hide_password=False)
     assert source.config.mode == "test" and "test" in source.config.root.parts
     assert base.database.startswith("gulunote_test_") and base.username != live.username
+    assert name.startswith("gulunote_test_") and name.lower() != base.database.lower()
     assert base.set(username=live.username, password=live.password, database=live.database) == live
     assert live.database.lower() not in (base.database.lower(), name.lower())
     before = current(source)

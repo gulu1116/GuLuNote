@@ -462,7 +462,7 @@ def test_invalid_task_dates_and_views_return_validation_errors(client):
     )
 
 
-def test_restore_quarantines_pending_local_cleanup_in_new_epoch(client, db, tmp_path):
+def test_restore_quarantines_pending_local_cleanup_in_new_epoch(client, db, tmp_path, trial_restore):
     from app.modules.notes.schema import notes
 
     nid = post(client, "/notes", title="删除中的笔记").json()["data"]["id"]
@@ -470,9 +470,8 @@ def test_restore_quarantines_pending_local_cleanup_in_new_epoch(client, db, tmp_
     assert post(client, "/deletions", preview_token=preview["preview_token"]).status_code == 200
     target = tmp_path / "pending-cleanup.zip"
     maintenance.backup(db, target)
-    from restore_trial import restore_trial
 
-    with restore_trial(db, target, tmp_path) as fresh:
+    with trial_restore(target) as fresh:
         # An old-epoch delete must never resume automatically in the restored copy.
         assert not run_once(fresh)
         with fresh.engine.connect() as c:
@@ -519,25 +518,17 @@ def test_portable_reference_links_unicode_spaces_and_escaped_paths_preserve_sour
 
 
 def test_restore_uses_separate_admin_and_preserves_application_access(
-    restore_copy,
-    client, db, tmp_path, monkeypatch
+    restore_copy, mysql_account, client, db, tmp_path, monkeypatch
 ):
     from dataclasses import replace
-    from sqlalchemy.engine import make_url
 
     nid = post(client, "/notes", markdown="专用恢复账号").json()["data"]["id"]
-    url = make_url(db.config.db_url)
-    username = "review_restore_" + uid().replace("-", "")[:8]
+    username = mysql_account.username
     with db.engine.begin() as c:
         c.exec_driver_sql(
-            "CREATE USER %s@'%%' IDENTIFIED BY %s", (username, "synthetic-test-password")
+            "GRANT ALL PRIVILEGES ON `" + mysql_account.database + "`.* TO %s@'%%'", (username,)
         )
-        c.exec_driver_sql(
-            "GRANT ALL PRIVILEGES ON `" + url.database + "`.* TO %s@'%%'", (username,)
-        )
-    app_url = url.set(username=username, password="synthetic-test-password").render_as_string(
-        hide_password=False
-    )
+    app_url = mysql_account.render_as_string(hide_password=False)
     app_db = Database(replace(db.config, db_url=app_url))
     monkeypatch.setenv("GULUNOTE_RESTORE_DB_URL", db.config.db_url)
     target = tmp_path / "application-backup.zip"
@@ -555,8 +546,6 @@ def test_restore_uses_separate_admin_and_preserves_application_access(
     finally:
         db.gate.active.unlink(missing_ok=True)
         app_db.engine.dispose()
-        with db.engine.begin() as c:
-            c.exec_driver_sql("DROP USER %s@'%%'", (username,))
 
 
 @pytest.mark.parametrize("valid", [True, False])

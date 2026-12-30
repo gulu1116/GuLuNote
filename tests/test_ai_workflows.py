@@ -223,16 +223,15 @@ def test_action_dates_and_forged_quotes_are_rejected():
         )
 
 
-def test_restore_pauses_automation_even_when_backed_up_enabled(client, db, tmp_path):
+def test_restore_pauses_automation_even_when_backed_up_enabled(client, db, tmp_path, trial_restore):
     from app.supervisor.backup import backup
-    from restore_trial import restore_trial
 
     original, _, _ = rule_setup(client, db)
     with db.engine.connect() as conn:
         assert conn.scalar(select(rules.c.enabled).where(rules.c.id == original["id"])) is True
     path = tmp_path / "rules.zip"
     backup(db, path)
-    with restore_trial(db, path, tmp_path) as restored:
+    with trial_restore(path) as restored:
         with restored.engine.connect() as conn:
             rule = conn.execute(select(rules)).mappings().one()
             assert not rule["enabled"] and rule["revision"] == 2

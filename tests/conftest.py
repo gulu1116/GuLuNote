@@ -81,6 +81,43 @@ def created_schemas(db):
 
 
 @pytest.fixture
+def mysql_account(db):
+    """Temporary identity with no access until a test grants it specific schemas."""
+    import secrets
+
+    assert db.config.mode == "test" and "test" in db.config.root.parts
+    assert db.engine.url.database.startswith("gulunote_test_")
+    user, password = "trial_" + secrets.token_hex(10), secrets.token_hex(24)
+    with db.engine.begin() as conn:
+        conn.exec_driver_sql("CREATE USER %s@'%%' IDENTIFIED BY %s", (user, password))
+    try:
+        yield db.engine.url.set(username=user, password=password)
+    finally:
+        with db.engine.begin() as conn:
+            conn.exec_driver_sql("DROP USER %s@'%%'", (user,))
+
+
+@pytest.fixture
+def trial_restore(request, db, tmp_path, created_schemas):
+    """Use an explicitly supplied offline pair, or reserve a new pair solely for this test."""
+    import os
+    from functools import partial
+    from acceptance_environment import create_schema
+    from restore_trial import restore_trial
+
+    if url := os.getenv("GULUNOTE_TEST_TRIAL_BASE_URL"):
+        base = make_url(url)
+        trial = base.database + "_trial"
+    else:
+        account = request.getfixturevalue("mysql_account")
+        with db.engine.begin() as conn:
+            scratch = create_schema(conn, created=created_schemas, account=account.username)
+            trial = create_schema(conn, created=created_schemas, account=account.username)
+        base = account.set(database=scratch)
+    return partial(restore_trial, db, tmp_path, base, trial)
+
+
+@pytest.fixture
 def restore_copy(db, created_schemas):
     from functools import partial
     from acceptance_environment import restore_test_copy
@@ -110,11 +147,7 @@ def offline_copy(db, created_schemas, tmp_path):
                       for name, fields in columns(revision).items()}
         snapshot = revision, tables, files
         with db.engine.begin() as conn:
-            names = []
-            for _ in range(1 + pairs * 2):
-                name = create_schema(conn)
-                created_schemas.append(name)
-                names.append(name)
+            names = [create_schema(conn, created=created_schemas) for _ in range(1 + pairs * 2)]
         source, *schemas = names
         root = tmp_path / "test" / source
         with isolated(db, source) as engine:

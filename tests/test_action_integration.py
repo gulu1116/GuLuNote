@@ -115,8 +115,7 @@ def test_purge_day_keeps_capture_and_original(client, db, tmp_path):
     assert repaired["note_id"] != nid and len(data(client.get(day))["items"]) == 1
 
 
-def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path):
-    from restore_trial import restore_trial
+def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path, trial_restore):
     from app.supervisor.backup import backup
     from app.supervisor.inventory import read_package
 
@@ -139,7 +138,7 @@ def test_p02_trial_restore_with_capture_and_history(client, db, tmp_path):
     archive = tmp_path / "p02.zip"
     backup(db, archive)
     _, original, bytes_before = read_package(archive)
-    with restore_trial(db, archive, tmp_path) as restored:
+    with trial_restore(archive) as restored:
         with restored.engine.connect() as conn:
             _, result, files = capture(conn, restored.asset_root)
         assert files == bytes_before and len(files) == 1
@@ -236,10 +235,9 @@ def _convert_note_line(client):
     )
 
 
-def test_conversion_note_images_trial(client, db, tmp_path):
+def test_conversion_note_images_trial(client, db, tmp_path, trial_restore):
     from app.supervisor.backup import backup
     from app.supervisor.inventory import read_package
-    from restore_trial import restore_trial
 
     result, nid, selected, images = _convert_note_line(client)
     archive = tmp_path / "note-images.zip"
@@ -250,7 +248,7 @@ def test_conversion_note_images_trial(client, db, tmp_path):
     assert [r for r in original["asset_refs"] if r["ref_kind"] == "conversion"] == [
         dict(asset_id=selected, ref_kind="conversion", ref_owner_id=result["conversion_id"])
     ]
-    with restore_trial(db, archive, tmp_path) as restored:
+    with trial_restore(archive) as restored:
         with restored.engine.connect() as conn:
             _, actual, files = capture(conn, restored.asset_root)
         assert files == images
