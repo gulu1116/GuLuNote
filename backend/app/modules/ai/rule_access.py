@@ -69,11 +69,11 @@ def approved(tx, rule, state=None):
     return current if current.token == saved else None
 
 
-def validate_job(tx, payload):
+def validate_job(tx, payload, state=None):
     if not payload.get("rule_id"):
         return None
     rule = get_rule(tx, payload["rule_id"])
-    current = rule["enabled"] and rule["revision"] == payload["rule_revision"] and approved(tx, rule)
+    current = rule["enabled"] and rule["revision"] == payload["rule_revision"] and approved(tx, rule, state)
     require(current, "RULE_PAUSED", "规则已暂停或变更")
     if payload.get("rule_target_path"):
         require(current.target_path == payload["rule_target_path"],

@@ -78,8 +78,9 @@ def fenced(tx, job):
         "LEASE_LOST",
         "任务已取消或被接管，旧执行结果不可发布",
     )
-    require(features.authorized_job(tx, j), "AUTHORIZATION_CHANGED", "Review permissions", 403)
-    return j
+    state = features.job_access(tx, j)
+    require(state is not None, "AUTHORIZATION_CHANGED", "Review permissions", 403)
+    return j, state
 
 
 def publish(db, job, action):

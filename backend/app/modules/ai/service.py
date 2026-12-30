@@ -133,8 +133,8 @@ def run(db, job):
     rid = job["payload_json"]["request_id"]
 
     def prepare(tx):
-        fenced(tx, job)
-        prepared = scope.recheck(tx, job, db)
+        _, state = fenced(tx, job)
+        prepared = scope.recheck(tx, job, db, state=state)
         tx.conn.execute(update(requests).where(requests.c.id == rid)
                         .values(state="generating", dispatch_state="prepared"))
         return prepared
@@ -163,10 +163,10 @@ def run(db, job):
             from . import agent, codex
 
             def verified(tx):
-                fenced(tx, job)
+                _, state = fenced(tx, job)
                 # Keep the tool's missing-request failure ahead of the scope check in this lock.
                 request = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
-                current = scope.recheck(tx, job, db, request=request)
+                current = scope.recheck(tx, job, db, request=request, state=state)
                 return current.request, current.evidence
 
             tools = agent.KnowledgeTools(db, job, verified)

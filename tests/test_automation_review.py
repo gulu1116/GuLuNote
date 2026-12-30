@@ -97,9 +97,11 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
     ack = post(client, RULES + "/" + rule["id"] + "/run", edit_token=view["edit_token"])
     assert ack.json()["data"]["queued"] == 1
     assert run_once(db)
-    rules, providers = Counter(), Counter()
+    rules, providers, features = Counter(), Counter(), Counter()
 
     def count(conn, cursor, sql, *args):
+        if "WHERE provider_configs.library_id =" in sql:
+            features[conn] += 1
         if "ai_automation_rules.daily_limit" in sql:
             rules[conn] += 1
         if "WHERE provider_configs.id =" in sql:
@@ -113,6 +115,7 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
     # Claim, prepare, record intent, hand off and publish are separate decisions.
     assert list(rules.values()) == [1] * 5
     assert providers == rules
+    assert [features[conn] for conn in rules][:4] == [1, 1, 1, 1]
     assert run_once(db)
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == roots["work"]
 

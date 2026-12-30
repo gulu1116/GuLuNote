@@ -137,17 +137,18 @@ def outbound(kind):
     return kind.startswith("ai_") or kind == "provider_test"
 
 
-def authorized_job(tx, row):
+def job_access(tx, row, state=None):
+    """Reuse permissions only within this lock. None denies, local jobs need no settings."""
     data = row["payload_json"]
     if not outbound(row["type"]):
-        return True
-    state = read(tx.conn, tx.library)[1]
+        return {}
+    state = state or read(tx.conn, tx.library)[1]
     if not state["ai"] or data.get("feature_version") != state["version"]:
-        return False
-    if data.get("rule_id"):
-        return state["automation"] and bool(tx.conn.scalar(select(rules.c.id).where(
-            rules.c.library_id == tx.lid, rules.c.id == data["rule_id"],
-            rules.c.enabled.is_(True), rules.c.revision == data["rule_revision"],
-            rules.c.provider_id.in_(state["verified"]),
-        )))
-    return True
+        return None
+    if data.get("rule_id") and not (state["automation"] and tx.conn.scalar(select(rules.c.id).where(
+        rules.c.library_id == tx.lid, rules.c.id == data["rule_id"],
+        rules.c.enabled.is_(True), rules.c.revision == data["rule_revision"],
+        rules.c.provider_id.in_(state["verified"]),
+    ))):
+        return None
+    return state

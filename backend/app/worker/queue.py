@@ -113,7 +113,7 @@ def claim(db):
                 recheck(tx, j, db)  # Includes current feature authorization under this lock.
             except Problem as error:
                 reason = error.code
-        elif not features.authorized_job(tx, j):
+        elif features.job_access(tx, j) is None:
             reason = "AUTHORIZATION_CHANGED"
         if reason:
             tx.conn.execute(update(jobs).where(jobs.c.id == j["id"]).values(
@@ -157,7 +157,7 @@ def renew(db, job):
 
 def fail(db, job, code):
     def command(tx):
-        j = fenced(tx, job)
+        j, _ = fenced(tx, job)
         _end_attempt(tx, j, failure_state(j), phase="error", last_error=code, lease_token=None,
                      run_after=now() + timedelta(seconds=2 if j["attempt"] == 1 else 10))
 

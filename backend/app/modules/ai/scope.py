@@ -200,17 +200,18 @@ def _bound_payload(tx, job):
     return payload
 
 
-def recheck(tx, job, db, *, request=None):
+def recheck(tx, job, db, *, request=None, state=None):
     payload = _bound_payload(tx, job)
-    require(features.authorized_job(tx, job), "AUTHORIZATION_CHANGED", CHANGED, 403)
-    return _review_sources(tx, db, job["id"], payload, row=request)
+    state = features.job_access(tx, job, state)
+    require(state is not None, "AUTHORIZATION_CHANGED", CHANGED, 403)
+    return _review_sources(tx, db, job["id"], payload, state, row=request)
 
 
-def _review_sources(tx, db, job_id, payload, *, row=None):
+def _review_sources(tx, db, job_id, payload, state, *, row=None):
     frozen = payload["frozen"]
     if frozen.get("opening"):
         require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
-    approval = rule_access.validate_job(tx, payload)
+    approval = rule_access.validate_job(tx, payload, state)
     identity = dict(id=payload["request_id"], library_id=tx.lid, epoch=tx.epoch, job_id=job_id)
     if row is None:
         row = tx.conn.execute(select(requests).filter_by(**identity)).mappings().first()
@@ -252,9 +253,9 @@ def permit(db, job, p, messages, step):
 
     def record(tx, handoff=False, content=None):
         # Each boundary locks and authorizes the current row, including its exact payload.
-        current = fenced(tx, job)
+        current, state = fenced(tx, job)
         payload = _bound_payload(tx, current)
-        reviewed = _review_sources(tx, db, current["id"], payload)
+        reviewed = _review_sources(tx, db, current["id"], payload, state)
         r = reviewed.request
         expected = wire(r, reviewed.provider, messages, step)
         if content is not None:

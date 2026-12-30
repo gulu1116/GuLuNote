@@ -179,6 +179,33 @@ def test_changed_scope(client, db):
     assert claim(db) is None
 
 
+def test_preparation_checks_both_the_claimed_job_and_the_locked_job(client, db):
+    import pytest
+
+    from app.core.errors import Problem
+    from app.modules.ai import service
+
+    _, params = question(client)
+    body, _ = review(client, **params)
+    sent = submit(client, body)
+    job = claim(db)
+    changed = {**job["payload_json"], "feature_version": "obsolete"}
+    with patch.object(service, "invoke") as transport:
+        with pytest.raises(Problem) as stale_claim:
+            service.run(db, dict(job, payload_json=changed))
+        with db.engine.begin() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload_json=changed))
+        with pytest.raises(Problem) as stale_record:
+            service.run(db, job)
+        transport.assert_not_called()
+    for failure in (stale_claim, stale_record):
+        assert (failure.value.code, failure.value.status) == ("AUTHORIZATION_CHANGED", 403)
+    assert stale_claim.value.message == scope.CHANGED
+    assert stale_record.value.message == "Review permissions"
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(requests.c.state).where(requests.c.id == sent["request_id"])) == "queued"
+
+
 def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transactions(client, db):
     from app.modules import features
 
