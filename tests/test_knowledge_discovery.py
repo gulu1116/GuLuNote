@@ -409,6 +409,36 @@ def test_related_keeps_rank_ties_and_validates_matches_outside_the_eight_rows(cl
     assert client.get(url).json()["data"] == data
 
 
+def test_related_keeps_cross_line_words_and_short_duplicate_cutoff(client, sql_calls):
+    from api_client import get
+
+    def make(title, markdown):
+        return post(client, "/notes", title=title, markdown=markdown).json()["data"]["id"]
+
+    def related(nid):
+        return get(client, "/api/v1/notes/" + nid + "/related")["items"]
+
+    small = make("a", "a" * 19)
+    make("b", "a" * 19)
+    enough = make("c", "a" * 20)
+    duplicate = make("d", "  " + "a" * 20 + "\n")
+    [match] = related(enough)
+    assert match["id"] == duplicate and match["duplicate"]
+    source = make("会议；数据", "")
+    # 共同词语可跨标题与正文，单项评分不可跨行。
+    hit = make("会 议 会 议 数", "\u3000\n 据")
+    make("会议数", "据")
+    [row] = related(source)
+    assert row["id"] == hit and row["reason"] == "共同词语：会议、数据"
+    english = make("缓存；数据库；超时", "")
+    alias = make("database timeout", "")
+    [row] = related(english)
+    assert row["id"] == alias and row["reason"] == "共同词语：database、timeout"
+    sql_calls.clear()
+    assert related(small) == []
+    assert sum("notes.markdown" in q for q in sql_calls) == 1
+
+
 def test_related_fetches_only_result_paths_and_excerpts(client, sql_calls, monkeypatch):
     from app.modules.ai import retrieval
 

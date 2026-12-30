@@ -130,7 +130,7 @@ def collect(tx, cmd, notes, terms):
                     text = retrieval.norm(t["title"] + t["description"])
                     if not any(name in text for name in names):
                         continue
-                score = retrieval.score(t["title"], terms) * 4 + retrieval.score(t["description"], terms)
+                score = retrieval.rank(t, terms, t["description"])
                 if not (task_intent or summary or (period and not extras) or linked or score):
                     continue
                 stats["total"] += 1
@@ -157,8 +157,7 @@ def collect(tx, cmd, notes, terms):
         with tx.conn.execute(query.execution_options(yield_per=16)) as result:
             for p in result.mappings():
                 linked = p["id"] in linked_projects
-                score = retrieval.score(p["title"], terms) * 4 + retrieval.score(
-                    p["description"] + p["next_step"], terms)
+                score = retrieval.rank(p, terms, p["description"] + p["next_step"])
                 if linked or project_intent or summary or score:
                     project_count += 1
                     yield p["id"] not in named, not linked, -score, -p["updated_at"].timestamp(), p["id"], p

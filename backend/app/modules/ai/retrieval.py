@@ -69,9 +69,10 @@ def terms(text):
 
 
 def score(text, words):
-    if not words:
-        return 0
-    value = norm(text)
+    return _score(norm(text), words) if words else 0
+
+
+def _score(value, words):
     total = 0
     for word in words:
         if not word or (first := value.find(word)) < 0:
@@ -84,8 +85,25 @@ def score(text, words):
     return total
 
 
-def rank(note, words):
-    return score(note["title"], words) * 4 + score(note["markdown"], words)
+def _weight(title, body, words):
+    return _score(title, words) * 4 + _score(body, words)
+
+
+def rank(row, words, body=None):
+    if not words:
+        return 0
+    return _weight(norm(row["title"]), norm(row["markdown"] if body is None else body), words)
+
+
+def related_rank(note, words):
+    """Common words can span the newline. Title weight cannot."""
+    title, body = norm(note["title"]), norm(note["markdown"])
+    text = title + "\n" + body
+    # Only the gap at the join can still have Han characters on both sides.
+    if gap := HAN_GAP.match(text, len(title.rstrip())):
+        text = text[:gap.start()] + text[gap.end():]
+    common = [w for w in words if w in text]
+    return (_weight(title, body, common) if len(common) >= 2 else 0), common
 
 
 def best_notes(rows, words, limit, include_unmatched):

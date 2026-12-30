@@ -17,26 +17,33 @@ def related(conn, lid, id, include_archived=False):
     # A small explicit vocabulary comes from the current content when the title is generic.
     words += retrieval.terms(current["markdown"][:4000])[:40]
     words = list(dict.fromkeys(w for w in words if len(w) >= 2))
+    original = current["markdown"].strip()
+    items = []
+    result = dict(items=items, method="lexical", source_revision=str(current["revision"]))
+    if len(words) < 2 and len(original) < 20:
+        return result
+
     query = select(
         notes.c.id, notes.c.folder_id, notes.c.title, notes.c.markdown,
         notes.c.revision, notes.c.content_hash, notes.c.archived_at,
     ).where(notes.c.id != id, notes.c.state == "active")
     if not include_archived:
         query = query.where(notes.c.archived_at.is_(None))
-    original = current["markdown"].strip()
+
+    # ASCII title and body stay ASCII after normalization. Two shared terms are required.
+    needs_unicode = sum(w.isascii() for w in words) < 2
 
     def matches(rows):
         for n in rows:
             duplicate = len(original) >= 20 and n["markdown"].strip() == original
-            common = []
-            if not duplicate:
-                text = retrieval.norm(n["title"] + "\n" + n["markdown"])
-                common = [w for w in words if w in text]
-                if len(common) < 2:
+            if duplicate:
+                score, common = retrieval.rank(n, words), ()
+            else:
+                if len(words) < 2 or (needs_unicode and n["title"].isascii() and n["markdown"].isascii()):
                     continue
-            score = retrieval.rank(n, words)
-            if not duplicate and score < 12:
-                continue
+                score, common = retrieval.related_rank(n, words)
+                if score < 12:
+                    continue
             # A lower-ranked match in a deleted branch must still fail the read.
             require_folder(n["folder"], n["blocked"])
             yield n, duplicate, score, common
@@ -48,7 +55,6 @@ def related(conn, lid, id, include_archived=False):
     with conn.execute(service.with_folder_status(query, lid).execution_options(yield_per=32)) as rows:
         best = nsmallest(8, matches(rows.mappings()), key=order)
     paths = paths_for(conn, lid, (row["folder"] for row, *_ in best))
-    items = []
     for n, duplicate, _, common in best:
         reason = "正文相同（忽略首尾空白）" if duplicate else "共同词语：" + "、".join(
             sorted(common, key=lambda w: (-len(w), w))[:5]
@@ -59,11 +65,7 @@ def related(conn, lid, id, include_archived=False):
             "archived": bool(n["archived_at"]), "duplicate": duplicate, "reason": reason,
             "excerpt": retrieval.excerpt(n["markdown"], words, 400),
         })
-    return {
-        "items": items,
-        "method": "lexical",
-        "source_revision": str(current["revision"]),
-    }
+    return result
 
 
 def register(app):
