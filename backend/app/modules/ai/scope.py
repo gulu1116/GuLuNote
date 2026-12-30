@@ -15,7 +15,7 @@ from app.infrastructure.schema import id_key, jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
 from app.modules.catalog.service import paths_for
-from app.modules.notes import editing, service as notes
+from app.modules.notes import service as notes
 from app.modules.notes.proofs import note_proofs
 from app.worker.jobs import fenced
 from .commands import Analysis, BatchSelection, Question
@@ -316,7 +316,7 @@ def apply_inputs(tx, ids):
     state = features.read(tx.conn, tx.library)[1]
     note_ids = {r.origin["id"] for r in grants.values() if r.origin and r.version == state["version"]}
     try:
-        current = edit_rows(tx, notes.get_many(tx.conn, tx.lid, note_ids, body=False))
+        current = edit_rows(tx, notes.visible_rows(tx.conn, tx.lid, note_ids, *notes.HEADER_COLUMNS))
     except Problem:
         # Preserve each item's own error and the original order of checks.
         current = {}
@@ -333,7 +333,11 @@ def check_apply(tx, rid, cmd, inputs=None):
             and cmd.edit_token == origin["edit_token"] and cmd.library_id == origin["library_id"]
             and tx.epoch == origin["library_epoch"] and cmd.authorization_version == origin["authorization_version"],
             "EDIT_TOKEN_INVALID", "请保留输入并重新预览")
-    current = rows.get(origin["id"]) or editing.detail(tx, origin["id"])
+    current = rows.get(origin["id"])
+    if current is None:
+        # Only after grant validation, resolve the missing note's precise error.
+        note = notes.get(tx.conn, tx.lid, origin["id"], body=False)
+        current = edit_rows(tx, [note])[note["id"]]
     check(cmd, current, origin["revision"])
     require(current["content_hash"] == origin["content_hash"]
             and current["tree_revision"] == origin["tree_revision"], "PREVIEW_CHANGED", CHANGED)

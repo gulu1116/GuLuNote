@@ -392,6 +392,41 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == "正文"
 
 
+def test_group_keeps_valid_headers_if_one_reviewed_note_was_trashed(client, db, sql_calls):
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    ids = [
+        post(client, "/notes", title=f"资料{i}", markdown="重要正文" * 2000).json()["data"]["id"]
+        for i in range(5)
+    ]
+    batch = send(client, "/ai/organization/batches", provider_id=provider["id"], note_ids=ids)
+    for _ in ids:
+        assert run_once(db)
+    path = "/api/v1/ai/organization/batches/" + batch["id"]
+    items = client.get(path).json()["data"]["items"]
+    op = uid()
+    commands = {
+        item["request_id"]: dict(**application(item["result"]), operation_id=op,
+                                 library_epoch=client.epoch, tag_names=["整理"])
+        for item in items
+    }
+    keys = list(commands)
+    assert recycle(client, "note", ids[1], "1").is_success
+    commands[keys[2]]["edit_token"] = "过期"
+    sql_calls.clear()
+    response = post(client, "/ai/organization/apply", operation_id=op, items=commands)
+    statements = [q for q in sql_calls if q.startswith("SELECT")]
+    result = response.json()["data"]["items"]
+    assert result[keys[1]] == {"error": "NOTE_DELETED"}
+    assert result[keys[2]] == {"error": "EDIT_TOKEN_INVALID"}
+    assert post(client, "/ai/organization/apply", operation_id=op, items=commands).json()["data"]["items"] == result
+    for i in (0, 3, 4):
+        assert result[keys[i]]["applied"]
+        note = client.get("/api/v1/notes/" + ids[i]).json()["data"]
+        assert note["tags"] == ["整理"] and note["markdown"] == "重要正文" * 2000
+    assert not any("notes.markdown" in q for q in statements)
+
+
 def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(client, db, monkeypatch, sql_calls):
     from app.infrastructure.schema import events
     from app.modules.catalog.schema import note_tags
