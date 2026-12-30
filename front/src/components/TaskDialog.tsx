@@ -12,13 +12,13 @@ import { PropertiesPanel } from "./PropertiesPanel";
 import { noteAdditions, TaskSources } from "./TaskSources";
 import {
   dueToday,
-  rememberTaskSource,
   taskKey,
   taskDiff,
   taskLinks,
   readTask,
   type TaskCommand,
 } from "../data/tasks";
+import { rememberTaskSource } from "../data/opened";
 import { sameScope } from "../data/operations";
 import { api, capabilities } from "../data/session";
 import { useState, useEffect } from "react";

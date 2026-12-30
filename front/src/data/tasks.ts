@@ -640,24 +640,3 @@ export function applyDemoTask(data: LibraryData, c: TaskCommand) {
   }
   task.revision = String(BigInt(task.revision ?? "0") + 1n);
 }
-
-// 仅记录此标签页本次打开过的 ID，按库与世代隔离。
-const recent = new Map<string, string[]>();
-export function recentTaskSources(kind: "task" | "note", scope?: LibraryScope) {
-  return (
-    recent.get(
-      JSON.stringify([kind, scope?.library_id, scope?.library_epoch]),
-    ) ?? []
-  );
-}
-export function rememberTaskSource(
-  kind: "task" | "note",
-  scope: LibraryScope | undefined,
-  id: string,
-) {
-  const rows = recentTaskSources(kind, scope);
-  recent.set(
-    JSON.stringify([kind, scope?.library_id, scope?.library_epoch]),
-    [id, ...rows.filter((x) => x !== id)].slice(0, 30),
-  );
-}

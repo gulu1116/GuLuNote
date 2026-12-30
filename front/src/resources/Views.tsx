@@ -19,7 +19,7 @@ import {
   href,
   kinds,
 } from "./model";
-import { historyKey, noteHistory } from "../data/opened";
+import { historyKey, readHistory } from "../data/opened";
 import { states as projectStates } from "../projects/model";
 import { ownerFilters, Star } from "./Common";
 
@@ -528,7 +528,7 @@ export function Favorites({ c }: { c: Controls }) {
   const [paused, pause] = useState(
       localStorage.getItem(historyKey() + ".paused") === "yes",
     ),
-    [history, update] = useState(noteHistory);
+    [history, update] = useState(readHistory);
   const targets: Record<string, Entry[]> = { clip: d.clips, project: d.projects, view: d.views };
   const entries = [
     ...d.notes.filter((n) => n.is_favorite).map((x) => ({ kind: "note", x })),

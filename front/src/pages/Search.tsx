@@ -2,6 +2,7 @@ import { checkbox, entryOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
+import { prependRecent, readHistory } from "../data/opened";
 import { searchServer } from "../data/listing";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -20,6 +21,8 @@ import { idSet, indexById } from "../lib/group-by";
 import { folderOptions } from "../components/FolderPicker";
 import { PageHead, Icon, Empty } from "../components/Primitives";
 
+const searches = "gulunote.searches";
+const recordKey = searches + ".off";
 const periods = ["all", "7", "30"];
 const keys = new Set(["q", "title", "scope", "tag", "favorite", "sort", "days", "createdDays"]);
 
@@ -52,19 +55,12 @@ export function Search() {
   const [input, setInput] = useState(q),
     [limit, setLimit] = useState(30),
     [composing, setComposing] = useState(false),
-    [recent, setRecent] = useState<string[]>(() => {
-      try {
-        const terms = JSON.parse(localStorage.getItem("gulunote.searches") || "[]");
-        return Array.isArray(terms)
-          ? terms.filter((term) => typeof term === "string")
-          : [];
-      } catch {
-        return [];
-      }
-    });
+    [recent, setRecent] = useState(() =>
+      readHistory(searches).filter((term) => typeof term === "string"),
+    );
   const [record, setRecord] = useState(() => {
     try {
-      const off = localStorage.getItem("gulunote.searches.off");
+      const off = localStorage.getItem(recordKey);
       return off === "0" || (off === null && recent.length > 0);
     } catch {
       return false;
@@ -122,10 +118,10 @@ export function Search() {
   const saveRecent = (text: string) => {
     const term = text.trim();
     if (!term || !record) return;
-    const next = [term, ...recent.filter((x) => x !== term)].slice(0, 20);
+    const next = prependRecent(recent, term, 20);
     setRecent(next);
     try {
-      localStorage.setItem("gulunote.searches", JSON.stringify(next));
+      localStorage.setItem(searches, JSON.stringify(next));
     } catch {}
   };
   type Page = Awaited<ReturnType<typeof searchServer>>;
@@ -388,7 +384,7 @@ export function Search() {
           {checkbox(record, (on) => {
             setRecord(on);
             try {
-              localStorage.setItem("gulunote.searches.off", on ? "0" : "1");
+              localStorage.setItem(recordKey, on ? "0" : "1");
             } catch {}
           })}
           记录最近搜索
@@ -407,7 +403,7 @@ export function Search() {
             onClick={() => {
               setRecent([]);
               try {
-                localStorage.removeItem("gulunote.searches");
+                localStorage.removeItem(searches);
               } catch {}
             }}
           >

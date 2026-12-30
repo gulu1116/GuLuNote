@@ -14,11 +14,11 @@ import {
   pendingLinkUndo,
   selectionChanged,
   readTask,
-  recentTaskSources,
   reverseTaskQuery,
   taskKey,
   taskSelectionBatch,
 } from "../data/tasks";
+import { recentTaskSources } from "../data/opened";
 import { sameScope } from "../data/operations";
 import type { LibraryData, Note, Task } from "../data/types";
 import { Modal, ErrorMessage } from "./Primitives";
