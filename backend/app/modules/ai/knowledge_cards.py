@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from itertools import batched
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, literal, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, digest, canonical
 from app.modules import features
@@ -339,22 +339,15 @@ def remove(tx, id, cmd):
 
 
 def update_card(tx, id, cmd):
-    row = get(tx, id)
+    c = cards.c
+    review = (c.sources_json, c.request_id, c.payload_json) if cmd.review else ()
+    row = get(tx, id, c.kind, c.revision, *review)
     require(
         row["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "卡片已变化，请重新打开"
     )
-    payload = dict(row["payload_json"])
-    if cmd.user_notes is not None:
-        payload["user_notes"] = cmd.user_notes
-    if cmd.paused is not None:
-        payload["paused"] = cmd.paused
-    if cmd.question is not None:
-        payload["question"] = cmd.question
-    body = row["body"]
-    if cmd.answer is not None:
-        payload.update(answer=cmd.answer, manually_edited=True)
-        body = cmd.answer
+    patch = cmd.model_dump(include={"user_notes", "paused", "question", "answer"}, exclude_none=True)
     if cmd.review:
+        payload = row["payload_json"] | patch
         state = knowledge_sources.inspect(tx, row["sources_json"], row["request_id"])
         require(
             row["kind"] == "study"
@@ -365,23 +358,18 @@ def update_card(tx, id, cmd):
             "来源变化或卡片已暂停，请先复核再回顾",
         )
         interval = min(int(payload.get("interval", 0)) + 1, 4) if cmd.review == "remembered" else 0
-        payload.update(
+        patch.update(
             interval=interval,
             due_date=(Clock.read(tx.conn, tx.library).today + timedelta(days=[1, 3, 7, 14, 30][interval])).isoformat(),
         )
-    tx.conn.execute(
-        update(cards)
-        .where(cards.c.id == id)
-        .values(
-            payload_json=payload,
-            body=body,
-            title=(
-                cmd.question
-                if cmd.question is not None and row["kind"] == "study"
-                else row["title"]
-            ),
-            revision=row["revision"] + 1,
-            updated_at=now(),
-        )
-    )
-    return {"id": id, "revision": str(row["revision"] + 1)}
+    values = dict(revision=row["revision"] + 1, updated_at=now())
+    if cmd.answer is not None:
+        patch["manually_edited"] = True
+        values["body"] = cmd.answer
+    if cmd.question is not None and row["kind"] == "study":
+        values["title"] = cmd.question
+    if patch:
+        # Only non-null scalar fields. Keep earlier revisions and sources in MySQL.
+        values["payload_json"] = func.json_merge_patch(c.payload_json, literal(patch, c.payload_json.type))
+    tx.conn.execute(update(cards).where(c.id == id).values(**values))
+    return {"id": id, "revision": str(values["revision"])}

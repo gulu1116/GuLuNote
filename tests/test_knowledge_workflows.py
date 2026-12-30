@@ -174,6 +174,59 @@ def test_project_card_caches_real_sources_and_preserves_personal_notes(
     assert current["history"][0]["sources"][0]["status"] == "changed"
 
 
+def test_personal_card_edits_preserve_history_and_json_types(client, db, monkeypatch, sql_calls):
+    from sqlalchemy import select, update
+    from app.modules.ai.schema import knowledge_cards as cards
+
+    note, provider = setup(client)
+    monkeypatch.setattr(
+        service, "invoke", lambda *a: {"answer": "项目答复 [E1]", "citations": ["E1"]}
+    )
+    request = ask(client, db, provider, note, "project")
+    path = "/ai/cards"
+    saved = post(client, path, request_id=request["id"], kind="project").json()["data"]
+    card = saved["ids"][0]
+    path += "/" + card
+
+    def read():
+        with db.engine.connect() as conn:
+            return conn.execute(select(cards).where(cards.c.id == card)).mappings().one()
+
+    original = read()
+    payload = dict(original["payload_json"])
+    payload.update(
+        history=[{"sources": original["sources_json"], "body": "旧版本🙂" * 2000}],
+        nested={"paused": False, "user_notes": None, "v": [1, True, None]},
+    )
+    with db.engine.begin() as conn:
+        conn.execute(update(cards).where(cards.c.id == card).values(payload_json=payload))
+    text = '𠀀\n"原文"\\\t👨‍👩‍👧‍👦'
+    change = dict(expected_revision="1", operation_id=uid(), user_notes=text, paused=True)
+    sql_calls.clear()
+    response = put(client, path, **change)
+    assert response.status_code == 200
+    reads = [q for q in sql_calls if "FROM knowledge_cards" in q]
+    assert len(reads) == 1
+    assert all(f"knowledge_cards.{k}" not in reads[0] for k in ("sources_json", "body", "payload_json"))
+    assert put(client, path, **change).json()["data"] == response.json()["data"]
+    assert put(client, path, expected_revision="1", user_notes="过时").status_code == 409
+    first = read()
+    assert first["revision"] == 2 and first["payload_json"] == {**payload, "paused": True, "user_notes": text}
+    assert first["payload_json"]["paused"] is True
+    assert put(client, path, expected_revision="2", user_notes="", paused=False,
+               question="附加问题", answer="更正答复").is_success
+    assert put(client, path, expected_revision="3", user_notes=None).is_success
+    last = read()
+    assert last["revision"] == 4
+    assert last["title"] == original["title"] and last["body"] == "更正答复"
+    assert last["sources_json"] == original["sources_json"]
+    assert last["payload_json"] == {
+        **payload, "paused": False, "user_notes": "", "question": "附加问题", "answer": "更正答复",
+        "manually_edited": True,
+    }
+    assert last["payload_json"]["paused"] is False
+
+
 def test_project_card_tracks_current_collection_membership(client, db, monkeypatch):
     n, p = setup(client)
     collection = post(client, "/ai/collections", name="全部资料", filters={}).json()["data"]
