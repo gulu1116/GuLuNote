@@ -166,6 +166,33 @@ it("still autosaves at the original deadline after refusing to restore over edit
     vi.useRealTimers();
   }
 });
+it("resets autosave on edits and waits for composition to finish", async () => {
+  await open("");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    await enter("甲");
+    await wait(2500);
+    await enter("乙");
+    await wait(2500);
+    expect(testPage.run).not.toHaveBeenCalled();
+    await act(async () => source.props.onComposition(true));
+    await enter("丙");
+    await wait(5000);
+    await act(async () => source.props.onComposition(false));
+    await wait(2999);
+    expect(testPage.run).not.toHaveBeenCalled();
+    expect(testPage.drafts).toEqual(["甲", "甲乙", "甲乙丙"]);
+    await wait(1);
+    await wait(5000);
+    expect(testPage.run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: "note.content", body: "甲乙丙", manual: false,
+    }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("首次输入和重新渲染都不会切走当前编辑模式", async () => {
   await open("");
   await enter("正在写作");

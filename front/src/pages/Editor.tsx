@@ -326,11 +326,9 @@ function NoteEditor({
   const dirty = useRef(false),
     seq = useRef(0),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
-    draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     queue = useRef<Promise<unknown>>(Promise.resolve()),
     mounted = useRef(true),
-    current = useRef({ title, body });
-  current.current = { title, body };
+    current = useLatest({ title, body });
   const [initial] = useState(() => openEditor(note));
   const session = useRef(initial);
   const durable = useRef(Promise.resolve(true));
@@ -364,7 +362,6 @@ function NoteEditor({
   useEffect(() => {
     if (panel === "attachments") lastPins.current = "";
   }, [panel]);
-  const saveRef = useRef<(manual: boolean) => Promise<void>>(null!);
   const verifyLocal = async () => {
     if (demoMode) return true;
     const active = session.current,
@@ -388,7 +385,6 @@ function NoteEditor({
   const save = async (manual: boolean) => {
     if (conflict && !manual) return;
     clearTimeout(timer.current);
-    clearTimeout(draftTimer.current);
     if (leaveState.current.composing) return;
     if (!manual && !dirty.current) return;
     if (placeholders(current.current.body).length) {
@@ -463,7 +459,12 @@ function NoteEditor({
       if (mounted.current && queue.current === operation) setBusy(false);
     }
   };
-  saveRef.current = save;
+  const saveRef = useLatest(save);
+  function scheduleSave(paused = false) {
+    clearTimeout(timer.current);
+    if (!paused)
+      timer.current = setTimeout(() => void saveRef.current(false), 3000);
+  }
   useEffect(() => {
     mounted.current = true;
     let active = true;
@@ -484,7 +485,7 @@ function NoteEditor({
           current.current = { title: draft.title, body: draft.body };
           dirty.current = true;
           setStatus("已恢复此浏览器中的草稿");
-          timer.current = setTimeout(() => void saveRef.current(false), 3000);
+          scheduleSave();
         }
       })
       .catch(() => setError("无法读取浏览器草稿，请检查浏览器存储权限"));
@@ -492,7 +493,6 @@ function NoteEditor({
       active = false;
       mounted.current = false;
       clearTimeout(timer.current);
-      clearTimeout(draftTimer.current);
       if (demoMode && dirty.current)
         void putDraft(
           note.id,
@@ -607,40 +607,31 @@ function NoteEditor({
     holdOriginals(next.body);
     seq.current++;
     setStatus("有未保存更改");
-    clearTimeout(draftTimer.current);
-    {
-      const v = seq.current;
-      durable.current = (
-        demoMode
-          ? putDraft(note.id, next.title, next.body, note.libraryEpoch)
-          : persist(session.current, next)
-      )
-        .then(() => {
-          if (mounted.current && dirty.current && v === seq.current) {
-            setStatus("有本机修改");
-            setUnsafe(false);
-          }
-          return true;
-        })
-        .catch(() => {
-          if (mounted.current && v === seq.current) {
-            setUnsafe(true);
-            setStatus("此设备未保存草稿");
-            setError("浏览器存储不可用，请复制或下载草稿。");
-          }
-          return false;
-        });
-    }
-    clearTimeout(timer.current);
-    if (!composing)
-      timer.current = setTimeout(() => void saveRef.current(false), 3000);
+    const v = seq.current;
+    durable.current = (
+      demoMode
+        ? putDraft(note.id, next.title, next.body, note.libraryEpoch)
+        : persist(session.current, next)
+    )
+      .then(() => {
+        if (mounted.current && dirty.current && v === seq.current) {
+          setStatus("有本机修改");
+          setUnsafe(false);
+        }
+        return true;
+      })
+      .catch(() => {
+        if (mounted.current && v === seq.current) {
+          setUnsafe(true);
+          setStatus("此设备未保存草稿");
+          setError("浏览器存储不可用，请复制或下载草稿。");
+        }
+        return false;
+      });
+    scheduleSave(composing);
   };
   useEffect(() => {
-    if (composing) clearTimeout(timer.current);
-    else if (dirty.current) {
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => void saveRef.current(false), 3000);
-    }
+    if (composing || dirty.current) scheduleSave(composing);
   }, [composing]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -1607,7 +1598,6 @@ function NoteEditor({
             onRestore={async (id, v) => {
               if (dirty.current || composing) throw Error("请先处理本机修改");
               clearTimeout(timer.current);
-              clearTimeout(draftTimer.current);
               await queue.current;
               const token = demoMode
                 ? undefined
