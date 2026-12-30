@@ -1,5 +1,5 @@
 import { authorization, receiptPath, type Authorization, type EditGrant } from "../data/operations";
-import { openDB } from "idb";
+import { openDB, type IDBPTransaction } from "idb";
 import {
   api,
   capabilities,
@@ -163,11 +163,28 @@ export async function draft(key: string): Promise<Input | undefined> {
   return input;
 }
 
+async function changeQueue(
+  stores: string[],
+  apply: (tx: IDBPTransaction<unknown, string[], "readwrite">) => Promise<void>,
+) {
+  const tx = (await store()).transaction(stores, "readwrite");
+  try {
+    await apply(tx);
+    await tx.done;
+  } catch (error) {
+    try {
+      tx.abort();
+    } catch {
+      // 请求失败时 IndexedDB 可能已中止此事务。
+    }
+    await tx.done.catch(() => {});
+    throw error;
+  }
+}
+
 // 清空和入队只移除本次输入。旧窗口可能没有版本或沿用原版本，所以还要核对内容。
 export async function finishDraft(key: string, input: Input, row?: Pending) {
-  const db = await store();
-  const tx = db.transaction(row ? ["pending", "draft"] : ["draft"], "readwrite");
-  try {
+  await changeQueue(row ? ["pending", "draft"] : ["draft"], async (tx) => {
     const drafts = tx.objectStore("draft");
     const current: Input | undefined = await drafts.get(key);
     if (row) await tx.objectStore("pending").add(row);
@@ -187,16 +204,7 @@ export async function finishDraft(key: string, input: Input, row?: Pending) {
         );
       })
     ) await drafts.delete(key);
-    await tx.done;
-  } catch (error) {
-    try {
-      tx.abort();
-    } catch {
-      // 请求失败时 IndexedDB 可能已中止此事务。
-    }
-    await tx.done.catch(() => {});
-    throw error;
-  }
+  });
   if (row) updated();
 }
 export async function pending(): Promise<Pending[]> {
@@ -237,12 +245,27 @@ async function upload(row: Pending, item: PendingFile) {
   ).asset_id;
 }
 
-async function current(row: Pending) {
-  const latest: Pending | undefined = await (
-    await store()
-  ).get("pending", row.capture_id);
+function checkPending(row: Pending, latest?: Pending) {
   if (latest?.operation_id !== row.operation_id)
     throw Error("待发记录已变化，请重新核对");
+}
+
+async function current(row: Pending) {
+  checkPending(row, await (await store()).get("pending", row.capture_id));
+}
+
+// 不支持 Web Locks 时，网络往返期间另一窗口可能已移除附件或收到提交回执。
+async function commitPending(row: Pending, files?: PendingFile[]) {
+  await changeQueue(["pending"], async (tx) => {
+    const queue = tx.objectStore("pending");
+    const latest = await queue.get(row.capture_id);
+    if (!latest && !files) return; // 同一次发送已由另一窗口确认。
+    checkPending(row, latest);
+    if (files && (files.length || row.markdown.trim()))
+      await queue.put({ ...row, operation_id: uid(), files });
+    else await queue.delete(row.capture_id);
+  });
+  updated();
 }
 
 async function deliver(row: Pending) {
@@ -268,8 +291,7 @@ async function deliver(row: Pending) {
   }
   if (result?.id !== row.capture_id)
     throw Error("回执不匹配，输入仍保存在本机");
-  await (await store()).delete("pending", row.capture_id);
-  updated();
+  await commitPending(row);
   return result;
 }
 const sending = new Map<string, Promise<any>>();
@@ -341,16 +363,7 @@ export async function removePendingFile(row: Pending, item: PendingFile) {
           throw Error("暂存附件未解除，保留待发送文件");
       }
     }
-    const db = await store();
-    const remaining = row.files.filter((x) => x.create !== item.create);
-    if (remaining.length || row.markdown.trim())
-      await db.put("pending", {
-        ...row,
-        operation_id: uid(),
-        files: remaining,
-      });
-    else await db.delete("pending", capture_id);
-    updated();
+    await commitPending(row, row.files.filter((x) => x.create !== item.create));
   };
   if (sending.has(capture_id)) throw Error("上传处理中，请稍后重试");
   return navigator.locks

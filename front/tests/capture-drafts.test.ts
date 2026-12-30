@@ -1,15 +1,26 @@
 import "fake-indexeddb/auto";
+import { openDB } from "idb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   draft,
   finishDraft,
   freeze,
   pending,
+  removePendingFile,
+  send,
   saveDraft,
   type Input,
 } from "../src/captures/client";
 
+const api = vi.hoisted(() => vi.fn());
 vi.mock("../src/data/session", () => ({
+  api,
+  connect: async () => ({
+    library_id: "library",
+    library_epoch: "epoch",
+    authorization_version: "access",
+    capabilities: { capture_enabled: true },
+  }),
   libraryScope: () => "library.epoch",
   getAuthorizationVersion: () => "access",
 }));
@@ -19,6 +30,7 @@ beforeEach(() => {
   vi.stubGlobal("window", new EventTarget());
 });
 afterEach(() => {
+  api.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -120,4 +132,78 @@ it("does not expose a queued capture when draft deletion throws", async () => {
   );
   expect(await draft("atomic")).toEqual(input);
   expect(await pending()).not.toContainEqual(row);
+});
+
+it.each([
+  ["send", "replaced"],
+  ["remove", "replaced"],
+  ["send", "consumed"],
+  ["remove", "consumed"],
+])(
+  "rechecks a late %s response when a peer has %s the capture without Web Locks",
+  async (action, state) => {
+    vi.stubGlobal("navigator", {});
+    const input = {
+      markdown: "kept",
+      files: [new File(["A"], "a"), new File(["B"], "b")],
+    };
+    const row = freeze(input, "UTC", false);
+    await finishDraft(action, input, row);
+    const peer = await openDB("gulunote-capture-v1");
+    try {
+      const result = { id: row.capture_id };
+      api
+        .mockResolvedValue({ state: "unknown" })
+        .mockImplementationOnce(async () => {
+          if (state === "consumed")
+            await peer.delete("pending", row.capture_id);
+          else
+            await peer.put("pending", {
+              ...row,
+              operation_id: "peer",
+              files: [row.files[0]],
+            });
+          return action === "send"
+            ? { state: "committed", result }
+            : { state: "unknown" };
+        });
+      const response =
+        action === "send" ? send(row) : removePendingFile(row, row.files[0]);
+      if (action === "send" && state === "consumed")
+        await expect(response).resolves.toEqual(result);
+      else await expect(response).rejects.toThrow("待发记录已变化，请重新核对");
+      const saved = await peer.get("pending", row.capture_id);
+      if (state === "consumed") expect(saved).toBeUndefined();
+      else {
+        expect(saved.operation_id).toBe("peer");
+        expect(saved.files).toHaveLength(1);
+        expect(await saved.files[0].file.text()).toBe("A");
+      }
+    } finally {
+      peer.close();
+    }
+  },
+);
+
+it("changes the operation only after removing a pending file", async () => {
+  vi.stubGlobal("navigator", {});
+  const input = {
+    ...empty,
+    files: [new File(["A"], "a"), new File(["B"], "b")],
+  };
+  const row = freeze(input, "UTC", false);
+  await finishDraft("local", input, row);
+  api.mockResolvedValue({ state: "unknown" });
+  await removePendingFile(row, row.files[0]);
+  const latest = (await pending()).find(
+    (x) => x.capture_id === row.capture_id,
+  )!;
+  expect(latest.operation_id).not.toBe(row.operation_id);
+  expect(await latest.files[0].file.text()).toBe("B");
+  await expect(send(row)).rejects.toThrow("待发记录已变化");
+  expect(api).toHaveBeenCalledTimes(2);
+  await removePendingFile(latest, latest.files[0]);
+  expect((await pending()).some((x) => x.capture_id === row.capture_id)).toBe(
+    false,
+  );
 });
