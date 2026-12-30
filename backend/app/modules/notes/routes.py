@@ -1,7 +1,7 @@
 from typing import Literal
 from pydantic import Field, StrictBool, AwareDatetime
 from fastapi import Request
-from sqlalchemy import select, delete, update, func
+from sqlalchemy import select, func
 from app.core.types import Command, Expected, Counter, iso
 from app.core.errors import require
 from app.http import response, response_rows, valid_session, write_command
@@ -414,29 +414,7 @@ def register(app):
 
     @app.post("/api/v1/tags/{id}/delete")
     def delete_tag(id: str, cmd: Expected, request: Request):
-        def action(tx):
-            t = (
-                tx.conn.execute(select(tags).where(tags.c.id == id, tags.c.library_id == tx.lid))
-                .mappings()
-                .first()
-            )
-            require(t, "NOT_FOUND", "标签不存在", 404)
-            require(t["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "标签已变化")
-            ids = list(
-                tx.conn.execute(
-                    select(note_tags.c.note_id).where(note_tags.c.tag_id == id)
-                ).scalars()
-            )
-            tx.conn.execute(
-                update(notes).where(notes.c.id.in_(ids)).values(revision=notes.c.revision + 1)
-            )
-            tx.conn.execute(delete(note_tags).where(note_tags.c.tag_id == id))
-            tx.conn.execute(delete(tags).where(tags.c.id == id))
-            tx.head["search_revision"] += 1
-            tx.change("tag", id, 0, "delete")
-            return {"id": id}
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: tag_changes.delete_tag(tx, id, cmd))
 
     @app.post("/api/v1/deletion-previews")
     def preview(cmd: Preview, request: Request):

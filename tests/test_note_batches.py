@@ -111,6 +111,99 @@ def test_tag_changes_compare_the_stored_id_and_never_merge_a_tag_into_itself(cli
     assert after["revision"] == "3" and after["markdown"] == before["markdown"]
 
 
+def test_tag_merge_freezes_membership_and_batches_ordered_events(client, db, sql_calls, monkeypatch):
+    from app.core.errors import Problem
+    from app.infrastructure.uow import Tx
+    from library_state import snapshot
+    from app.core.types import digest
+    from app.infrastructure.schema import changes, events, heads
+
+    note = post(client, "/notes", title="保留正文", markdown="原文").json()["data"]
+    lid = note["library_id"]
+    src, dest = [post(client, "/tags", name=name).json()["data"]["id"] for name in ("源", "Target")]
+    members = sorted(uid() for _ in range(257))
+    existing = members[::2] + [note["id"]]
+    with db.engine.begin() as conn:
+        row = conn.execute(select(notes).where(notes.c.id == note["id"])).mappings().one()
+        conn.execute(notes.insert(), [
+            dict(row, id=nid, revision=i + 1, state="trashed" if i == 1 else "active",
+                 archived_at=row["created_at"] if i == 2 else None)
+            for i, nid in enumerate(members)])
+        conn.execute(note_tags.insert(), [dict(library_id=lid, note_id=nid, tag_id=tid)
+                                          for tid, ids in ((src, members), (dest, existing)) for nid in ids])
+        head = conn.execute(select(heads)).one()
+    path = "/tags/" + src + "/changes"
+    args = dict(action="merge", target="target", expected_revision="1")
+    impact = post(client, path, **args).json()["data"]
+    token = digest([lid, client.epoch, src, "merge", "target", "1", [dest, 1],
+                    [[nid, i + 1] for i, nid in enumerate(members)]])
+    assert impact == {"notes": len(members), "name": "源", "confirmation": token}
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == members[-1]).values(revision=500))
+    stale = post(client, path, **args, confirmation=token)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "PREVIEW_CHANGED"
+    refresh = post(client, path, **args).json()["data"]
+    args.update(confirmation=refresh["confirmation"], operation_id=uid())
+    before, event = snapshot(db), Tx.event
+
+    def reject_last(tx, kind, nid, *args, **kwargs):
+        if nid == members[-1]:
+            raise Problem("REVISION_CONFLICT", "last event rejected")
+        return event(tx, kind, nid, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Tx, "event", reject_last)
+        assert post(client, path, **args).status_code == 409
+    assert snapshot(db) == before
+
+    sql_calls.clear()
+    result = post(client, path, **args)
+    assert result.json()["data"] == {"notes": len(members)}
+    updates = sum(stmt.startswith("UPDATE notes SET") for stmt in sql_calls)
+    assert post(client, path, **args).headers["x-operation-replayed"] == "true"
+    with db.engine.connect() as conn:
+        assert set(conn.execute(select(note_tags.c.note_id, note_tags.c.tag_id))) == {
+            (nid, dest) for nid in [*members, note["id"]]}
+        assert conn.scalar(select(heads.c.search_revision)) == head.search_revision + 1
+        stream = conn.execute(select(changes).where(changes.c.seq > head.last_change_seq)
+                              .order_by(changes.c.seq)).all()
+        assert [(r.entity_id, r.action) for r in stream] == [(src, "delete")] + [
+            (nid, "upsert") for nid in members]
+        audit = conn.execute(select(events).where(events.c.operation_id == args["operation_id"])).all()
+        assert len(audit) == len(members)
+        revisions = {nid: i + 2 for i, nid in enumerate(members)}
+        revisions[members[-1]] = 501
+        assert dict(conn.execute(select(notes.c.id, notes.c.revision)).all()) == revisions | {note["id"]: 1}
+        assert {r.entity_id: r.revision for r in stream[1:]} == revisions
+        assert {r.entity_id: r.after_revision for r in audit} == revisions
+        assert all(r.before_revision + 1 == r.after_revision and r.action == "tags" and
+                   r.delta == {"action": "merge", "previous": "源", "target": "target"} for r in audit)
+    assert updates == 2
+
+
+def test_legacy_tag_delete_only_publishes_the_tag(client, db):
+    from app.infrastructure.schema import changes, events, heads
+
+    note = post(client, "/notes", title="原样保留").json()["data"]
+    tid = post(client, "/tags", name="待删除").json()["data"]["id"]
+    path = "/tags/" + tid + "/delete"
+    with db.engine.begin() as conn:
+        conn.execute(note_tags.insert().values(library_id=note["library_id"], note_id=note["id"], tag_id=tid))
+        head = conn.execute(select(heads)).one()
+    assert post(client, path, expected_revision="2").status_code == 409
+    args = dict(expected_revision="1", operation_id=uid())
+    assert post(client, path, **args).json()["data"] == {"id": tid}
+    assert post(client, path, **args).headers["x-operation-replayed"] == "true"
+    assert post(client, path, expected_revision="1").status_code == 404
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(heads.c.search_revision)) == head.search_revision + 1
+        assert conn.scalar(select(notes.c.revision).where(notes.c.id == note["id"])) == 2
+        assert not conn.scalar(select(note_tags.c.note_id))
+        change = conn.execute(select(changes).where(changes.c.seq > head.last_change_seq)).one()
+        assert (change.entity_id, change.action) == (tid, "delete")
+        assert not conn.scalar(select(events.c.id).where(events.c.operation_id == args["operation_id"]))
+
+
 def test_tag_impact(client):
     row = post(client, "/notes", title="tags").json()["data"]
     payload = dict(library_id=row["library_id"], library_epoch=client.epoch, edit_token=row["edit_token"],
