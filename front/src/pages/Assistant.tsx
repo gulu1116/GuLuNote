@@ -17,7 +17,7 @@ import {
   usePanelWidth,
   useAvailableWidth,
 } from "../components/ResizeHandle";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   MaterialPicker,
@@ -27,7 +27,7 @@ import { initialMaterials, type Choice } from "../lib/question-materials";
 import { ProviderChoice } from "../components/ProviderChoice";
 import { readDenied } from "../lib/network-errors";
 import { readSections } from "../data/sections";
-import { api, write, capabilities, recoveryScope } from "../data/session";
+import { api, write, capabilities, recoveryScope, libraryScope, subscribeSession } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
@@ -71,6 +71,7 @@ const suggestions = [
   ["weekly", "calendar"],
 ] as const;
 type SavedView = Omit<QuestionOptions, "reviewBeforeSend" | "exactMaterials" | "pdfPages"> & {
+  library?: string;
   title?: string;
   question?: string;
   pageInputs?: Record<string, string>;
@@ -93,7 +94,7 @@ function attachments(view?: Partial<SavedView> | null) {
 const hasLink = (params: URLSearchParams) =>
   ["account", "notes", "task", "project", "q", "collection"].some((k) => params.has(k));
 
-function savedView(): SavedView | null {
+function linkedView(): SavedView | null {
   const params = new URLSearchParams(location.search);
   const key = params.get("workflow") as QuestionOptions["workflow"];
   const workflow = key && key in workflowPrompts ? key : undefined;
@@ -108,14 +109,32 @@ function savedView(): SavedView | null {
       workflow: workflow || "general",
     };
   }
+  return null;
+}
+
+function readView(key: string): SavedView | null {
   try {
-    return JSON.parse(
-      sessionStorage.getItem("gulunote.assistant.view") || "null",
-    );
+    return JSON.parse(sessionStorage.getItem(key) || "null");
   } catch {
     return null;
   }
 }
+
+function savedView() {
+  const library = libraryScope();
+  // Keep the original tab slot for its first owner, including drafts from older clients.
+  const key = "gulunote.assistant.view";
+  const saved = readView(key);
+  const own = !saved?.library || saved.library === library;
+  const storageKey = own ? key : key + "." + library;
+  return { storageKey, library, initial: linkedView() ?? (own ? saved : readView(storageKey)) };
+}
+
+export default function AssistantRoute() {
+  const library = useSyncExternalStore(subscribeSession, libraryScope, libraryScope);
+  return <Assistant key={library} />;
+}
+
 function inSession(items: unknown, sessionId: string) {
   return Array.isArray(items) && items.every((item) => item.session_id === sessionId);
 }
@@ -131,7 +150,7 @@ export function Assistant() {
   );
   const { data } = useLibrary();
   const navigate = useNavigate();
-  const [initial] = useState(savedView);
+  const [{ storageKey, library, initial }] = useState(savedView);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     // Unknown workflow links are also cleared, but cannot displace a saved session.
@@ -316,8 +335,9 @@ export function Assistant() {
   );
   useEffect(() => {
     sessionStorage.setItem(
-      "gulunote.assistant.view",
+      storageKey,
       JSON.stringify({
+        library,
         id: sessionId,
         globalSession,
         includeGlobal,
@@ -334,6 +354,8 @@ export function Assistant() {
       }),
     );
   }, [
+    storageKey,
+    library,
     sessionId,
     globalSession,
     includeGlobal,

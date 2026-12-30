@@ -126,12 +126,7 @@ const router = createBrowserRouter(
         <Route path="search" element={<Search />} />
         <Route path="captures" element={<CapturePage />} />
         <Route path="planner" element={<Planner />} />
-        <Route
-          path="assistant"
-          lazy={async () => ({
-            Component: (await import("./pages/Assistant")).Assistant,
-          })}
-        />
+        <Route path="assistant" lazy={lazyPage(() => import("./pages/Assistant"))} />
         <Route path="settings" element={<Settings />} />
         <Route path="settings/:tab" element={<Settings />} />
         <Route path="activity" element={<Activity />} />

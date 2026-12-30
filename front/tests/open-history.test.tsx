@@ -19,6 +19,7 @@ const page = vi.hoisted(() => ({
   tab: "project",
   ai: true,
   epoch: "epoch",
+  library: "lib",
   api: vi.fn(),
   write: vi.fn(),
   saveProject: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock("../src/data/session", () => ({
   recoveryScope: () => page.scope,
   subscribeSession: () => () => {},
   getLibraryEpoch: () => page.epoch,
+  libraryScope: () => page.library + "." + page.epoch,
   capabilities: () => ({ ai: page.ai }),
 }));
 vi.mock("../src/data/requests", () => ({
@@ -114,6 +116,7 @@ const focus = () =>
   });
 const setup = () => {
   page.scope = "lib.epoch.1";
+  page.library = "lib";
   page.ai = true;
   page.api.mockReset();
   page.tab = "project";
@@ -143,6 +146,40 @@ const open = async (chat = true) => {
   page.api.mockResolvedValue(chat ? history : cards);
   await act(async () => root.render(chat ? <Chat /> : <Library />));
 };
+it.each(["library", "epoch"] as const)(
+  "keeps unsent questions and selected sources in their original %s across remounts",
+  async (field) => {
+    setup();
+    const original = page[field];
+    const key = "gulunote.assistant.view";
+    sessionStorage.setItem(key, JSON.stringify({
+      id: "s", scope: "selected", selected: ["n"], question: "first draft", title: "first title",
+    }));
+    page.api.mockResolvedValue(history);
+    await act(async () => root.render(<Chat />));
+    expect(slot("textarea").value).toBe("first draft");
+    await act(async () => root.render(null));
+
+    async function switchTo(id: string) {
+      page[field] = id;
+      page.scope = page.library + "." + page.epoch + ".1";
+      page.api.mockClear();
+      await act(async () => root.render(<Chat key={page.scope} />));
+    }
+    await switchTo("second");
+    expect(slot("textarea").value).toBe("");
+    expect(messages().entries).toEqual([]);
+    expect(page.api).not.toHaveBeenCalled();
+    await act(async () => slot("textarea").onChange({ target: { value: "second draft" } }));
+    await switchTo(original);
+    expect(slot("textarea").value).toBe("first draft");
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ id: "s", selected: ["n"] });
+    await switchTo("second");
+    expect(slot("textarea").value).toBe("second draft");
+    expect(page.api).not.toHaveBeenCalled();
+  },
+);
+
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.unstubAllGlobals();
