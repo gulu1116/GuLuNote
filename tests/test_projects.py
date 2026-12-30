@@ -54,7 +54,7 @@ def test_project_close_and_membership(client):
     assert all(p["completed_at"] for p in view(c)["projects"])
 
 
-def test_active_members_focus_and_waiting_have_distinct_completion_rules(client, db):
+def test_active_members_focus_and_waiting_have_distinct_completion_rules(client, db, sql_calls):
     from sqlalchemy import update
     from app.core.types import now
     from app.modules.tasks.schema import tasks
@@ -78,7 +78,17 @@ def test_active_members_focus_and_waiting_have_distinct_completion_rules(client,
     assert {r["id"] for r in targets if r["kind"] == "task"} == {active, main}
     resources = client.get("/api/v1/resources").json()["data"]
     assert {r["id"] for r in resources["tasks"]} == {active, main, done}
-    send(client, "complete", id=main, error="OPEN_CHILDREN")
+    def finish(*, error=None, reason=None):
+        # Get the page proof before measuring just this write.
+        proof = view(client)["proof"]
+        sql_calls.clear()
+        send(client, "complete", id=main, proof=proof, error=error, reason=reason)
+        checks = [s for s in sql_calls if "JOIN task_relations" in s and "LIMIT" in s]
+        assert len(checks) == 1
+        assert checks[0].count("JOIN task_relations") == (1 if reason and reason.strip() else 2)
+
+    finish(error="OPEN_CHILDREN")
+    finish(error="OPEN_CHILDREN", reason="前置不阻止")
     send(client, "upgrade", id=main, child_actions={active: "detach", done: "move"},
          error="OPEN_CHILDREN")
     pid = send(client, "upgrade", id=main, child_actions={active: "detach"})["id"]
@@ -88,8 +98,9 @@ def test_active_members_focus_and_waiting_have_distinct_completion_rules(client,
     }
     send(client, "undo", id=pid)
     send(client, "complete", id=active)
-    send(client, "complete", id=main, error="BLOCKED_TASK")
-    send(client, "complete", id=main, reason="取消的前置任务已确认")
+    finish(error="BLOCKED_TASK")
+    finish(error="BLOCKED_TASK", reason="  ")
+    finish(reason="取消的前置任务已确认")
     send(client, "status", id=project, status="Done")
 
 

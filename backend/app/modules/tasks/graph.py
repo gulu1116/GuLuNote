@@ -1,9 +1,10 @@
 """任务的父子、等待关系与完成约束。库头锁内按提交顺序检查并记账。"""
 
 from collections import defaultdict
+from functools import cache
 from itertools import batched
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import bindparam, case, delete, select, update
 
 from app.core.errors import require
 from app.core.types import now
@@ -21,39 +22,36 @@ NODE_FIELDS = (
 )
 
 
-def check_blockers(tx, tid, finishing, reason=None):
+def open_children(lid, tid):
+    return select(tasks.c.id).join(relations, relations.c.task_id == tasks.c.id).where(
+        relations.c.library_id == lid, relations.c.target_id == tid, relations.c.kind == "parent",
+        tasks.c.library_id == lid, OPEN_TASK,
+    )
+
+
+@cache
+def _blockers(finishing, check_wait):
+    lid, tid = bindparam("lid"), bindparam("tid")
+    failures = []
     if finishing:
-        require(
-            not tx.conn.scalar(open_children(tx, tid).limit(1)),
-            "OPEN_CHILDREN",
-            "Finish or detach subtasks first",
-        )
-    waiting = select(relations.c.target_id).where(
-        relations.c.library_id == tx.lid, relations.c.kind == "wait", relations.c.task_id == tid
-    )
-    require(
-        (reason and reason.strip())
-        or not tx.conn.scalar(
-            select(tasks.c.id)
-            .where(
-                tasks.c.library_id == tx.lid,
-                tasks.c.id.in_(waiting),
-                tasks.c.completed_at.is_(None),
-            )
-            .limit(1)
-        ),
-        "BLOCKED_TASK",
-        "Explain why you can continue",
-    )
+        failures.append((open_children(lid, tid).limit(1).scalar_subquery() != "", "child"))
+    if check_wait:
+        # Even a cancelled prerequisite needs an explanation until it is complete.
+        waiting = select(tasks.c.id).join(relations, relations.c.target_id == tasks.c.id).where(
+            relations.c.library_id == lid, relations.c.kind == "wait", relations.c.task_id == tid,
+            tasks.c.library_id == lid, tasks.c.completed_at.is_(None),
+        ).limit(1).scalar_subquery()
+        failures.append((waiting != "", "wait"))
+    return select(case(*failures)) if failures else None
 
 
-def open_children(tx, tid):
-    children = select(relations.c.task_id).where(
-        relations.c.library_id == tx.lid, relations.c.target_id == tid, relations.c.kind == "parent"
-    )
-    return select(tasks.c.id).where(
-        tasks.c.library_id == tx.lid, tasks.c.id.in_(children), OPEN_TASK
-    )
+def check_blockers(tx, tid, finishing, reason=None):
+    query = _blockers(finishing, not (reason and reason.strip()))
+    if query is None:
+        return
+    failure = tx.conn.scalar(query, {"lid": tx.lid, "tid": tid})
+    require(failure != "child", "OPEN_CHILDREN", "Finish or detach subtasks first")
+    require(failure != "wait", "BLOCKED_TASK", "Explain why you can continue")
 
 
 def ancestry(target, pairs):

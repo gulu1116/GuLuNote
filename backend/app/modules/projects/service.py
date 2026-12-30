@@ -131,7 +131,7 @@ def upgrade(tx, cmd):
         not old["completed_at"] and not old["cancelled_at"], "INACTIVE_TASK", "Reopen task first"
     )
     tid = old["id"]
-    children = edges.task_owners(tx, graph.open_children(tx, tid))
+    children = edges.task_owners(tx, graph.open_children(tx.lid, tid))
     require(
         children.keys() == cmd.child_actions.keys(),
         "OPEN_CHILDREN",
