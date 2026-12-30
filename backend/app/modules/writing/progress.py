@@ -6,7 +6,7 @@ import re
 from sqlalchemy import select, update
 
 from app.core.types import now
-from app.infrastructure.schema import events, settings
+from app.infrastructure.schema import events
 from app.modules import features
 from app.modules.notes.document_parser import Markdown, count_parts
 from app.modules.tasks.dates import Clock
@@ -22,15 +22,8 @@ def word_count(markdown):
 def record(tx, ident, before, after, *, edited_at=None, active=True, before_parts=None):
     if before == after.source:
         return
-    enabled = {
-        k
-        for k, value in tx.conn.execute(
-            select(settings.c.key, settings.c.value_json).where(
-                settings.c.library_id == tx.lid, settings.c.key.in_(features.RECORDING)
-            )
-        )
-        if value is True
-    }
+    flags = features.saved(tx.conn, tx.lid, features.RECORDING)
+    enabled = {k for k, value in flags.items() if value is True}
     if not enabled:
         return
     stamp = now()

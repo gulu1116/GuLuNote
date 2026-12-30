@@ -67,6 +67,36 @@ def test_setting_defaults_and_overrides_match_the_local_workspace(client, db):
                 assert full[key] == {"value": value, "source": "saved", "revision": "3"}
 
 
+def test_local_values_follow_each_locked_write_and_rollback_without_reusing_another_library(db, sql_calls):
+    from types import SimpleNamespace
+    from app.modules import features
+
+    with db.engine.connect() as conn:
+        lib = db.identity(conn)
+        tx = SimpleNamespace(conn=conn, lid=lib["id"])
+        private = "rule_scope_" + uid()
+        values = {"video_extensions": None, "version_limit": 5, private: {"checked": True}}
+        sql_calls.clear()
+        assert features.saved(conn, tx.lid, ()) == {}
+        assert not sql_calls
+        features.store(tx, values)
+        assert features.saved(conn, tx.lid, values) == values
+        assert features.saved(conn, uid(), values) == {}
+        assert features.setting(conn, lib, "video_extensions") is None
+        assert features.local(conn, lib, "version_limit", private) == {"version_limit": 5}
+        save = conn.begin_nested()
+        features.store(tx, {"version_limit": 17})
+        assert features.setting(conn, lib, "version_limit") == 17
+        assert features.read(conn, lib, enabled={}, verified=[])[0]["version_limit"]["revision"] == "2"
+        save.rollback()
+        assert features.saved(conn, tx.lid, [private, "version_limit", private]) == {
+            private: {"checked": True}, "version_limit": 5,
+        }
+        assert features.read(conn, lib, enabled={}, verified=[])[0]["version_limit"] == {
+            "value": 5, "revision": "1", "source": "saved",
+        }
+
+
 def test_local_reads_skip_unrequested_settings_and_authority(client, db):
     from sqlalchemy import event
     from app.infrastructure.schema import settings

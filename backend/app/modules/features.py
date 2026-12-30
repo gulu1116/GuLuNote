@@ -2,7 +2,7 @@
 
 from collections import Counter
 from contextvars import ContextVar
-from sqlalchemy import func, select
+from sqlalchemy import bindparam, func, select
 from sqlalchemy.dialects.mysql import insert
 from app.core.errors import require
 from app.core.types import digest
@@ -53,19 +53,24 @@ def _default(library, key):
     return DEFAULTS.get(key)
 
 
-def setting(conn, library, key):
-    """One stored value or library default. Effective outbound permissions require read()."""
-    c = settings.c
-    row = conn.execute(select(c.value_json).where(c.library_id == library["id"], c.key == key)).first()
-    return row[0] if row else _default(library, key)
+_SETTING = select(settings.c.value_json).where(
+    settings.c.library_id == bindparam("lid"), settings.c.key == bindparam("name")
+)
+_STORED = select(settings.c.key, settings.c.value_json).where(
+    settings.c.library_id == bindparam("lid"), settings.c.key.in_(bindparam("names", expanding=True))
+)
+_REVIEW = _STORED.add_columns(settings.c.revision)
 
 
 def saved(conn, lid, keys):
     """Stored values only, including internal scopes which have no default."""
-    c = settings.c
-    return dict(conn.execute(select(c.key, c.value_json).where(
-        c.library_id == lid, c.key.in_(keys)
-    )).all()) if keys else {}
+    return dict(conn.execute(_STORED, dict(lid=lid, names=tuple(keys))).all()) if keys else {}
+
+
+def setting(conn, library, key):
+    """One stored value or library default. Effective outbound permissions require read()."""
+    row = conn.execute(_SETTING, dict(lid=library["id"], name=key)).first()
+    return row[0] if row else _default(library, key)
 
 
 def _local_keys(keys):
@@ -96,11 +101,9 @@ def _ai_settings(conn, library, names, configured=None):
     values = {
         k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in names
     }
-    c = settings.c
     epoch = None
-    for key, value, revision in conn.execute(select(c.key, c.value_json, c.revision).where(
-        c.library_id == library["id"], c.key.in_([*values, "feature_epoch"])
-    )):
+    params = dict(lid=library["id"], names=[*values, "feature_epoch"])
+    for key, value, revision in conn.execute(_REVIEW, params):
         if key == "feature_epoch":
             epoch = value
         else:
