@@ -3,6 +3,7 @@ from fastapi import Query, Request
 
 from app.core.errors import require
 from app.core.types import Write
+from app.infrastructure.edit import check_preview
 from app.infrastructure.uow import locked_library
 from app.http import read_snapshot, response, write_command
 from app.modules import features
@@ -41,7 +42,7 @@ def register(app):
     def time_preview(request: Request, id: str, cmd: Patch):
         with locked_library(db) as tx:
             access.permit(tx, "capture")
-            access.verify(tx, cmd)
+            check_preview(tx, cmd)
             row, state = service.original(tx, id, cmd)
             return response(request, service.time_preview(tx, row, state, cmd)[0], tx.epoch)
 

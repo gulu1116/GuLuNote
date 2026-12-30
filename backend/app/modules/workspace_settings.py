@@ -9,7 +9,7 @@ from pydantic import Field, StrictInt
 from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import Counter, Expected, Input, Write
-from app.infrastructure.edit import check
+from app.infrastructure.edit import check, check_preview
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import libraries, jobs
 from app.infrastructure.uow import locked_library
@@ -183,11 +183,7 @@ def register(app):
     @app.post("/api/v1/settings/preview")
     def preview(cmd: Preview, request: Request):
         with locked_library(db) as tx:
-            # Batch submissions already pass both checks inside write_command.
-            require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
-                    "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
-            require(cmd.authorization_version == str(tx.head["authorization_version"]),
-                    "AUTHORIZATION_CHANGED", "Review permissions", 403)
+            check_preview(tx, cmd, "Review permissions")
             impact, signature = review(tx, cmd, int(time.time()) + 300)
             return response(request, {**impact, "edit_token": signature["edit_token"]}, tx.epoch)
 

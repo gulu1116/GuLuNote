@@ -9,13 +9,6 @@ from app.modules.tasks.read import find
 from .schema import capture_entries, captures, conversions
 
 
-def verify(tx, cmd):
-    require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
-            "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
-    require(cmd.authorization_version == str(tx.head["authorization_version"]),
-            "AUTHORIZATION_CHANGED", "Check permissions", 403)
-
-
 def enabled(tx, *keys):
     values = features.local(tx.conn, tx.library, *(key + "_enabled" for key in keys))
     return all(values[key + "_enabled"] is True for key in keys)

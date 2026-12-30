@@ -23,6 +23,52 @@ def undo(client, row):
     return data(client.post(path + "/undo", json=expected(state)))
 
 
+def test_conversion_previews_and_writes_keep_distinct_authorization_errors(client, db):
+    source = capture(client, "核对权限")
+    conversion = prepare(client, source)
+    preview = {k: v for k, v in conversion.items() if k != "preview_token"}
+    period = dict(scope(client), operation_id=uid(), action="blank")
+    for path, body, review in (
+        ("/conversions/preview", preview, True),
+        ("/captures/" + source["id"] + "/time-preview", expected(source), True),
+        ("/conversions", conversion, False),
+        ("/periods/month/2026-12-29", period, False),
+    ):
+        for field in ("library_id", "library_epoch"):
+            wrong = client.post(API + path, json={**body, field: uid(), "authorization_version": "0"})
+            message = "Reconnect to the library" if review else "Export the draft before reconnecting"
+            assert wrong.status_code == 409 and wrong.json()["error"]["message"] == message
+        stale = client.post(API + path, json={**body, "authorization_version": "0"})
+        message = "Check permissions" if review else "Refresh permissions and confirm again"
+        assert stale.status_code == 403 and stale.json()["error"]["message"] == message
+        missing = {k: v for k, v in body.items() if k != "authorization_version"}
+        assert client.post(API + path, json=missing).status_code == 422
+    with db.engine.connect() as c:
+        assert not c.scalar(select(conversions.c.id))
+    created = data(client.post(API + "/conversions", json=conversion))
+    assert data(client.post(API + "/conversions", json=conversion)) == created
+
+
+def test_note_conversion_checks_inline_access_once_per_preview_and_commit(client, monkeypatch):
+    from app.modules.captures import access
+
+    note = data(post(client, "/notes", title="核对权限", markdown="- [ ] 工作"))
+    doc = group(client, note["id"], "note")
+    checks = []
+    permit = access.permit
+
+    def record(tx, key):
+        checks.append(key)
+        permit(tx, key)
+
+    monkeypatch.setattr(access, "permit", record)
+    cmd = prepare(client, doc["origin"], kind="note", line=doc["items"][0])
+    assert checks == ["inline_todos"]
+    checks.clear()
+    data(client.post(API + "/conversions", json=cmd))
+    assert checks == ["inline_todos"]
+
+
 def test_retry_and_later_task_edit(client, db):
     source = capture(client, "转任务\n保留所有原文")
     cmd = prepare(client, source)

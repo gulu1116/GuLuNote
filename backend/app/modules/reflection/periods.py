@@ -181,12 +181,6 @@ def preview(db, conn, lib, kind, day):
 def change(db, tx, cmd, kind, day):
     flags = _flags(tx.conn, tx.library)
     require(flags["period_enabled"] is True, "FEATURE_DISABLED", "Enable this feature first", 403)
-    require(
-        str(tx.head["authorization_version"]) == cmd.authorization_version,
-        "AUTHORIZATION_CHANGED",
-        "请刷新设置",
-        403,
-    )
     window = span(kind, day)
     start, end, label = window
     b = diary.binding(tx.conn, tx.lid, start, kind)

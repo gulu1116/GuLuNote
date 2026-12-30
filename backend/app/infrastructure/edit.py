@@ -57,6 +57,14 @@ def proof_factory(db, conn, library, *, head=None):
     return sign
 
 
+def check_preview(tx, cmd, message="Check permissions"):
+    """Read-only previews run outside the receipt-aware write guard."""
+    require((cmd.library_id, cmd.library_epoch) == (tx.lid, tx.epoch),
+            "LIBRARY_EPOCH_CHANGED", "Reconnect to the library")
+    require(cmd.authorization_version == str(tx.head["authorization_version"]),
+            "AUTHORIZATION_CHANGED", message, 403)
+
+
 def check(command, current, revision):
     if revision != current["revision"]:
         raise Problem(

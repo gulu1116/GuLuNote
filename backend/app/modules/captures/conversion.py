@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Id, Input, digest, iso, now, uid
-from app.infrastructure.edit import check
+from app.infrastructure.edit import check, check_preview
 from app.modules.notes.proofs import note_proof
 from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
@@ -129,10 +129,9 @@ def line_content(db, tx, kind, sid, markdown, line):
 
 
 def preview(db, tx, cmd):
-    access.verify(tx, cmd)
     row, state = source(tx, cmd.source_type, cmd.source_id)
     check(cmd, state, cmd.expected_revision)
-    if cmd.line_id:
+    if cmd.line_id and cmd.source_type == "capture":
         access.permit(tx, "inline_todos")
     line = inline.verified_line(tx.conn, tx.lid, cmd.source_type, cmd.source_id,
                                 row["revision"], state["markdown"], cmd)
@@ -369,6 +368,7 @@ def register(app):
     @app.post("/api/v1/conversions/preview")
     def review(request: Request, cmd: Preview):
         with locked_library(db) as tx:
+            check_preview(tx, cmd)
             return response(request, preview(db, tx, cmd)[0], tx.epoch)
 
     @app.post("/api/v1/conversions")
