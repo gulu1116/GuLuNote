@@ -722,31 +722,34 @@ export function Activity() {
   const [jobs, setJobs] = useState<any[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
+  const issued = useRef(0);
+  const shown = useRef(0);
   const load = async () => {
+    const request = ++issued.current;
+    let items: any[] | undefined;
+    let message = "";
     try {
-      const r = await api("/jobs?limit=100");
-      setJobs(r.items);
-      setError("");
+      items = (await api("/jobs?limit=100")).items;
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
+      message = (e as Error).message;
     }
+    // A slow poll can still advance the list until a newer result has actually arrived.
+    if (request <= shown.current) return;
+    shown.current = request;
+    if (items) setJobs(items);
+    setError(message);
+    setLoading(false);
   };
   useEffect(() => {
     if (mode === "demo") {
       setLoading(false);
       return;
     }
-    let active = true;
-    const update = async () => {
-      if (active) await load();
-    };
-    void update();
-    const timer = setInterval(update, 2000);
+    void load();
+    const timer = setInterval(load, 2000);
     return () => {
-      active = false;
       clearInterval(timer);
+      shown.current = issued.current;
     };
   }, [mode]);
   const states: Record<string, string> = {
