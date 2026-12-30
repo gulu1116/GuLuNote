@@ -454,6 +454,48 @@ def test_collection_and_history(client, db):
     assert claim(db) is None
 
 
+def test_agent_stops_if_the_request_is_no_longer_bound_to_this_job(client, db):
+    note, params = question(client)
+    body, _ = review(client, mode="agent", **params)
+    sent = submit(client, body)
+
+    def reassign(*args):
+        with db.engine.begin() as conn:
+            conn.execute(update(requests).where(requests.c.id == sent["request_id"]).values(job_id=uid()))
+        return dict(action="read_note", note_id=note["id"])
+
+    with patch("app.modules.ai.service.invoke", side_effect=reassign) as transport:
+        drain(db)
+    assert transport.call_count == 1
+    with db.engine.connect() as conn:
+        job = conn.execute(select(jobs).where(jobs.c.id == sent["job_id"])).mappings().one()
+        assert (job["state"], job["last_error"]) == ("needs_confirmation", "SOURCES_CHANGED")
+        assert len(job["payload_json"]["dispatch_log"]) == 1
+
+
+def test_agent_checks_and_reads_each_use_one_current_request(client, sql_calls):
+    from app.modules.ai import agent
+
+    note, params = question(client)
+    body, _ = review(client, mode="agent", **params)
+    sent = submit(client, body)
+    calls = []
+    internal = agent.internal
+
+    def inspect(*args, **kwargs):
+        sql_calls.clear()
+        result = internal(*args, **kwargs)
+        calls.append(sum("WHERE ai_requests.id =" in q for q in sql_calls))
+        return result
+
+    answers = [dict(action="read_note", note_id=note["id"]), dict(answer="ok", citations=["E1"])]
+    with patch.object(agent, "internal", inspect), patch("app.modules.ai.service.invoke", side_effect=answers):
+        drain(client.app.state.db)
+    result = client.get(API + "requests/" + sent["request_id"]).json()["data"]
+    assert result["result_json"]["agent_steps"] == [dict(action="read_note", sources=1)]
+    assert calls == [1, 1, 1, 1, 1]
+
+
 def test_guarded_agent(client, db):
     n, data = question(client)
     other = post(client, "/notes", title="outside", markdown="not allowed").json()["data"]

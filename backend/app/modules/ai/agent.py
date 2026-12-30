@@ -1,13 +1,11 @@
 """Bounded knowledge agent. The model selects data tools, never executable code."""
 
 import json
-from sqlalchemy import select, update
+from sqlalchemy import update
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.infrastructure.schema import jobs
 from . import retrieval
-from app.worker.jobs import fenced
-from .schema import requests
 
 MAX_STEPS = 8
 MAX_SOURCES = 8
@@ -56,27 +54,13 @@ class KnowledgeTools:
         self.characters = 0
 
     def check(self):
-        def action(tx):
-            fenced(tx, self.job)
-            r = (
-                tx.conn.execute(
-                    select(requests).where(requests.c.id == self.job["payload_json"]["request_id"])
-                )
-                .mappings()
-                .one()
-            )
-            self.verify(tx, r)
-
-        internal(self.db, self.job["epoch"], action)
+        internal(self.db, self.job["epoch"], self.verify)
 
     def __call__(self, command):
         action_name, words = tool_command(command)
 
         def action(tx):
-            fenced(tx, self.job)
-            rid = self.job["payload_json"]["request_id"]
-            r = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
-            _, existing = self.verify(tx, r)
+            r, existing = self.verify(tx)
             # 工具只能定位已经逐项确认的片段，不能再从全文扩大取材。
             selected = [e for e in existing if e["source_kind"] == "note"]
             if r["kind"] == "analysis":

@@ -10,7 +10,7 @@ from app.platform.files import file_sha256
 from app.core.types import digest
 from app.core.errors import Problem, require
 from app.infrastructure import lan_scope
-from app.infrastructure.schema import jobs
+from app.infrastructure.schema import id_key, jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
 from app.modules.catalog.service import paths_for
@@ -190,20 +190,22 @@ def _bound_payload(tx, job):
     return payload
 
 
-def recheck(tx, job, db):
+def recheck(tx, job, db, *, request=None):
     payload = _bound_payload(tx, job)
     require(features.authorized_job(tx, job), "AUTHORIZATION_CHANGED", CHANGED, 403)
-    return _review_sources(tx, db, job["id"], payload)
+    return _review_sources(tx, db, job["id"], payload, row=request)
 
 
-def _review_sources(tx, db, job_id, payload):
+def _review_sources(tx, db, job_id, payload, *, row=None):
     frozen = payload["frozen"]
     if frozen.get("opening"):
         require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
     approval = rule_access.validate_job(tx, payload)
-    row = tx.conn.execute(select(requests).where(
-        requests.c.id == payload["request_id"], requests.c.library_id == tx.lid,
-        requests.c.epoch == tx.epoch, requests.c.job_id == job_id)).mappings().first()
+    identity = dict(id=payload["request_id"], library_id=tx.lid, epoch=tx.epoch, job_id=job_id)
+    if row is None:
+        row = tx.conn.execute(select(requests).filter_by(**identity)).mappings().first()
+    elif any(row[k] != id_key(v) for k, v in identity.items()):
+        row = None
     require(row and row["state"] in ("queued", "generating"), "SOURCES_CHANGED", CHANGED)
     options = frozen["options"]
     if row["kind"] == "question":

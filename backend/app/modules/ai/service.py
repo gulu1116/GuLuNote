@@ -161,9 +161,12 @@ def run(db, job):
         try:
             from . import agent, codex
 
-            def verified(tx, request):
-                _, provider_row, evidence, _, _ = scope.recheck(tx, job, db)
-                return provider_row, evidence
+            def verified(tx):
+                fenced(tx, job)
+                # Keep the tool's missing-request failure ahead of the scope check in this lock.
+                request = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
+                current, _, evidence, _, _ = scope.recheck(tx, job, db, request=request)
+                return current, evidence
 
             tools = agent.KnowledgeTools(db, job, verified)
 
