@@ -1,3 +1,4 @@
+import { singleFlight } from "../lib/single-flight";
 import { startWrite } from "./idb";
 import {
   persist,
@@ -12,14 +13,12 @@ import { submit } from "./requests";
 import { connect } from "./session";
 import { uid } from "./types";
 
-let sending: Promise<number> | undefined;
-
 export async function saveContent(session: EditSession, input: Input, manual: boolean) {
   const saved = persist(session, input, manual);
   const { seq, noteId } = session;
   const id = (await saved)!;
   const db = await local;
-  if (sending) await sending;
+  if (sendQueued.pending()) await sendQueued();
   if ((await db.getKey("outbox", id)) !== undefined) {
     await flush();
     const remaining = await db.get("outbox", id);
@@ -52,13 +51,7 @@ export function flush(sync?: SyncWindow) {
   return sync ? queuedOperations(sync).then(sendQueued) : sendQueued();
 }
 
-function sendQueued(entries?: QueueEntry[]) {
-  if (sending) return sending;
-  sending = sendAll(entries).finally(() => {
-    sending = undefined;
-  });
-  return sending;
-}
+const sendQueued = singleFlight(sendAll);
 
 async function sendAll(ordered?: QueueEntry[]) {
   const entries = ordered ?? (await queuedOperations());

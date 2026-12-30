@@ -737,6 +737,29 @@ it("shares simultaneous session initialization", async () => {
   expect(calls.filter((c) => c.path === "/bootstrap")).toHaveLength(1);
 });
 
+it.each(["connect", "loadServer", "synchronize", "flush"] as const)(
+  "shares the same %s promise only for overlapping calls",
+  async (method) => {
+    const start = server[method];
+    if (method !== "flush") {
+      offline = true;
+      const disconnected = start();
+      expect(start()).toBe(disconnected);
+      if (method === "loadServer") {
+        await expect(disconnected).resolves.toMatchObject({ notes: [{ id: note.id }] });
+        expect(server.connection.online).toBe(false);
+      } else await expect(disconnected).rejects.toThrow();
+      offline = false;
+    }
+    const first = start();
+    expect(start()).toBe(first);
+    await first;
+    const next = start();
+    expect(next).not.toBe(first);
+    await next;
+  },
+);
+
 it("recovers a newly loaded page even with a saved unchanged sync cursor", async () => {
   await server.synchronize();
   changed = false;

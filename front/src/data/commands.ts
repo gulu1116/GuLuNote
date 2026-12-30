@@ -14,7 +14,6 @@ import {
   hydrated,
   loadServer,
   readBackNote,
-  refreshing,
   settings,
 } from "./server";
 import { api, boot, connect, connection, write } from "./session";
@@ -287,7 +286,7 @@ export function executeServer(c: Command): Promise<LibraryData> {
 async function applyServer(
   c: Exclude<Command, { type: "note.create" | "note.content" }>,
 ) {
-  if (refreshing) await refreshing;
+  if (loadServer.pending()) await loadServer();
   if (!boot) await connect();
   const id = "id" in c ? c.id : "";
 
@@ -474,7 +473,7 @@ async function applyServer(
           ? () => checkUndoCache(c).catch(() => {})
           : undefined,
       );
-      if (refreshing) await refreshing;
+      if (loadServer.pending()) await loadServer();
       if (c.type === "task.create") aliases.set(c.task.id, row.id);
       if (!sameScope(scope, boot))
         throw Error("知识库已变化，请先核对原库回执。");

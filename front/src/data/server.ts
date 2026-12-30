@@ -1,3 +1,4 @@
+import { singleFlight } from "../lib/single-flight";
 import { indexById } from "../lib/group-by";
 import { flush, pending } from "./outbox";
 import {
@@ -56,7 +57,6 @@ export let settings: Record<string, { revision: string }> = {};
 // A different document can commit its cursor without updating this module.
 let applied: { library: string; epoch: string; cursor: string } | undefined;
 let listingGeneration = 0;
-export let refreshing: Promise<LibraryData> | undefined;
 async function all(path: string) {
   let rows: any[] = [];
   let cursor = "";
@@ -84,26 +84,22 @@ function restoreLibrary(cached: { data: LibraryData; epoch: string; cursor?: str
   return state;
 }
 
-export function loadServer(): Promise<LibraryData> {
-  if (!refreshing)
-    refreshing = fetchServer()
-      // 后台同步可能在全量读取期间推进水位。与 synchronize 一样按新水位重读一次，
-      // 已成功的操作不再被误报为失败；再次冲突时仍如实报告。
-      .catch((error) => {
-        if (error instanceof SnapshotChanged) return fetchServer();
-        throw error;
-      })
-      .catch(async (error) => {
-        // A connection can fail after bootstrap too. Only reuse this library's cache.
-        const cached = isNetworkError(error) ? await migrateCache() : undefined;
-        if (!cached || cached.epoch !== boot?.library_epoch) throw error;
-        return restoreLibrary(cached);
-      })
-      .finally(() => {
-        refreshing = undefined;
-      });
-  return refreshing;
+// 同步或全量加载期间，其他窗口可能先推进水位。仅按新水位重读一次。
+function retrySnapshot<T>(read: () => Promise<T>) {
+  return read().catch((error) => {
+    if (!(error instanceof SnapshotChanged)) throw error;
+    return read();
+  });
 }
+
+export const loadServer = singleFlight(() =>
+  retrySnapshot(fetchServer).catch(async (error) => {
+    // A connection can fail after bootstrap too. Only reuse this library's cache.
+    const cached = isNetworkError(error) ? await migrateCache() : undefined;
+    if (!cached || cached.epoch !== boot?.library_epoch) throw error;
+    return restoreLibrary(cached);
+  }),
+);
 async function fetchServer(): Promise<LibraryData> {
   const cached = await migrateCache();
   try {
@@ -394,7 +390,7 @@ export async function refreshNotes(
   const epoch = boot.library_epoch;
   const library = boot.library_id;
   let expected = window?.prior ?? (await sharedCursor(epoch));
-  if (!window && !synchronizing && applied?.cursor !== expected) {
+  if (!window && !synchronize.pending() && applied?.cursor !== expected) {
     await synchronize();
     expected = await sharedCursor(epoch);
     if (
@@ -540,7 +536,7 @@ export async function readBackNote(
     if (action === "edit") {
       // 已收到写入回执。只在同步先提交时重读一次，不重新派发命令或启动发送队列。
       if (!(error instanceof CursorAdvanced)) throw error;
-      if (synchronizing) await synchronizing;
+      if (synchronize.pending()) await synchronize();
       checkScope(boot, scope);
     } else {
       if (!(error instanceof SnapshotChanged)) throw error;
@@ -555,7 +551,7 @@ export async function ensureServerNote(
   id: string,
   force = false,
 ): Promise<LibraryData> {
-  if (refreshing) await refreshing;
+  if (loadServer.pending()) await loadServer();
   const note = state?.notes.find((n) => n.id === id);
   if (!note && !state?.listingGeneration) throw Error("这篇笔记不存在或已删除");
   hydrated.delete(id);
@@ -622,7 +618,7 @@ export async function pinOfflineFolder(
   const claim = await updateOfflinePin(pin, "pin");
   try {
     // An earlier listing may already have read the old pin set.
-    if (refreshing) await refreshing;
+    if (loadServer.pending()) await loadServer();
     const data = await loadServer();
     if (!connection.online) throw Error("缓存尚未完成，连接已中断。请联网后重试。");
     if (claim) await updateOfflinePin(pin, { claim, success: true });
@@ -638,27 +634,13 @@ export async function unpinOfflineFolder(
 ) {
   await updateOfflinePin({ section, folderId }, "unpin");
 }
-let synchronizing:
-  | Promise<{ data?: LibraryData; pending: number; message: string }>
-  | undefined;
-export function synchronize() {
-  if (synchronizing) return synchronizing;
-  synchronizing = synchronizeOnce()
-    .catch((error) => {
-      if (!(error instanceof SnapshotChanged)) throw error;
-      return synchronizeOnce();
-    })
-    .finally(() => {
-      synchronizing = undefined;
-    });
-  return synchronizing;
-}
+export const synchronize = singleFlight(() => retrySnapshot(synchronizeOnce));
 async function synchronizeOnce() {
   await connect();
   const epoch = boot.library_epoch;
   const db = await local;
   const library = boot.library_id;
-  if (!state || refreshing) await loadServer();
+  if (!state || loadServer.pending()) await loadServer();
   if (!applied || applied.library !== library || applied.epoch !== epoch)
     await loadServer();
   if (

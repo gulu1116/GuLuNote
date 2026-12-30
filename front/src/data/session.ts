@@ -1,3 +1,4 @@
+import { singleFlight } from "../lib/single-flight";
 import type { Authorization } from "./operations";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { local } from "./note-cache";
@@ -94,20 +95,13 @@ export function restoreSession(saved: any) {
   boot = saved;
 }
 
-let connecting: Promise<any> | undefined;
-export function connect(): Promise<any> {
-  if (!connecting)
-    connecting = (async () => {
-      boot = await api("/bootstrap");
-      if (!connection.online) connection.notice = "";
-      connection.online = true;
-      await (await local).put("state", boot, "bootstrap");
-      return boot;
-    })().finally(() => {
-      connecting = undefined;
-    });
-  return connecting;
-}
+export const connect = singleFlight(async () => {
+  boot = await api("/bootstrap");
+  if (!connection.online) connection.notice = "";
+  connection.online = true;
+  await (await local).put("state", boot, "bootstrap");
+  return boot;
+});
 export async function write(
   path: string,
   data: object = {},
