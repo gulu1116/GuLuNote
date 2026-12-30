@@ -132,6 +132,7 @@ function coversWindow(
 }
 
 export class SnapshotChanged extends Error {}
+export class CursorAdvanced extends SnapshotChanged {}
 export async function sharedCursor(epoch: string) {
   const saved = await (await local).get("state", "sync_cursor");
   return saved?.epoch === epoch ? String(saved.cursor) : "";
@@ -181,7 +182,7 @@ export async function rememberBodies(
     const old = await store.get("sync_cursor");
     const cursor = old?.epoch === epoch ? old.cursor : "";
     if (snapshot?.prior !== undefined && cursor !== snapshot.prior)
-      throw new SnapshotChanged("其他页面已推进同步，请重新读取");
+      throw new CursorAdvanced("其他页面已推进同步，请重新读取");
     const cached = snapshot && (await store.get("cache"));
     const previous: LibraryData | undefined =
       cached?.epoch === epoch ? cached.data : undefined;

@@ -4025,6 +4025,171 @@ it.each([
   },
 );
 
+function raceReadBack(write: (path: string, options: RequestInit) => Response | undefined) {
+  const base = fetch;
+  let readingSync = false;
+  let reads = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    const result = write(url, options);
+    if (result) return result;
+    if (!readingSync && url.endsWith("note_ids=" + note.id) && ++reads === 1) {
+      readingSync = true;
+      await server.synchronize();
+      readingSync = false;
+    }
+    return base(url, options);
+  });
+  return () => {
+    expect(reads).toBe(2);
+    expect(calls.filter((r) => r.path === "/sync/changes")).toHaveLength(1);
+  };
+}
+
+it.each(["pin", "metadata", "undo", "restore", "content"])(
+  "reads back a committed %s once more if a sync wins the cache transaction",
+  async (action) => {
+    const original = (await server.loadServer()).notes[0];
+    const id = original.id;
+    let writes = 0;
+    const part = action === "undo" ? "structure/undo" : action;
+    const verify = raceReadBack((url) => {
+      if (!url.endsWith("/notes/" + id + "/" + part)) return;
+      writes++;
+      if (action === "content") return;
+      note.revision = "2";
+      note.is_pinned = true;
+      return Response.json({ data: { id, library_epoch: epoch } });
+    });
+    function commit() {
+      if (action === "undo")
+        return server.undoStructure(original, "1", {
+          event_id: "event",
+          field: "is_pinned",
+          before: true,
+          after: false,
+          time: "",
+          source: "user",
+          available: true,
+        });
+      if (action === "content")
+        return server.executeServer({
+          type: "note.content",
+          session: openEditor(original),
+          id,
+          title: original.title,
+          body: "写入已完成",
+          manual: true,
+        });
+      if (action === "restore")
+        return server.executeServer({
+          type: "history.restore", original, id, versionId: "v1", token: "ok",
+        });
+      return server.executeServer({
+        type: "note.meta",
+        original,
+        id,
+        patch: action === "pin" ? { pinned: true } : { remark: "核对" },
+      });
+    }
+
+    const data = await commit();
+    expect(writes).toBe(1);
+    verify();
+    expect(data.notes[0].revision).toBe("2");
+    if (action === "content") expect(data.notes[0].body).toBe("写入已完成");
+    else expect(data.notes[0].pinned).toBe(true);
+  },
+);
+
+it("keeps the uploaded asset ID when a sync races the final read", async () => {
+  const file = new File(["image"], "test.png", { type: "image/png" });
+  const { checksum } = await import("../src/data/upload-anchor");
+  const hash = await checksum(file);
+  let uploads = 0;
+  const verify = raceReadBack((url) => {
+    if (url.endsWith("/uploads")) {
+      uploads++;
+      return Response.json({ data: { upload_id: "upload" } });
+    }
+    if (url.includes("/uploads/upload?"))
+      return Response.json({
+        data: {
+          state: "finalized",
+          note_id: note.id,
+          received_bytes: file.size,
+          asset_id: "original",
+          sha256: hash,
+        },
+      });
+  });
+  const data = await server.uploadServer(note.id, file, epoch);
+  expect(data.uploadedAssetId).toBe("original");
+  expect(uploads).toBe(1);
+  verify();
+});
+
+it.each(["second", "library", "permission", "newer"] as const)(
+  "limits a committed pin read-back after a %s conflict",
+  async (mode) => {
+    const { local } = await import("../src/data/note-cache");
+    const db = await local;
+    const original = (await server.loadServer()).notes[0];
+    const base = fetch;
+    let nested = false;
+    let reads = 0;
+    let writes = 0;
+    let renewed = false;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith("/pin")) {
+        writes++;
+        note.is_pinned = true;
+        note.revision = "2";
+        return Response.json({ data: { id: note.id, library_epoch: epoch } });
+      }
+      const response = await base(url, options);
+      if (renewed && url.endsWith("/bootstrap")) {
+        const { data } = await response.json();
+        return Response.json({ data: { ...data, authorization_version: "2" } });
+      }
+      if (nested || !url.endsWith("note_ids=" + note.id)) return response;
+      reads++;
+      if (mode === "newer") {
+        await db.put("state", { [note.id]: { revision: "3" } }, "body_index:" + epoch);
+      } else if (reads === 1) {
+        nested = true;
+        await server.synchronize();
+        nested = false;
+        if (mode === "library") epoch = "epoch-b";
+        renewed = mode === "permission";
+      } else {
+        await db.put("state", { epoch, cursor: "later" }, "sync_cursor");
+      }
+      return response;
+    });
+
+    const messages = {
+      second: "其他页面已推进同步",
+      library: "知识库已切换",
+      permission: "原读取已隔离",
+      newer: "本机已有较新版本",
+    };
+    await expect(
+      server.executeServer({
+        type: "note.meta",
+        id: note.id,
+        original,
+        patch: { pinned: true },
+      }),
+    ).rejects.toThrow(messages[mode]);
+    expect(writes).toBe(1);
+    expect(reads).toBe(mode === "second" ? 2 : 1);
+    if (mode === "second")
+      expect(await db.get("state", "sync_cursor")).toEqual({ epoch, cursor: "later" });
+    if (mode === "newer")
+      expect((await db.get("state", "body_index:" + epoch))[note.id].revision).toBe("3");
+  },
+);
+
 it("re-reads a created note without posting twice when sync commits during the read", async () => {
   const original = fetch;
   const input = (await server.loadServer()).notes[0];

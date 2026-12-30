@@ -1,5 +1,5 @@
 import { api, boot, connect, write } from "./session";
-import { refreshNotes } from "./server";
+import { readBackNote } from "./server";
 import { submit } from "./requests";
 import { checkScope, editGrant } from "./operations";
 import { local, deviceId } from "./note-cache";
@@ -134,7 +134,7 @@ export async function uploadServer(
         });
   if (!result.asset_id) throw Error("原件尚未确认");
   return {
-    ...(await refreshNotes([noteId])),
+    ...(await readBackNote(noteId, "edit")),
     uploadedAssetId: result.asset_id as string,
   };
 }

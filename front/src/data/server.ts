@@ -31,6 +31,7 @@ import {
   migrateCache,
   rememberBodies,
   SnapshotChanged,
+  CursorAdvanced,
   sharedCursor,
   invalidateCursor,
   groupBodies,
@@ -524,13 +525,25 @@ export async function refreshNotes(
 }
 
 // 后台同步可能在读回时推进缓存。只重读同一篇笔记，不重放创建请求。
-export async function readBackNote(id: string, creation?: Origin) {
+export async function readBackNote(
+  id: string,
+  action: "edit" | "open" | { creation: Origin },
+) {
+  const creation = typeof action === "object" ? action.creation : undefined;
+  const scope = boot;
   try {
     return await refreshNotes([id], undefined, creation);
   } catch (error) {
-    if (!(error instanceof SnapshotChanged)) throw error;
-    await synchronize();
-    if (creation) checkScope(boot, creation);
+    if (action === "edit") {
+      // 已收到写入回执。只在同步先提交时重读一次，不重新派发命令或启动发送队列。
+      if (!(error instanceof CursorAdvanced)) throw error;
+      if (synchronizing) await synchronizing;
+      checkScope(boot, scope);
+    } else {
+      if (!(error instanceof SnapshotChanged)) throw error;
+      await synchronize();
+      if (creation) checkScope(boot, creation);
+    }
     return refreshNotes([id], undefined, creation);
   }
 }
@@ -557,7 +570,7 @@ export async function ensureServerNote(
   }
   if (!force && note && note.bodyLoaded !== false && note.origin) return state;
   try {
-    const result = await readBackNote(id);
+    const result = await readBackNote(id, "open");
     if (!result.notes.some((n) => n.id === id && n.bodyLoaded !== false))
       throw Error("正文当前无法读取，请刷新目录核对");
     return result;

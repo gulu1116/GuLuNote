@@ -13,7 +13,6 @@ import {
   hydrated,
   loadServer,
   readBackNote,
-  refreshNotes,
   refreshing,
   settings,
 } from "./server";
@@ -233,7 +232,7 @@ export function createOnce(note: Note) {
       }
       const id: string = proof.created_id;
       try {
-        const data = await readBackNote(id, proof);
+        const data = await readBackNote(id, { creation: proof });
         checkScope(boot, proof);
         checkScope(boot, originalNote(data.notes.find((n) => n.id === id)));
         hydrated.add(id);
@@ -278,7 +277,7 @@ export function executeServer(c: Command): Promise<LibraryData> {
     if (!c.session || c.id !== c.session.noteId)
       return Promise.reject(Error("缺少原编辑会话，输入已隔离"));
     return saveContent(c.session, { title: c.title, body: c.body }, c.manual)
-      .then((id) => refreshNotes([id]));
+      .then((id) => readBackNote(id, "edit"));
   }
   const operation = commands.catch(() => {}).then(() => applyServer(c));
   commands = operation;
@@ -295,7 +294,7 @@ async function applyServer(
     case "note.rename":
     case "note.meta":
       await property(c);
-      return refreshNotes([id]);
+      return readBackNote(id, "edit");
     case "folder.save": {
       const f = c.folder;
       const old = folderHeads.get(f.id);
@@ -417,7 +416,7 @@ async function applyServer(
     }
     case "history.restore":
       await restoreVersion(id, c.original, c.versionId, c);
-      return refreshNotes([id]);
+      return readBackNote(id, "edit");
     case "asset.delete": {
       const a = state.assets.find((a) => a.id === id)!;
       const n = c.note;
@@ -617,5 +616,5 @@ export async function undoStructure(
     event_id: item.event_id,
     field: item.field,
   });
-  return refreshNotes([note.id]);
+  return readBackNote(note.id, "edit");
 }
