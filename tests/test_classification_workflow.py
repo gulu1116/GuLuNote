@@ -187,6 +187,28 @@ def test_manual_path_requires_current_snapshot_and_max_three_new_levels(client, 
         assert not list(c.execute(select(folders).where(folders.c.name == "a")))
 
 
+@pytest.mark.parametrize("current", [True, False])
+def test_draft_neither_reads_nor_overwrites_another_library(client, db, monkeypatch, current):
+    from app.modules.ai.schema import organization_drafts as drafts
+
+    _, _, request = analysis(client, db, monkeypatch)
+    rid = request["id"]
+    path = f"/api/v1/ai/analyses/{rid}/selection"
+    original = dict(id=rid, library_id=uid(), epoch=client.epoch if current else uid(),
+                    selection_json={"tags": ["另一资料库"]}, revision=3)
+    with db.engine.begin() as conn:
+        conn.execute(drafts.insert().values(**original))
+    read = client.get(path)
+    write = client.put(path, json=dict(operation_id=uid(), library_epoch=client.epoch,
+                                      expected_revision="3" if current else "0", selection={}))
+    with db.engine.connect() as conn:
+        after = conn.execute(select(drafts).where(drafts.c.id == rid)).mappings().one()
+    assert after == original
+    for response in (read, write):
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
 def test_drafts_survive_reload_and_reject_concurrent_overwrite(client, db, monkeypatch):
     roots, n, r = analysis(client, db, monkeypatch)
     endpoint = f"/ai/analyses/{r['id']}/selection"

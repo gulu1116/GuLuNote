@@ -60,17 +60,18 @@ def register(app):
             404,
         )
 
+    def draft_row(conn, lib, id):
+        row = conn.execute(select(drafts).where(drafts.c.id == id)).mappings().first()
+        require(not row or row["library_id"] == lib["id"], "NOT_FOUND", "分析不存在", 404)
+        return row
+
     @app.get("/api/v1/ai/analyses/{id}/selection")
     def draft(id: str, request: Request):
         with db.read_library() as (conn, lib):
             owned(conn, lib, id)
-            row = (
-                conn.execute(
-                    select(drafts).where(drafts.c.id == id, drafts.c.epoch == lib["epoch"])
-                )
-                .mappings()
-                .first()
-            )
+            row = draft_row(conn, lib, id)
+            if row and row["epoch"] != lib["epoch"]:
+                row = None
             return response(
                 request,
                 {
@@ -96,7 +97,7 @@ def register(app):
                 "选择格式不正确",
                 422,
             )
-            row = tx.conn.execute(select(drafts).where(drafts.c.id == id)).mappings().first()
+            row = draft_row(tx.conn, tx.library, id)
             revision = row["revision"] if row and row["epoch"] == tx.epoch else 0
             require(
                 revision == int(cmd.expected_revision),
