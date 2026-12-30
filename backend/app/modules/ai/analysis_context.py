@@ -9,6 +9,7 @@ import json
 import re
 from sqlalchemy import select
 from app.core.errors import require, Problem
+from app.core.types import canonical
 from app.modules.catalog.schema import folders, sections
 from app.modules.notes.document_parser import parser
 from app.modules.notes.schema import notes
@@ -168,10 +169,13 @@ def finalize_analysis(result, evidence, folders):
 class AnalysisParts:
     """One reviewed split, shared by the wire preview and the generation pass."""
 
-    def __init__(self, messages, max_parts=MAX_PARTS, split=split_document):
-        self.prefix = messages[:-1]
-        self.payload = json.loads(messages[-1]["content"])
-        self.parts, self.covered = split(self.payload["evidence"][0]["excerpt"], max_parts)
+    def __init__(self, prefix, data, max_parts=MAX_PARTS, split=split_document):
+        self.prefix = prefix
+        (source,) = data["evidence"]
+        # Preserve sorted key order in the signed body without serializing the whole document.
+        self.payload = json.loads(canonical({**data, "evidence": [{**source, "excerpt": ""}]}))
+        self.payload["evidence"][0]["excerpt"] = source["excerpt"]
+        self.parts, self.covered = split(source["excerpt"], max_parts)
 
     def part(self, index):
         evidence = [{**self.payload["evidence"][0], "excerpt": self.parts[index]}]

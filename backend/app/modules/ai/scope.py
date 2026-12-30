@@ -1,6 +1,7 @@
 """One local materialization for preview, first submission and dispatch checks."""
 from hashlib import sha256
 import hmac
+import json
 import time
 from typing import NamedTuple
 from uuid import UUID, uuid5
@@ -48,7 +49,8 @@ def _member_rows(ids, members, selected):
 
 def describe(tx, prepared, feature_version, directories=None, *, split=split_document):
     r, payload, p, evidence, members = prepared
-    messages, folders, turns, skipped = preparation.context(tx, prepared, directories)
+    prefix, data, turns, skipped = preparation.context(tx, prepared, directories)
+    folders = data.get("folders", [])
     enhanced = payload["provider_snapshot"]["agent_mode"]
 
     def preview(history, step):
@@ -58,12 +60,12 @@ def describe(tx, prepared, feature_version, directories=None, *, split=split_doc
 
     covered = None
     if r["kind"] == "analysis":
-        prompt = AnalysisParts(messages, 4 if payload.get("rule_id") else MAX_PARTS, split)
+        prompt = AnalysisParts(prefix, data, 4 if payload.get("rule_id") else MAX_PARTS, split)
         covered = prompt.covered
         payloads = [preview(prompt.part(i)[0], 2 * i) for i in range(len(prompt.parts))]
     elif evidence or (enhanced and not r["scope_json"].get("include_global")) or payload["workflow"] == "collection":
-        prompt = messages
-        payloads = [preview(messages, 0)]
+        prompt = [*prefix, {"role": "user", "content": json.dumps(data, ensure_ascii=False, sort_keys=True)}]
+        payloads = [preview(prompt, 0)]
     else:
         prompt, payloads = None, []
     selected = {e["note_id"] for e in evidence if e["source_kind"] == "note"}
@@ -74,7 +76,7 @@ def describe(tx, prepared, feature_version, directories=None, *, split=split_doc
         question=r["question"], scope=r["scope_json"], scope_label=payload["scope_label"],
         target=payload["target"], selection=payload["selection"], collection=payload["collection"],
         sources=[dict(e, source_revision=str(e["source_revision"])) for e in evidence],
-        context=payload["context_summary"], history_ids=turns, history=messages[1:-1],
+        context=payload["context_summary"], history_ids=turns, history=prefix[1:],
         folders=folders, tree_revision=str(tx.head["tree_revision"]), covered_characters=covered,
         limits=dict(history_turns=3, question_characters=4000, answer_characters=6000,
                     sources=global_context.SOURCE_LIMIT if r["scope_json"].get("include_global") else sources.SOURCE_LIMIT,

@@ -2,7 +2,6 @@
 
 from typing import NamedTuple
 
-import json
 from sqlalchemy import select
 from app.core.types import now, digest, iso
 from app.infrastructure.schema import id_key
@@ -355,20 +354,11 @@ def context(tx, prepared, directories):
     if r["scope_json"].get("include_global"):
         instructions += global_context.INSTRUCTIONS
     instructions += workflow_generation.INSTRUCTIONS.get(payload.get("workflow"), "")
-    messages = [
-        {"role": "system", "content": instructions},
-        *history,
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "context_summary": payload.get("context_summary", {}),
-                    "question": r["question"],
-                    **({"folders": folder_context} if folder_context else {}),
-                    "evidence": list(model_evidence(ev, payload["provider_snapshot"]["agent_mode"])),
-                },
-                ensure_ascii=False, sort_keys=True,
-            ),
-        },
-    ]
-    return messages, folder_context, turns, excluded
+    prefix = [{"role": "system", "content": instructions}, *history]
+    data = {
+        "context_summary": payload.get("context_summary", {}),
+        "question": r["question"],
+        **({"folders": folder_context} if folder_context else {}),
+        "evidence": list(model_evidence(ev, payload["provider_snapshot"]["agent_mode"])),
+    }
+    return prefix, data, turns, excluded
