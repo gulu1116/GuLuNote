@@ -2,7 +2,7 @@
 from collections import defaultdict
 from itertools import batched
 
-from sqlalchemy import case, func, select, tuple_, update
+from sqlalchemy import bindparam, case, func, select, tuple_, update
 
 from app.core.errors import require
 from app.core.types import now
@@ -17,43 +17,85 @@ from .read import AVAILABLE_TASK, public
 from app.modules.properties import TASK_FIELDS
 
 
-def task_proof(conn, lid, row, sign):
-    available = active_notes(lid, notes.c.id, include_archived=True)
-    query = select(edges.c.note_id, edges.c.is_broken, edges.c.note_id.in_(available)).where(
-        edges.c.task_id == row["id"]
-    ).order_by(edges.c.note_id)
-    links = [list(r) for r in conn.execute(query)]
-    state = dict(public(row), links=links)
-    return {**sign("task", row, state), "note_ids": [r[0] for r in links]}
+_LID = bindparam("lid")
+_PROOF = select(
+    edges.c.note_id, edges.c.is_broken,
+    edges.c.note_id.in_(active_notes(_LID, notes.c.id, include_archived=True)),
+).where(edges.c.task_id == bindparam("tid")).order_by(edges.c.note_id)
 
 
-def projected(conn, lid, condition):
-    blocked = blocked_folders(lid)
-    deleted = select(tombstones.c.entity_id).where(
+def _proof(sign, row, item, links):
+    return {
+        **sign("task", row, {**item, "links": links}),
+        "property_fields": TASK_FIELDS,
+        "note_ids": [link[0] for link in links],
+    }
+
+
+def task_proof(conn, lid, row, sign, linked=None):
+    if linked is None:
+        # Previews, conversions and relinking only need the signed triples.
+        links = [list(r) for r in conn.execute(_PROOF, {"lid": lid, "tid": row["id"]})]
+    else:
+        links, _ = linked[row["id"]]
+    return _proof(sign, row, public(row), links)
+
+
+def deleted_note_ids(lid):
+    return select(tombstones.c.entity_id).where(
         tombstones.c.library_id == lid, tombstones.c.entity_type == "note"
     )
-    query = (
-        select(edges, tasks.c.revision, notes.c.library_id, notes.c.state, notes.c.archived_at,
-               notes.c.folder_id.in_(blocked).label("blocked"),
-               edges.c.note_id.in_(deleted).label("deleted"))
-        .join(tasks, tasks.c.id == edges.c.task_id)
-        .outerjoin(notes, notes.c.id == edges.c.note_id)
-        .where(tasks.c.library_id == lid, condition)
-        .order_by(edges.c.task_id, edges.c.note_id)
-    )
-    for row in conn.execute(query):
-        if row.library_id is None:
-            reason = "deleted" if row.deleted else "missing"
+
+
+_PROJECTION = (
+    select(edges.c.task_id, edges.c.note_id, edges.c.is_broken, tasks.c.revision,
+           notes.c.library_id, notes.c.state, notes.c.archived_at,
+           notes.c.folder_id.in_(blocked_folders(_LID)), edges.c.note_id.in_(deleted_note_ids(_LID)))
+    .join(tasks, tasks.c.id == edges.c.task_id)
+    .outerjoin(notes, notes.c.id == edges.c.note_id)
+    .where(tasks.c.library_id == _LID)
+    .order_by(edges.c.task_id, edges.c.note_id)
+)
+_BY_TASK = _PROJECTION.where(edges.c.task_id.in_(bindparam("ids", expanding=True)))
+_BY_NOTE = _PROJECTION.where(edges.c.note_id.in_(bindparam("ids", expanding=True)))
+
+
+def _projected(conn, lid, query, ids):
+    rows = conn.execute(query, {"lid": lid, "ids": ids})
+    for tid, nid, raw, rev, owner, state, archived, blocked, deleted in rows:
+        if owner is None:
+            reason = "deleted" if deleted else "missing"
+        elif owner != lid or state not in {"active", "trashed", "deleting"}:
+            # Proofs include invalid targets as unavailable. A patch can remove them.
+            reason = "invalid"
+        elif state == "deleting":
+            reason = "deleted"
+        elif state == "trashed" or blocked:
+            reason = "trashed"
         else:
-            require(row.library_id == lid and row.state in {"active", "trashed", "deleting"},
-                    "INVALID_LINK", "Check linked note identity and state")
-            if row.state == "deleting":
-                reason = "deleted"
-            elif row.state == "trashed" or row.blocked:
-                reason = "trashed"
-            else:
-                reason = None
-        yield row, reason
+            reason = None
+        yield tid, nid, raw, rev, reason, bool(archived)
+
+
+def _checked(reason):
+    require(reason != "invalid", "INVALID_LINK", "Check linked note identity and state")
+    return reason
+
+
+def availability(tx, ids):
+    for tid, nid, raw, rev, reason, _ in _projected(tx.conn, tx.lid, _BY_NOTE, ids):
+        yield (tid, nid), (raw, _checked(reason), rev)
+
+
+def linked_notes(conn, lid, ids):
+    """One ordered set per task. Sign the stored flags and expose current availability."""
+    grouped = defaultdict(lambda: ([], []))
+    for tid, nid, raw, _, reason, archived in _projected(conn, lid, _BY_TASK, ids):
+        state, details = grouped[tid]
+        state.append([nid, raw, reason is None])
+        details.append(dict(note_id=nid, is_broken=bool(reason), reason=reason,
+                            archived=not reason and archived))
+    return grouped
 
 
 def signed_rows(db, conn, library, rows):
@@ -64,24 +106,21 @@ def signed_rows(db, conn, library, rows):
     return _describe(conn, library, rows, proof_factory(db, conn, library))
 
 
-def _describe(conn, library, rows, sign):
-    grouped = defaultdict(list)
-    state = defaultdict(list)
+def _describe(conn, library, rows, sign, linked=None):
     ids = [row["id"] for row in rows]
-    for row, reason in projected(conn, library["id"], edges.c.task_id.in_(ids)):
-        grouped[row.task_id].append({
-            "note_id": row.note_id, "is_broken": bool(reason), "reason": reason,
-            "archived": not reason and bool(row.archived_at),
-        })
-        # 与 task_proof 的 [ID, 原值, 实际有效性] 完全一致。
-        state[row.task_id].append([row.note_id, row.is_broken, reason is None])
+    if linked is None:
+        linked = linked_notes(conn, library["id"], ids)
+    for _, details in linked.values():
+        for link in details:
+            _checked(link["reason"])
     scheduled = reminders.rows(conn, library, "task", ids)
     result = []
     for row in rows:
         tid = row["id"]
         item = public(row)
-        item.update(sign("task", row, {**item, "links": state[tid]}))
-        item.update(property_fields=TASK_FIELDS, note_ids=[e["note_id"] for e in grouped[tid]], note_links=grouped[tid])
+        state, details = linked[tid]
+        item.update(_proof(sign, row, item, state))
+        item["note_links"] = details
         item.update(reminders.fields(scheduled[tid]))
         result.append(item)
     return result
@@ -146,8 +185,8 @@ def touch_tasks(tx, stamps):
         ))
 
 
-def signed(tx, row, event_id, removed=()):
-    result = _describe(tx.conn, tx.library, [row], tx.sign)[0]
+def signed(tx, row, event_id, removed=(), *, linked=None):
+    result = _describe(tx.conn, tx.library, [row], tx.sign, linked)[0]
     result["event_id"] = event_id or tx.event_id("task", row)
     result["note_task_counts"] = counts(tx, set(result["note_ids"]).union(removed))
     return result

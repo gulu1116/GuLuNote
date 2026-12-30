@@ -9,7 +9,7 @@ from app.modules.properties import TASK_FIELDS
 from app.modules.reminders import service as reminders
 from .commands import TaskDraft
 from .graph import check_blockers
-from .links import projected, signed, task_proof, update_availability
+from .links import availability, deleted_note_ids, linked_notes, signed, task_proof, update_availability
 from .read import find
 from .schema import tasks, task_links
 from . import dates, schedule
@@ -93,18 +93,20 @@ def create_tasks(tx, drafts, *, checked_notes=()):
 def execute(tx, id, cmd, action):
     """One locked edit proof, including unavailable note links. Sign the result after applying changes."""
     old = find(tx.conn, tx.lid, id)
-    current = task_proof(tx.conn, tx.lid, old, tx.sign)
+    relink = action == "patch" and (cmd.add_note_ids or cmd.remove_note_ids)
+    linked = None if relink else linked_notes(tx.conn, tx.lid, [old["id"]])
+    current = task_proof(tx.conn, tx.lid, old, tx.sign, linked)
     check(cmd, current, cmd.expected_revision)
     if action in ("edit", "patch"):
-        row, event_id = edit(tx, old, cmd, set(current["note_ids"]), patch=action == "patch")
-    elif action == "undo":
+        return edit(tx, old, cmd, set(current["note_ids"]), linked, patch=action == "patch")
+    if action == "undo":
         row, event_id = undo(tx, old, cmd.event_id)
     else:
         row, event_id = transition(tx, old, action, getattr(cmd, "reason", None))
-    return signed(tx, row, event_id, cmd.remove_note_ids if action == "patch" else ())
+    return signed(tx, row, event_id, linked=linked)
 
 
-def edit(tx, old, cmd, existing, *, patch):
+def edit(tx, old, cmd, existing, linked, *, patch):
     require(not old["trashed_at"] and not old["cancelled_at"], "REVISION_CONFLICT", "Inactive task")
     if patch:
         add, remove = set(cmd.add_note_ids), set(cmd.remove_note_ids)
@@ -134,8 +136,9 @@ def edit(tx, old, cmd, existing, *, patch):
     require(merged["priority"] and merged["task_type"], "INVALID_INPUT", "Choose task type", 422)
     if merged["task_type"] != old["task_type"] or clock.timezone != tx.library["timezone"]:
         dates.validate(merged, tx.library["timezone"])
-    return apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a,
-                 rules=fields.reminders, reminder_ids=fields.reminder_ids)
+    row, event_id = apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a,
+                          rules=fields.reminders, reminder_ids=fields.reminder_ids)
+    return signed(tx, row, event_id, remove, linked=None if add or remove else linked)
 
 
 def _revise(tx, old, fields, stamp):
@@ -248,23 +251,20 @@ def set_note_availability(tx, note_ids, available):
         require(ids <= tx.task_note_batch, "INVALID_LINK", "Missing batch members")
         yield
         return
-    condition = task_links.c.note_id.in_(ids)
-    before = {(row.task_id, row.note_id): reason
-              for row, reason in projected(tx.conn, tx.lid, condition)}
+    before = {key: reason for key, (_, reason, _) in availability(tx, ids)}
     tx.task_note_batch = ids
     try:
         yield
     finally:
         del tx.task_note_batch
-    after = {(row.task_id, row.note_id): (row.is_broken, reason, row.revision)
-             for row, reason in projected(tx.conn, tx.lid, condition)}
+    after = dict(availability(tx, ids))
     require(after.keys() <= before.keys(), "INVALID_LINK", "Unexpected new links")
     update_availability(tx, before, after, available)
 
 
 def note_deleted(tx, ids):
     # 旧入口按单篇通知，只有确认过永久删除的对象可以重复通知。
-    from app.infrastructure.schema import changes, tombstones
+    from app.infrastructure.schema import changes
 
     unchecked = ({ids} if isinstance(ids, str) else set(ids)) - getattr(tx, "task_note_batch", set())
     if not unchecked:
@@ -272,11 +272,10 @@ def note_deleted(tx, ids):
     confirmed = select(changes.c.entity_id).where(
         changes.c.library_id == tx.lid, changes.c.entity_type == "note",
         changes.c.action == "delete", changes.c.revision == 0)
-    cleaned = select(tombstones.c.entity_id).where(
-        tombstones.c.library_id == tx.lid, tombstones.c.entity_type == "note")
     linked = tx.conn.scalar(
         select(task_links.c.task_id).join(tasks, tasks.c.id == task_links.c.task_id)
         .where(tasks.c.library_id == tx.lid, task_links.c.note_id.in_(unchecked),
-               task_links.c.note_id.not_in(confirmed), task_links.c.note_id.not_in(cleaned)).limit(1)
+               task_links.c.note_id.not_in(confirmed),
+               task_links.c.note_id.not_in(deleted_note_ids(tx.lid))).limit(1)
     )
     require(not linked, "UPGRADE_REQUIRED", "请使用支持批量关联更新的删除入口", 409)

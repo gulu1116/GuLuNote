@@ -42,6 +42,34 @@ def test_task_edit_keeps_unavailable_links_until_explicit_removal(client, sql_ca
                    for q in sql_calls)
 
 
+def test_task_edit_can_repair_an_invalid_link_without_trusting_it(client, db):
+    from api_client import command, data
+    from app.modules.notes.schema import notes
+
+    bad, keep = [data(post(client, "/notes", title=x))["id"] for x in ("异常", "保留")]
+    first = data(post(client, "/tasks", title="关联", note_ids=[bad, keep]))
+    path = "/api/v1/tasks/" + first["id"]
+    assert recycle(client, "note", bad, "1").is_success
+    old = data(client.get(path))
+    with db.engine.begin() as conn:
+        conn.execute(notes.update().where(notes.c.id == bad).values(library_id=uid()))
+
+    before = snapshot(db)
+    for fields, code in (
+        (dict(expected_revision="999"), "REVISION_CONFLICT"),
+        (dict(edit_token=first["edit_token"]), "EDIT_TOKEN_INVALID"),
+        (dict(note_ids=[keep]), "REVISION_CONFLICT"),
+        ({}, "INVALID_LINK"),
+    ):
+        request = {**command(old, title="不能写入"), **fields}
+        response = client.put(path, json=request)
+        assert response.status_code == 409 and response.json()["error"]["code"] == code
+        assert snapshot(db) == before
+    fixed = data(client.patch(path, json=command(old, fields={}, remove_note_ids=[bad])))
+    assert fixed["note_ids"] == [keep] and fixed["note_task_counts"] == {keep: 1, bad: 0}
+    assert data(client.get(path))["edit_token"] == fixed["edit_token"]
+
+
 def test_task_receipts_equal_signed_readback_and_keep_event_identity(client, db, sql_calls):
     from api_client import command
 
@@ -52,6 +80,8 @@ def test_task_receipts_equal_signed_readback_and_keep_event_identity(client, db,
     reads = []
 
     def check(item, *, changed=True):
+        assert sum("FROM task_note_links" in q and "task_note_links.is_broken" in q
+                   for q in sql_calls) == 1
         reads.append((
             sum(q.startswith("SELECT tasks.") and "tasks.description" in q for q in sql_calls),
             sum(q.startswith("SELECT business_events.id ") for q in sql_calls),
