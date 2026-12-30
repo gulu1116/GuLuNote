@@ -1,28 +1,23 @@
 from app import __version__
 import hashlib
 import hmac
-import logging
 import secrets
 import time
 import os
 from contextlib import asynccontextmanager
-from logging.handlers import RotatingFileHandler
-from urllib.parse import urlparse
 from importlib import import_module
 from app.modules import MODULES, features
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from sqlalchemy import case, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from app.boundary import install_boundary
 from app.core.config import Config
-from app.core.errors import Problem, require
-from app.core.types import Empty, uid, iso
+from app.core.errors import require
+from app.core.types import Empty, iso
 from app.infrastructure.db import Database
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.schema import jobs, heads
-from app.infrastructure.uow import access, locked_library
+from app.infrastructure.uow import locked_library
 from app.http import response, valid_session, write_command
 from app.operations import lookup
 from app.worker import queue
@@ -55,189 +50,7 @@ def _build_app(db, management, lan):
     app = FastAPI(title="GuLuNote", version=__version__, lifespan=_lifespan)
     app.state.db = db
     app.state.management = management
-    logger = logging.getLogger("gulunote")
-    if not logger.handlers:
-        handler = RotatingFileHandler(
-            config.root / "logs/app.log", maxBytes=10 * 1024 * 1024, backupCount=5
-        )
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-
-    @app.middleware("http")
-    async def boundary(request, call_next):
-        request.state.request_id = uid()
-        started = time.monotonic()
-        try:
-            try:
-                host = urlparse("http://" + request.headers.get("host", "")).hostname
-            except ValueError:
-                host = None
-            from app.platform.lan import private_address
-
-            allowed_host = private_address(host) if lan else host in config.hosts
-            require(allowed_host, "INVALID_HOST", "访问地址不在允许列表中", 403)
-            origin = request.headers.get("origin")
-            allowed_origin = (
-                origin == "http://" + request.headers.get("host", "")
-                if lan
-                else origin in config.origins
-            )
-            require(not origin or allowed_origin, "INVALID_ORIGIN", "请求来源不受信任", 403)
-            if request.url.path.startswith("/api/v1/") and request.url.path not in {
-                "/api/v1/bootstrap",
-                "/api/v1/health/live",
-                "/api/v1/runtime/status",
-                "/api/v1/runtime/access",
-            }:
-                db.gate.check()
-            path = request.url.path.removeprefix("/api/v1")
-            scope = (
-                lan_scope.current(config.root, ready_probe=path == "/health/ready") if lan else None
-            )
-            writing = request.method in {"POST", "PUT", "PATCH", "DELETE"}
-            if writing or path.startswith("/operations/"):
-                local = path.startswith(
-                    (
-                        "/settings/",
-                        "/providers",
-                        "/runtime/",
-                        "/deletions",
-                        "/deletion-previews",
-                        "/trash/previews",
-                        "/ai/organization/rules",
-                        "/ai/classification/preferences",
-                        "/backup",
-                        "/restore",
-                        "/migration",
-                    )
-                )
-                require(not local or management, "LOCAL_ONLY", "Use the management endpoint", 403)
-                lib = db.current_library()
-                cookie = request.cookies.get("gulunote_session", "")
-                require(
-                    valid_session(
-                        cookie,
-                        lan_scope.scoped(session_secret(config.root), scope),
-                        lib,
-                        management,
-                    ),
-                    "CSRF_FAILED",
-                    "Reconnect to the library",
-                    403,
-                )
-
-            if writing:
-                require(
-                    request.headers.get("sec-fetch-site") not in {"cross-site"},
-                    "INVALID_ORIGIN",
-                    "不允许跨站提交",
-                    403,
-                )
-                token = request.headers.get("x-csrf-token", "")
-                cookie = request.cookies.get("gulunote_session", "")
-                require(
-                    token and hmac.compare_digest(token, cookie),
-                    "CSRF_FAILED",
-                    "会话已过期，请重新连接",
-                    403,
-                )
-                binary = request.url.path.endswith("/body")
-                expected = "application/octet-stream" if binary else "application/json"
-                require(
-                    request.headers.get("content-type", "").split(";")[0] == expected,
-                    "INVALID_CONTENT_TYPE",
-                    "请求格式不正确",
-                    415,
-                )
-            if writing or path.startswith("/operations/"):
-                binding = access.set(
-                    (lib["id"], lib["epoch"], management, request.method + " " + path, local)
-                )
-            version = features.requested_version.set(request.headers.get("X-Feature-Version"))
-            context = lan_scope.opening.set(scope)
-            try:
-                result = await call_next(request)
-            finally:
-                features.requested_version.reset(version)
-                lan_scope.opening.reset(context)
-                if writing or path.startswith("/operations/"):
-                    access.reset(binding)
-        except Problem as e:
-            result = JSONResponse(
-                {"error": e.body(), "meta": {"request_id": request.state.request_id}},
-                status_code=e.status,
-            )
-        logger.info(
-            '{"request_id":"%s","method":"%s","status":%d,"duration_ms":%.1f}',
-            request.state.request_id,
-            request.method,
-            result.status_code,
-            (time.monotonic() - started) * 1000,
-        )
-        result.headers["X-Request-ID"] = request.state.request_id
-        result.headers["X-Content-Type-Options"] = "nosniff"
-        return result
-
-    @app.exception_handler(Problem)
-    async def problem_handler(request, exc):
-        return JSONResponse(
-            {"error": exc.body(), "meta": {"request_id": request.state.request_id}},
-            status_code=exc.status,
-        )
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_handler(request, exc):
-        fields = [".".join(map(str, e["loc"])) for e in exc.errors()]
-        return JSONResponse(
-            {
-                "error": {
-                    "code": "INVALID_INPUT",
-                    "message": "输入字段不符合要求",
-                    "retryable": False,
-                    "details": {"fields": fields},
-                },
-                "meta": {"request_id": request.state.request_id},
-            },
-            status_code=422,
-        )
-
-    @app.exception_handler(SQLAlchemyError)
-    async def database_handler(request, exc):
-        return JSONResponse(
-            {
-                "error": {
-                    "code": "SERVICE_UNAVAILABLE",
-                    "message": "数据库暂不可用，请保留草稿后重试",
-                    "retryable": True,
-                    "details": {},
-                },
-                "meta": {"request_id": request.state.request_id},
-            },
-            status_code=503,
-        )
-
-    @app.exception_handler(OSError)
-    async def storage_error(request: Request, exc: OSError):
-        import errno
-
-        full = exc.errno in {errno.ENOSPC, errno.EDQUOT}
-        logger.error(
-            "storage_unavailable request_id=%s errno=%s", request.state.request_id, exc.errno
-        )
-        return JSONResponse(
-            {
-                "error": {
-                    "code": "STORAGE_FULL" if full else "STORAGE_UNAVAILABLE",
-                    "message": "存储空间不足，请保留草稿并释放空间后重试"
-                    if full
-                    else "文件暂不可用，请保留草稿并检查存储后重试",
-                    "retryable": True,
-                    "request_id": request.state.request_id,
-                }
-            },
-            status_code=507 if full else 503,
-            headers={"Cache-Control": "no-store"},
-        )
+    install_boundary(app, lan=lan)
 
     @app.get("/api/v1/health/live")
     def live(request: Request):

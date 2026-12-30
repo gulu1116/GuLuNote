@@ -8,6 +8,32 @@ from api_client import post
 from settings_commands import configure
 
 
+def test_http_failures_keep_status_details_retry_and_request_id(client, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    def error(reply, status, code, message, *, retry=False, **details):
+        assert reply.status_code == status
+        assert reply.headers["X-Content-Type-Options"] == "nosniff"
+        assert reply.json() == {
+            "error": dict(code=code, message=message, retryable=retry, details=details),
+            "meta": {"request_id": reply.headers["X-Request-ID"]},
+        }
+
+    url = "/api/v1/notes"
+    error(client.post(url, json={}, headers={"X-CSRF-Token": ""}),
+          403, "CSRF_FAILED", "会话已过期，请重新连接")
+    error(client.post(url, content=b"{}"), 415, "INVALID_CONTENT_TYPE", "请求格式不正确")
+    error(client.post(url, json={}), 422, "INVALID_INPUT", "输入字段不符合要求",
+          fields=["body.operation_id", "body.library_epoch"])
+
+    def unavailable(*args):
+        raise SQLAlchemyError("internal details")
+
+    monkeypatch.setattr(client.app.state.db, "verify_identity", unavailable)
+    error(client.get("/api/v1/sections"), 503, "SERVICE_UNAVAILABLE",
+          "数据库暂不可用，请保留草稿后重试", retry=True)
+
+
 def test_epoch_reads_keep_response_headers_and_maintenance_guards(client, monkeypatch):
     from app.core.errors import Problem
 
