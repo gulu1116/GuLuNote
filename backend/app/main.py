@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from importlib import import_module
 from app.modules import MODULES, features
 from fastapi import FastAPI, Request
-from sqlalchemy import case, select, true
+from sqlalchemy import select, true
 from app.boundary import install_boundary
 from app.core.config import Config
 from app.core.errors import require
@@ -152,27 +152,11 @@ def _build_app(db, management, lan):
 
     @app.get("/api/v1/jobs")
     def list_jobs(request: Request, cursor: str | None = None, limit: int = 30):
-        from app.infrastructure.pagination import offset_page
-        from app.modules.ai.history import summarize_jobs
+        from app.modules.ai.history import job_page
 
         with db.read_library() as (c, lib):
-            def fetch(start, count):
-                j = jobs.c
-                # Sort small keys first. MySQL may otherwise try to fit an entire JSON result in sort_buffer.
-                page = (select(j.id).where(j.library_id == lib["id"], j.epoch == lib["epoch"])
-                        .order_by(j.created_at.desc(), j.id).offset(start).limit(count).subquery())
-                records = c.execute(select(
-                    j.id, j.type, j.state, j.phase, j.last_error, j.result_json, j.created_at,
-                    case((j.type == "provider_test", j.payload_json)).label("provider"),
-                ).join(page, j.id == page.c.id)).mappings().all()
-                records.sort(key=lambda r: r.id)
-                records.sort(key=lambda r: r.created_at, reverse=True)
-                return records
-
-            result = offset_page(fetch, cursor, limit, "jobs", session_secret(config.root))
-            rows = [dict(row, created_at=iso(row.created_at)) for row in result["items"]]
-            summarize_jobs(c, lib, rows)
-        return response(request, {**result, "items": rows}, lib["epoch"])
+            result = job_page(c, lib, cursor, limit, session_secret(config.root))
+        return response(request, result, lib["epoch"])
 
     @app.post("/api/v1/jobs/{job_id}/cancel")
     def cancel_job(job_id: str, command: Empty, request: Request):

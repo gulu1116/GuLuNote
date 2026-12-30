@@ -1,8 +1,10 @@
 """历史映射只供读取，执行命令仍须核对当前世代。"""
 
 from collections import defaultdict
+from operator import itemgetter
 
 from sqlalchemy import and_, bindparam, case, func, select
+from app.infrastructure.pagination import offset_page
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
@@ -24,11 +26,14 @@ job_summary = func.json_remove(
 ).label("payload_json")
 
 
-def _request_scope(library):
-    foreign = select(sessions.c.id).where(
+def _foreign_session(library):
+    return select(sessions.c.id).where(
         sessions.c.id == requests.c.session_id, ~readable_epoch(sessions, library)
     ).correlate(requests).exists()
-    return readable_epoch(requests, library) & ~foreign
+
+
+def _request_scope(library):
+    return readable_epoch(requests, library) & ~_foreign_session(library)
 
 
 def _owns_request(job):
@@ -61,35 +66,60 @@ def readable(table, library):
     return origin
 
 
-def summarize_jobs(conn, library, rows):
-    prefixes = {"ai_question": "问答：", "ai_analysis": "笔记分析："}
-    ids = [r["id"] for r in rows if r["type"] in prefixes]
-    provider_ids = {r["provider"].get("provider_id") for r in rows if r["provider"]}
-    questions = {}
-    if ids:
-        analysis = any(r["type"] == "ai_analysis" for r in rows)
-        note = requests.c.scope_json["note_ids", 0] if analysis else None
-        for job_id, question, note_id in conn.execute(
-            readable_requests(library, requests.c.job_id, func.left(requests.c.question, 100), note).where(
-                jobs.c.id.in_(ids), jobs.c.epoch == library["epoch"],
-            )
-        ):
-            questions.setdefault(job_id, (question, note_id))
-    names = dict(conn.execute(
-        select(providers.c.id, providers.c.display_name).where(
-            providers.c.library_id == library["id"], providers.c.id.in_(provider_ids))
-    ).all()) if provider_ids else {}
-    for row in rows:
-        provider = row.pop("provider")
-        kind = row["type"]
-        if kind in prefixes:
-            title, note_id = questions.get(row["id"], (None, None))
-            row["summary"] = prefixes[kind] + (title or "已失效的资料")
-            if kind == "ai_analysis" and note_id is not None:
-                row["result_url"] = "/notes/" + note_id + "?analysis=1"
+# Reuse statement structure only. Library, epoch, request and cursor come from this read.
+_SCOPE = dict(id=bindparam("lid"), epoch=bindparam("epoch"))
+_JOB_PREFIXES = {"ai_question": "问答：", "ai_analysis": "笔记分析："}
+
+
+def _job_query():
+    j, r, p = jobs.c, requests.c, providers.c
+    take = bindparam("take")
+    keys = (select(j.id, j.created_at).where(j.library_id == _SCOPE["id"], j.epoch == _SCOPE["epoch"])
+            .order_by(j.created_at.desc(), j.id).offset(bindparam("start")).limit(take).subquery())
+    # The lookahead row proves that another page exists. Leave its potentially large result unread.
+    position = func.row_number().over(order_by=(keys.c.created_at.desc(), keys.c.id))
+    page = select(keys.c.id, position.label("position")).subquery()
+    testing = j.type == "provider_test"
+    return (
+        select(
+            page.c.position, j.id, j.type, j.state, j.phase, j.last_error, j.result_json, j.created_at,
+            func.left(r.question, 100).label("question"),
+            case((j.type == "ai_analysis", r.scope_json["note_ids", 0])).label("note"),
+            case((testing, j.payload_json["agent_test"])).label("agent"),
+            p.display_name,
+        )
+        .select_from(page).outerjoin(jobs, and_(j.id == page.c.id, page.c.position < take))
+        .outerjoin(requests, and_(j.type.in_(_JOB_PREFIXES), _owns_request(jobs), ~_foreign_session(_SCOPE)))
+        .outerjoin(providers, and_(
+            testing, p.library_id == j.library_id, p.id == j.payload_json["provider_id"].as_string(),
+        ))
+    )
+
+
+_JOBS = _job_query()
+
+
+def job_page(conn, library, cursor, limit, secret):
+    def fetch(start, take):
+        args = dict(lid=library["id"], epoch=library["epoch"], start=start, take=take)
+        # Sorting a single JSON result larger than MySQL’s sort buffer can fail the whole poll.
+        return sorted(row_dicts(conn.execute(_JOBS, args)), key=itemgetter("position"))
+
+    result = offset_page(fetch, cursor, limit, "jobs", secret)
+    for item in result["items"]:
+        del item["position"]
+        question, note = item.pop("question"), item.pop("note")
+        agent, provider = item.pop("agent"), item.pop("display_name")
+        item["created_at"] = iso(item["created_at"])
+        kind = item["type"]
+        if kind in _JOB_PREFIXES:
+            item["summary"] = _JOB_PREFIXES[kind] + (question or "已失效的资料")
+            if note is not None:
+                item["result_url"] = "/notes/" + note + "?analysis=1"
         elif kind == "provider_test":
-            prefix = "知识库能力测试：" if provider.get("agent_test") else "连接测试："
-            row["summary"] = prefix + (names.get(id_key(provider.get("provider_id"))) or "已删除的服务")
+            prefix = "知识库能力测试：" if agent else "连接测试："
+            item["summary"] = prefix + (provider or "已删除的服务")
+    return result
 
 
 def _snapshot_hashes(tx, found, evidence, note):
@@ -162,8 +192,6 @@ def _reported_state(row):
     return row["state"]
 
 
-# Reuse statement structure only. Library, epoch, request and cursor come from this read.
-_SCOPE = dict(id=bindparam("lid"), epoch=bindparam("epoch"))
 _PENDING = readable_requests(
     _SCOPE, requests.c.id, requests.c.state, jobs.c.state.label("job_state")
 ).where(requests.c.id == bindparam("rid"))

@@ -261,6 +261,33 @@ def test_tied_provider_checks_preserve_legacy_flags_and_finished_state(client, d
     assert {r["id"]: (r["last_test_status"], r["agent_test_status"]) for r in listing} == expected
 
 
+def test_job_page_mixes_legacy_provider_flags_without_hydrating_other_payloads(client, db, sql_calls):
+    pid = post(client, "/providers", display_name="旧模型", kind="mock").json()["data"]["id"]
+    flags = [False, True, None, "false", 0, 1, "", [], {}, [1], {"agent": False}]
+    rows, _ = seed_jobs(db, ["provider_test"] * (len(flags) + 2) + ["ai_question", "ai_analysis"])
+    expected = {}
+    with db.engine.begin() as conn:
+        for i, row in enumerate(rows[:-2]):
+            payload = {"provider_id": pid}
+            if i < len(flags):
+                payload["agent_test"] = flags[i]
+            elif i == len(flags):
+                payload["provider_id"] += " "
+            else:
+                payload["provider_id"] = uid()
+            payload["unused"] = "不应返回" * 10000
+            conn.execute(update(jobs).where(jobs.c.id == row["id"]).values(payload_json=payload))
+            label = "旧模型" if i <= len(flags) else "已删除的服务"
+            prefix = "知识库能力测试：" if payload.get("agent_test") else "连接测试："
+            expected[row["id"]] = prefix + label
+    sql_calls.clear()
+    listing = client.get("/api/v1/jobs").json()["data"]["items"]
+    assert len(sql_calls) <= 2
+    assert len(listing) == len(rows)
+    assert {item["id"]: item["summary"] for item in listing if item["type"] == "provider_test"} == expected
+    assert "不应返回" not in str(listing)
+
+
 def test_job_poll_reads_only_one_page(client, db):
     seed_jobs(db, ["ai_question"] * 105)
     engine = client.app.state.db.engine
