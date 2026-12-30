@@ -36,7 +36,7 @@ def register(app):
             window = dict(partition_by=requests.c.session_id, order_by=order)
             ranked = (
                 readable_requests(
-                    lib, requests.c.id,
+                    lib, requests.c.id, requests.c.created_at,
                     func.row_number().over(**window).label("position"),
                     func.count().over(**window, rows=(None, None)).label("turn_count"),
                 )
@@ -49,23 +49,25 @@ def register(app):
                 .subquery()
             )
             title = func.coalesce(sessions.c.title, requests.c.question)
+            owner = (sessions.c.id == requests.c.session_id) & readable(sessions, lib)
+            page = select(ranked.c.id, ranked.c.turn_count).where(ranked.c.position == 1)
+            if term := q.strip():
+                page = (page.join(requests, requests.c.id == ranked.c.id)
+                        .outerjoin(sessions, owner).where(title.contains(term, autoescape=True)))
+            page = (page.order_by(ranked.c.created_at.desc(), ranked.c.id.desc())
+                    .offset(offset).limit(limit + 1).subquery())
             query = (
                 select(
                     requests.c.session_id, requests.c.epoch, requests.c.created_at,
                     requests.c.provider_id, requests.c.provider_revision, requests.c.scope_json,
-                    ranked.c.turn_count, func.left(title, 128).label("session_title"), job_summary,
+                    page.c.turn_count, func.left(title, 128).label("session_title"), job_summary,
                 )
-                .select_from(ranked)
-                .join(requests, requests.c.id == ranked.c.id)
+                .select_from(page)
+                .join(requests, requests.c.id == page.c.id)
                 .join(jobs, jobs.c.id == requests.c.job_id)
-                .outerjoin(sessions, (sessions.c.id == requests.c.session_id) & readable(sessions, lib))
-                .where(ranked.c.position == 1)
+                .outerjoin(sessions, owner)
                 .order_by(*order)
-                .offset(offset)
-                .limit(limit + 1)
             )
-            if term := q.strip():
-                query = query.where(title.contains(term, autoescape=True))
             rows = conn.execute(query).mappings().all()
         items = []
         for r in rows[:limit]:
