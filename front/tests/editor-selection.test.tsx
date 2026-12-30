@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, Children, isValidElement, type ReactNode } from "react";
 import { pageRoot } from "./react-host";
 import { undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
-import type { EditorView, ViewUpdate } from "@codemirror/view";
-import { Transaction, type TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { Transaction } from "@codemirror/state";
 import { Editor } from "../src/pages/Editor";
 import { SourceEditor } from "../src/components/SourceEditor";
 import { backlinkURL } from "../src/lib/backlink";
@@ -61,6 +61,7 @@ vi.mock("../src/data/repository", async (load) => ({
 }));
 vi.mock("@codemirror/view", async (load) => {
   const actual = await load<typeof import("@codemirror/view")>();
+  const { editorHost } = await import("./editor-host");
   const handlers = actual.EditorView.domEventHandlers;
   const pending: typeof testPage.beforeInput = [];
   vi.spyOn(actual.EditorView, "domEventHandlers").mockImplementation((spec) => {
@@ -70,34 +71,9 @@ vi.mock("@codemirror/view", async (load) => {
   });
   return {
     ...actual,
-    EditorView: new Proxy(actual.EditorView, {
-      construct(_, [config]) {
-        testPage.beforeInput = pending.splice(0);
-        const view = {
-          state: config.state,
-          dom: config.parent,
-          focus: vi.fn(),
-          destroy: vi.fn(),
-          dispatch: (spec: TransactionSpec | Transaction) => {
-            const tr: Transaction =
-              "state" in spec ? spec : view.state.update(spec);
-            view.state = tr.state;
-            const update = {
-              state: tr.state,
-              transactions: [tr],
-              changes: tr.changes,
-              docChanged: tr.docChanged,
-              selectionSet: tr.selection !== undefined,
-            } as unknown as ViewUpdate;
-            for (const listener of tr.state.facet(
-              actual.EditorView.updateListener,
-            ))
-              listener(update);
-          },
-        };
-        testPage.view = view as unknown as EditorView;
-        return view;
-      },
+    EditorView: editorHost(actual.EditorView, (view) => {
+      testPage.beforeInput = pending.splice(0);
+      testPage.view = view;
     }),
   };
 });

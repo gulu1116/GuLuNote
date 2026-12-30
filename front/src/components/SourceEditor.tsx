@@ -6,14 +6,14 @@ import {
 import { useLatest } from "../hooks/latest";
 import { commandRange, shortcut, takeFiles, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef } from "react";
-import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { EditorView, keymap, placeholder, type ViewUpdate } from "@codemirror/view";
 import {
   Annotation,
   EditorState,
   Transaction,
   StateEffect,
   MapMode,
-  type ChangeSet,
+  type Text,
 } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import {
@@ -42,15 +42,22 @@ function insertAt(view: EditorView, { from, to }: Range, insert: string, scrollI
     scrollIntoView,
   });
 }
-function orderedOffsets(raw: string) {
-  // ChangeSet and selection endpoints arrive in order. Scan each CRLF once.
-  const breaks = /\r\n/g;
-  let next = breaks.exec(raw),
-    extra = 0;
+function orderedOffsets(raw: string, doc: Text) {
+  // Each CRLF contributes exactly one extra code unit to the stored Markdown.
+  const pairs = raw.length - doc.length;
+  if (!pairs) return (offset: number) => offset;
+  if (pairs === doc.lines - 1)
+    return (offset: number) => offset + doc.lineAt(offset).number - 1;
+
+  // Only mixed endings require a scan. Endpoints arrive in ascending order.
+  const last = doc.line(doc.lines).from;
+  let next: number | undefined, extra = 0;
   return (offset: number) => {
-    while (next && next.index < offset + extra) {
+    if (offset >= last) return offset + pairs;
+    next ??= raw.indexOf("\r\n");
+    while (next >= 0 && next < offset + extra) {
       extra++;
-      next = breaks.exec(raw);
+      next = raw.indexOf("\r\n", next + 2);
     }
     return offset + extra;
   };
@@ -70,21 +77,24 @@ const separator = StateEffect.define<{ at: number; text: string }>({
 });
 // CR and LF on either side of a deletion must remain two separate lines.
 // Remember the extra CR used to encode the second break until they separate again.
-type Endings = { preferred: string; extra?: Set<number> };
-function endings(text: string): Endings {
-  return { preferred: text.match(/\r\n?|\n/)?.[0] ?? "\n" };
+type Source = { raw: string; preferred: string; extra?: Set<number> };
+function readSource(raw: string): Source {
+  return { raw, preferred: raw.match(/\r\n?|\n/)?.[0] ?? "\n" };
 }
-function removedBreaks(raw: string, changes: ChangeSet, breaks: Endings) {
+function removedBreaks(
+  { raw, preferred, extra: marks }: Source,
+  { changes, startState }: Transaction,
+) {
   const effects: StateEffect<unknown>[] = [];
-  const offset = orderedOffsets(raw);
+  const offset = orderedOffsets(raw, startState.doc);
   changes.iterChanges((from, to) => {
     if (from === to) return;
     const start = offset(from);
     const deleted = raw.slice(start, offset(to));
     let extra = 0;
     for (const match of deleted.matchAll(/\r\n?|\n/g)) {
-      const text = breaks.extra?.has(start + match.index) ? "\n" : match[0];
-      if (text !== breaks.preferred)
+      const text = marks?.has(start + match.index) ? "\n" : match[0];
+      if (text !== preferred)
         effects.push(separator.of({ at: from + match.index - extra, text }));
       extra += match[0].length - 1;
     }
@@ -93,18 +103,16 @@ function removedBreaks(raw: string, changes: ChangeSet, breaks: Endings) {
 }
 
 function applyChanges(
-  raw: string,
-  changes: ChangeSet,
-  breaks: Endings,
-  transactions: readonly Transaction[],
-) {
+  { raw, preferred, extra: previous }: Source,
+  { changes, transactions, startState }: ViewUpdate,
+): Source {
   const restored = new Map<number, string>();
   for (const tr of transactions)
     for (const effect of tr.effects)
       if (effect.is(separator))
         restored.set(effect.value.at, effect.value.text);
 
-  const marks = breaks.extra?.values();
+  const marks = previous?.values();
   let mark = marks?.next().value;
   let extra: Set<number> | undefined;
   let result = "", cursor = 0, afterCR = false;
@@ -129,19 +137,18 @@ function applyChanges(
     }
     append(raw.slice(cursor, end));
   }
-  const offset = orderedOffsets(raw);
+  const offset = orderedOffsets(raw, startState.doc);
   changes.iterChanges((from, to, start, _end, inserted) => {
     retain(offset(from));
     let at = start;
     for (const part of inserted) {
-      append(part === "\n" ? restored.get(at) ?? breaks.preferred : part);
+      append(part === "\n" ? restored.get(at) ?? preferred : part);
       at += part.length;
     }
     cursor = offset(to);
   });
   retain(raw.length);
-  breaks.extra = extra;
-  return result;
+  return { raw: result, preferred, extra };
 }
 
 function watchMobileCaret(editor: EditorView) {
@@ -205,10 +212,10 @@ export function SourceEditor(props: {
   const { value, highlight, line, initialRange, onReady } = props;
   const ref = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null);
-  const source = useRef(value);
-  const lineBreak = useRef(endings(value));
+  const source = useRef<Source>(null!);
   const latest = useLatest(props);
   useEffect(() => {
+    source.current = readSource(value);
     const editor = new EditorView({
       parent: ref.current!,
       state: EditorState.create({
@@ -238,11 +245,7 @@ export function SourceEditor(props: {
               effect.is(sharedEdit),
             );
             if (!tr.docChanged && !replayingEdit) return [];
-            const effects = removedBreaks(
-              source.current,
-              tr.changes,
-              lineBreak.current,
-            );
+            const effects = removedBreaks(source.current, tr);
             // A non-default separator replaced by the default is a raw edit
             // even if both documents look identical in the LF-only view.
             // Replaying a group puts one frame on the opposite stack.
@@ -285,15 +288,10 @@ export function SourceEditor(props: {
               !update.transactions.some((t) => t.annotation(externalUpdate))
             ) {
               const previous = source.current;
-              source.current = applyChanges(
-                previous,
-                update.changes,
-                lineBreak.current,
-                update.transactions,
-              );
-              if (source.current !== previous || steps)
+              source.current = applyChanges(previous, update);
+              if (source.current.raw !== previous.raw || steps)
                 latest.current.onChange(
-                  source.current,
+                  source.current.raw,
                   replay
                     ? replay.isUserEvent("redo")
                       ? "redo"
@@ -304,8 +302,8 @@ export function SourceEditor(props: {
             }
             if (update.selectionSet || update.docChanged) {
               const selection = update.state.selection.main;
-              const raw = source.current;
-              const sourceOffset = orderedOffsets(raw);
+              const { raw } = source.current;
+              const sourceOffset = orderedOffsets(raw, update.state.doc);
               const from = sourceOffset(selection.from);
               const to = sourceOffset(selection.to);
               latest.current.onRange?.(from, to);
@@ -375,7 +373,7 @@ export function SourceEditor(props: {
               if (draft && latest.current.onDraftDrop) {
                 const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
                 if (pos !== null)
-                  latest.current.onDraftDrop(draft, orderedOffsets(source.current)(pos));
+                  latest.current.onDraftDrop(draft, orderedOffsets(source.current.raw, editor.state.doc)(pos));
                 return true;
               }
               return takeFiles(e.dataTransfer, latest.current.onFiles);
@@ -440,9 +438,8 @@ export function SourceEditor(props: {
   }, []);
   useEffect(() => {
     const editor = view.current;
-    if (!editor || editor.composing || source.current === value) return;
-    source.current = value;
-    lineBreak.current = endings(value);
+    if (!editor || editor.composing || source.current.raw === value) return;
+    source.current = readSource(value);
     if (editor.state.doc.toString() === normalized(value)) {
       // A line-ending-only change keeps the same visible range. Republish
       // its raw offsets without a document transaction or an undo step.

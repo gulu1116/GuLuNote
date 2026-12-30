@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { EditorView, type ViewUpdate } from "@codemirror/view";
-import type { Transaction, TransactionSpec } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { getSchema } from "@tiptap/core";
 import { SourceEditor } from "../src/components/SourceEditor";
@@ -26,10 +25,9 @@ vi.mock("react", async (load) => ({
     if (!hooks.mounted || deps.length) hooks.effects.push(run);
   },
 }));
-// Keep the actual EditorState, extensions, change mapping and undo. Replace
-// only the DOM surface and deliver transactions to the registered listener.
 vi.mock("@codemirror/view", async (load) => {
   const actual = await load<typeof import("@codemirror/view")>();
+  const { editorHost } = await import("./editor-host");
   const handlers = actual.EditorView.domEventHandlers;
   vi.spyOn(actual.EditorView, "domEventHandlers").mockImplementation((spec) => {
     if (spec.paste && spec.drop) hooks.handlers = spec;
@@ -37,33 +35,8 @@ vi.mock("@codemirror/view", async (load) => {
   });
   return {
     ...actual,
-    EditorView: new Proxy(actual.EditorView, {
-      construct(_, [config]) {
-        const view = {
-          state: config.state,
-          dom: config.parent,
-          focus: vi.fn(),
-          destroy: vi.fn(),
-          dispatch: (spec: TransactionSpec | Transaction) => {
-            const tr: Transaction =
-              "state" in spec ? spec : view.state.update(spec);
-            view.state = tr.state;
-            const update = {
-              state: tr.state,
-              transactions: [tr],
-              changes: tr.changes,
-              docChanged: tr.docChanged,
-              selectionSet: tr.selection !== undefined,
-            } as unknown as ViewUpdate;
-            for (const listener of tr.state.facet(
-              actual.EditorView.updateListener,
-            ))
-              listener(update);
-          },
-        };
-        hooks.view = view as unknown as EditorView;
-        return view;
-      },
+    EditorView: editorHost(actual.EditorView, (view) => {
+      hooks.view = view;
     }),
   };
 });
