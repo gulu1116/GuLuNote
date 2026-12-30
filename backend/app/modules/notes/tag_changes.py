@@ -27,10 +27,11 @@ def apply(tx, tid, cmd):
         name, key, hashed = name_parts(cmd.target, 128)
         target = tx.conn.execute(select(tags.c.id, tags.c.revision).where(
             tags.c.library_id == tx.lid, tags.c.name_key_hash == hashed)).first()
+        same = target and target.id == row["id"]
         if cmd.action == "merge":
-            require(target and target.id != tid, "INVALID_INPUT", "Choose another existing tag", 422)
+            require(target and not same, "INVALID_INPUT", "Choose another existing tag", 422)
         else:
-            require(not target or target.id == tid, "NAME_CONFLICT", "Choose merge to combine tags")
+            require(not target or same, "NAME_CONFLICT", "Choose merge to combine tags")
     rows = tx.conn.execute(select(notes.c.id, notes.c.revision).join(
         note_tags, note_tags.c.note_id == notes.c.id).where(
         note_tags.c.tag_id == tid, notes.c.library_id == tx.lid).order_by(notes.c.id)).all()

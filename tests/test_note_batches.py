@@ -83,6 +83,34 @@ def test_archived_identity(client, db):
         assert source.folder_id == old["folder_id"] and source.archived_at == stamp
 
 
+def test_tag_changes_compare_the_stored_id_and_never_merge_a_tag_into_itself(client):
+    row = post(client, "/notes", title="标签保护", markdown="原文").json()["data"]
+    note = "/api/v1/notes/" + row["id"]
+    before = client.patch(note + "/metadata", json=dict(
+        operation_id=uid(), library_id=row["library_id"], library_epoch=client.epoch,
+        expected_revision="1", edit_token=row["edit_token"], new_tag_names=["Notes"],
+    )).json()["data"]
+    tid, = before["tag_ids"]
+    fields = dict(action="merge", target="notes", expected_revision="1")
+    for suffix in ("", "%20%20"):
+        path = f"/tags/{tid}{suffix}/changes"
+        for extra in ({}, {"confirmation": "stale"}):
+            rejected = post(client, path, **fields, **extra)
+            assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "INVALID_INPUT"
+    assert client.get(note).json()["data"] == before
+
+    path = f"/tags/{tid}%20/changes"
+    fields.update(action="rename")
+    preview = post(client, path, **fields).json()["data"]
+    assert preview["notes"] == 1 and preview["name"] == "Notes"
+    fields.update(operation_id=uid(), confirmation=preview["confirmation"])
+    assert post(client, path, **fields).json()["data"] == {"notes": 1}
+    assert post(client, path, **fields).headers["x-operation-replayed"] == "true"
+    after = client.get(note).json()["data"]
+    assert after["tags"] == ["notes"] and after["tag_ids"] == [tid]
+    assert after["revision"] == "3" and after["markdown"] == before["markdown"]
+
+
 def test_tag_impact(client):
     row = post(client, "/notes", title="tags").json()["data"]
     payload = dict(library_id=row["library_id"], library_epoch=client.epoch, edit_token=row["edit_token"],
