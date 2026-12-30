@@ -78,7 +78,8 @@ def matching_notes(tx, q, scope):
         require(tx.conn.scalar(select(tags.c.id).where(
             tags.c.id == scope.tag_id, tags.c.library_id == tx.lid)),
             "INVALID_INPUT", "标签已变化", 422)
-        q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == scope.tag_id)))
+        q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(
+            note_tags.c.library_id == tx.lid, note_tags.c.tag_id == scope.tag_id)))
     return q
 
 

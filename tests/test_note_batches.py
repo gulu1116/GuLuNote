@@ -301,6 +301,37 @@ def test_matching_freezes_conflicts_and_checks_only_selected_revisions(client, d
     assert plan(frozen["revisions"]).json()["data"]["conflicts"] == [orphan]
 
 
+def test_matching_never_changes_a_note_hidden_by_the_tag_link_owner(client, db):
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    client.headers["x-csrf-token"] = boot["csrf_token"]
+    lid = boot["library_id"]
+
+    def save(suffix="", **body):
+        response = client.post("/api/v1/notes" + suffix, json=dict(
+            operation_id=uid(), library_id=lid, library_epoch=boot["library_epoch"], **body))
+        assert response.status_code < 300
+        return response.json()["data"]
+
+    def confirm(plan):
+        return save("/batch", batch_id=plan["batch_id"], note_ids=plan["ready"])["items"]
+
+    a, b = [save(markdown=body)["id"] for body in ("shown", "hidden")]
+    confirm(save("/batch-preview", selected={a: "1", b: "1"}, action="add", target="tag"))
+    with db.engine.begin() as conn:
+        link = note_tags.c.note_id == b
+        tid = conn.scalar(select(note_tags.c.tag_id).where(link))
+        conn.execute(update(note_tags).where(link).values(library_id=uid()))
+    listing = client.get("/api/v1/notes", params={"tag_id": tid}).json()["data"]
+    assert [row["id"] for row in listing["items"]] == [a]
+    selected = save("/batch-preview", matching={"tag_id": tid}, action="select")
+    result = confirm(save("/batch-preview", selected=selected["revisions"],
+                          selection_id=selected["batch_id"], action="trash"))
+    with db.engine.connect() as conn:
+        row = conn.execute(select(notes.c.markdown, notes.c.state, notes.c.revision).where(notes.c.id == b)).one()
+    assert tuple(row) == ("hidden", "active", 2)
+    assert selected["revisions"] == {a: "2"} and result == {a: "success"}
+
+
 def test_fixed_selection(client):
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]
