@@ -6,9 +6,13 @@ from app.infrastructure.db import library_row
 from app.infrastructure.schema import id_key, jobs
 from .schema import providers
 
+VERSION_FIELDS = providers.c.id, providers.c.kind, providers.c.revision
+CONNECTION_FIELDS = (*VERSION_FIELDS, providers.c.endpoint, providers.c.secret_ref)
+DISPATCH_FIELDS = (providers,)
 
-def provider(tx, id):
-    row = library_row(tx.conn, tx.lid, providers, id)
+
+def provider(tx, id, columns=VERSION_FIELDS):
+    row = library_row(tx.conn, tx.lid, providers, id, columns=columns)
     require(row, "PROVIDER_AUTH_REQUIRED", "请先选择模型配置", 422)
     return dict(row)
 

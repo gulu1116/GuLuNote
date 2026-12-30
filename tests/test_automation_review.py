@@ -112,12 +112,14 @@ def test_listing_and_matching_batch_the_same_rule_approvals(client, db, sql_call
         sql_calls.clear()
         data = client.get("/api/v1" + RULES).json()["data"]
         valid = {r["id"] for r in data["items"] if r["approved"]}
+        assert not any("parameters_json" in sql for sql in sql_calls)
         return valid, len(sql_calls)
 
     def create():
         before = now()
         sql_calls.clear()
         note = post(client, "/notes", title="sQL", markdown="MySQL 记录").json()["data"]["id"]
+        assert not any("parameters_json" in sql for sql in sql_calls)
         cost, after = len(sql_calls), now()
         with db.engine.connect() as conn:
             rows = conn.execute(select(jobs.c.payload_json, jobs.c.run_after, jobs.c.state).where(

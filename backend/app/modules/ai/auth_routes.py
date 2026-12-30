@@ -24,16 +24,16 @@ def register(app):
     def lookup(id):
         require(app.state.management, "LOCAL_ONLY", "请在电脑本机管理 Codex 授权", 403)
         with db.read_library() as (conn, library):
-            p = library_row(conn, library["id"], providers, id)
+            p = library_row(conn, library["id"], providers, id, columns=configuration.VERSION_FIELDS)
             require(p and p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
-            return library, dict(p)
+            return library, str(p["revision"])
 
     @app.get("/api/v1/providers/{id}/codex/status")
     def status(id: str, request: Request):
         features.check_probe(db)
-        library, p = lookup(id)
+        library, revision = lookup(id)
         data = codex.call(db.config, library["id"], id, "status", library_epoch=library["epoch"])
-        return response(request, {**data, "revision": str(p["revision"])})
+        return response(request, {**data, "revision": revision})
 
     @app.get("/api/v1/providers/{id}/codex/models")
     def models(id: str, request: Request):
@@ -59,9 +59,9 @@ def register(app):
         ack = transact(db, cmd, f"POST /providers/{id}/codex/{action}", reserve)
         if ack.replayed:
             return response(request, ack.data, ack.epoch, replayed=True)
-        library, p = lookup(id)
+        library, revision = lookup(id)
         require(
-            str(p["revision"]) == ack.data["revision"] and library["epoch"] == ack.epoch,
+            revision == ack.data["revision"] and library["epoch"] == ack.epoch,
             "REVISION_CONFLICT",
             "这项授权操作已过期，请刷新",
         )

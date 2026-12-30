@@ -9,6 +9,7 @@ from app.core.types import digest
 from app.infrastructure.schema import row_dicts
 from app.modules import features
 from app.modules.catalog.queries import paths_for
+from .configuration import DISPATCH_FIELDS, VERSION_FIELDS
 from .schema import providers, rules
 
 
@@ -61,7 +62,7 @@ def save_grant(tx, rule, provider):
     features.store(tx, {"rule_scope_" + rule["id"]: token})
 
 
-def approvals(tx, candidates, state=None):
+def approvals(tx, candidates, state=None, *, with_config=False):
     """Leave a rule out if its saved scope, provider or any folder is no longer valid."""
     by_key = {"rule_scope_" + r["id"]: r for r in candidates if r["enabled"]}
     saved = features.saved(tx.conn, tx.lid, by_key)
@@ -69,7 +70,8 @@ def approvals(tx, candidates, state=None):
     if not active:
         return
     ids = {r["provider_id"] for r, _ in active}
-    query = select(providers).where(providers.c.id.in_(ids), providers.c.library_id == tx.lid)
+    fields = DISPATCH_FIELDS if with_config else VERSION_FIELDS
+    query = select(*fields).where(providers.c.id.in_(ids), providers.c.library_id == tx.lid)
     configs = {p["id"]: p for p in row_dicts(tx.conn.execute(query))}
     folders = paths_for(tx.conn, tx.lid, (fid for r, _ in active for fid in _folders(r)), unavailable="skip")
     version = (state or features.read(tx.conn, tx.library)[1])["version"]
@@ -81,12 +83,12 @@ def approvals(tx, candidates, state=None):
                 yield current
 
 
-def validate_job(tx, payload, state=None):
+def validate_job(tx, payload, state=None, *, with_config=False):
     if not payload.get("rule_id"):
         return None
     rule = get_rule(tx, payload["rule_id"])
     same = rule["enabled"] and rule["revision"] == payload["rule_revision"]
-    current = same and next(approvals(tx, [rule], state), None)
+    current = same and next(approvals(tx, [rule], state, with_config=with_config), None)
     require(current, "RULE_PAUSED", "规则已暂停或变更")
     if payload.get("rule_target_path"):
         require(current.target_path == payload["rule_target_path"],

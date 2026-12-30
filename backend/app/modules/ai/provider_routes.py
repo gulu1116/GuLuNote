@@ -138,7 +138,7 @@ def register(app):
         values = provider_values(cmd, db.config.mode)
 
         def action(tx):
-            p = configuration.provider(tx, id)
+            p = configuration.provider(tx, id, configuration.CONNECTION_FIELDS)
             require(p["kind"] == cmd.kind, "INVALID_INPUT", "切换接入方式请新建配置", 422)
             configuration.check_revision(p, cmd.expected_revision)
             secret = p["secret_ref"] if p["endpoint"] == cmd.endpoint else None
@@ -190,9 +190,8 @@ def register(app):
         features.check_probe(db)
         require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
         with db.read_library() as (conn, library):
-            p = library_row(conn, library["id"], providers, id)
+            p = library_row(conn, library["id"], providers, id, columns=configuration.CONNECTION_FIELDS)
             require(p, "NOT_FOUND", "服务配置不存在", 404)
-            p = dict(p)
         if p["kind"] == "codex":
             from . import codex
 

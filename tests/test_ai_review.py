@@ -319,6 +319,42 @@ def test_permission_change_pauses_jobs_without_cancelling_unrelated_answers(clie
         }
 
 
+def test_probe_reads_parameters_once_and_rechecks_revision_before_publish(client, db, monkeypatch, sql_calls):
+    from sqlalchemy import event
+    from app.modules.ai import service
+
+    enable(client)
+    params = {"scenario": "success"}
+    p = post(client, "/providers", display_name="测试", kind="mock", parameters=params).json()["data"]
+    path = "/providers/" + p["id"]
+    sql_calls.clear()
+    job = post(client, path + "/test", expected_revision="1").json()["data"]
+    assert not any("parameters_json" in sql for sql in sql_calls)
+    reads = []
+
+    def change(config, secret, messages, kind):
+        assert config["parameters_json"] == params
+        client.put("/api/v1" + path, json=dict(
+            operation_id=uid(), library_epoch=client.epoch, expected_revision="1",
+            display_name="修改后", kind="mock",
+        )).raise_for_status()
+        return {"answer": "ok"}
+
+    def record(conn, cursor, sql, *args):
+        if "WHERE provider_configs.id =" in sql:
+            reads.append("parameters_json" in sql)
+
+    monkeypatch.setattr(service, "invoke", change)
+    event.listen(db.engine, "before_cursor_execute", record)
+    try:
+        assert run_once(db)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", record)
+    result = client.get("/api/v1/jobs/" + job["job_id"]).json()["data"]
+    assert result["last_error"] == "PROVIDER_CHANGED" and not result["result_json"]
+    assert reads == [True, False, False]
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]

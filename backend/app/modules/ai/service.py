@@ -11,7 +11,7 @@ from app.modules.notes import read as notes
 from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, finalize_analysis, split_document
-from .configuration import provider, provider_secret
+from .configuration import DISPATCH_FIELDS, VERSION_FIELDS, provider, provider_secret
 from .schema import requests, analyses, events
 from .submission import persist
 from .provider import dispatch_guard, invoke
@@ -24,7 +24,7 @@ NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范
 def prepare_automatic(tx, job, state):
     payload = job["payload_json"]
     try:
-        approval = rule_access.validate_job(tx, payload, state)
+        approval = rule_access.validate_job(tx, payload, state, with_config=True)
         rule = approval.rule
         note = notes.get(tx.conn, tx.lid, payload["note_id"])
     except Problem as exc:
@@ -269,15 +269,18 @@ def run(db, job):
 
 
 def test_provider(db, job):
-    def prepare(tx):
-        fenced(tx, job)
-        p = provider(tx, job["payload_json"]["provider_id"])
-        require(
-            p["revision"] == job["payload_json"]["revision"], "PROVIDER_CHANGED", "模型配置已变化"
-        )
+    payload = job["payload_json"]
+
+    def current(tx, columns=VERSION_FIELDS):
+        p = provider(tx, payload["provider_id"], columns)
+        require(p["revision"] == payload["revision"], "PROVIDER_CHANGED", "模型配置已变化")
         return p
 
-    p = internal(db, job["epoch"], prepare)
+    def prepare(tx, columns=VERSION_FIELDS):
+        fenced(tx, job)
+        return current(tx, columns)
+
+    p = internal(db, job["epoch"], lambda tx: prepare(tx, DISPATCH_FIELDS))
     secret = provider_secret(db.config, p)
     request = dict(id=job["id"], library_id=p["library_id"], epoch=job["epoch"], kind="question")
 
@@ -288,7 +291,7 @@ def test_provider(db, job):
         check()
         return _dispatch(db.config, request, p, secret, messages, step, check, check)
 
-    if job["payload_json"].get("agent_test"):
+    if payload.get("agent_test"):
         from .probe import run as probe
 
         probe(generate, check)
@@ -301,8 +304,7 @@ def test_provider(db, job):
         )
 
     def finish(tx, _permissions):
-        current = provider(tx, p["id"])
-        require(current["revision"] == p["revision"], "PROVIDER_CHANGED", "模型配置已变化")
+        current(tx)
         return {"provider_id": p["id"], "revision": str(p["revision"]), "connected": True}
 
     publish(db, job, finish)

@@ -133,7 +133,7 @@ def review(db, tx, cmd, preview=False):
     require(cmd.library_id == tx.lid and cmd.library_epoch == tx.epoch
             and cmd.authorization_version == str(tx.head["authorization_version"]),
             "AUTHORIZATION_CHANGED", CHANGED, 403)
-    p = configuration.provider(tx, cmd.provider_id)
+    p = configuration.provider(tx, cmd.provider_id, configuration.DISPATCH_FIELDS)
     require(cmd.expected_provider_revision == str(p["revision"]), "PROVIDER_CHANGED", CHANGED)
     require(p["kind"] == "mock" or tx.source == "api" and (
         access.get()[2] or p["id"] in state["verified"]),
@@ -222,7 +222,7 @@ def _review_sources(tx, db, job_id, payload, state, split, *, row=None):
     frozen = payload["frozen"]
     if frozen.get("opening"):
         require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
-    approval = rule_access.validate_job(tx, payload, state)
+    approval = rule_access.validate_job(tx, payload, state, with_config=True)
     identity = dict(id=payload["request_id"], library_id=tx.lid, epoch=tx.epoch, job_id=job_id)
     if row is None:
         row = tx.conn.execute(select(requests).filter_by(**identity)).mappings().first()
