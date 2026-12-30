@@ -7,7 +7,7 @@ from uuid import UUID
 
 from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
-from app.infrastructure.schema import metadata, CHAR
+from app.infrastructure.schema import alembic_version, metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
 from .validation import valid, validate_history, validate_relationships, validate_tree
@@ -84,7 +84,7 @@ def columns(revision):
 
 
 def schema(conn):
-    revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+    revision = conn.execute(alembic_version.select()).scalar_one()
     fields = columns(revision)
     actual = {}
     # Inspect the live database on every verification, excluding views like SHOW FULL TABLES.

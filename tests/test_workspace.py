@@ -9,6 +9,31 @@ from settings_commands import batch, preview
 from asset_commands import upload
 
 
+def test_bootstrap_reports_the_same_sections_and_current_versions_as_catalog(client, db, sql_calls):
+    from app.infrastructure.schema import heads
+    from app.modules.catalog.schema import sections as roots
+    from app.supervisor.inventory import HEAD
+
+    with db.engine.connect() as conn:
+        auth, tree = conn.execute(select(heads.c.authorization_version, heads.c.tree_revision)).one()
+    sections = client.get(API + "/sections").json()["data"]["items"]
+    assert sections
+    sql_calls.clear()
+    initial = bootstrap(client)
+    assert initial["sections"] == sections
+    assert initial["sections_ready"] and initial["capabilities"]["notes"]
+    assert initial["authorization_version"] == str(auth)
+    assert initial["tree_revision"] == str(tree)
+    assert initial["schema_version"] == HEAD
+    assert len([q for q in sql_calls if "alembic_version" in q or "library_heads" in q]) == 1
+
+    with db.engine.begin() as conn:
+        conn.execute(roots.delete())
+    empty = bootstrap(client)
+    assert empty["sections"] == []
+    assert not empty["sections_ready"] and not empty["capabilities"]["notes"]
+
+
 def test_setting_defaults_and_overrides_match_the_local_workspace(client, db):
     from app.infrastructure.schema import settings
     from app.modules import features

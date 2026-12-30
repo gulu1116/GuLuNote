@@ -1,5 +1,10 @@
 from sqlalchemy import select
-from .schema import closure, folders, note_tags, tags
+from .schema import closure, folders, note_tags, sections, tags
+
+
+def list_sections(conn, lid):
+    query = select(sections).where(sections.c.library_id == lid)
+    return [dict(row) for row in conn.execute(query).mappings()]
 
 
 def descendants(lid, folder_id):

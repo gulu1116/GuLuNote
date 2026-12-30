@@ -1,5 +1,7 @@
 from sqlalchemy import (
     MetaData,
+    column,
+    table as sql_table,
     Date,
     Table,
     Column as C,
@@ -12,6 +14,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.mysql import CHAR, BIGINT, DATETIME, LONGTEXT
 
+# Only Alembic owns this table. Do not include it in library snapshots.
+alembic_version = sql_table("alembic_version", column("version_num"))
 metadata = MetaData()
 ID = CHAR(36, charset="ascii", collation="ascii_bin")
 COUNT = BIGINT(unsigned=True)

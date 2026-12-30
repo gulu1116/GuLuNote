@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from importlib import import_module
 from app.modules import MODULES, features
 from fastapi import FastAPI, Request
-from sqlalchemy import case, select, text
+from sqlalchemy import case, select, true
 from app.boundary import install_boundary
 from app.core.config import Config
 from app.core.errors import require
@@ -16,7 +16,7 @@ from app.core.types import Empty, iso
 from app.infrastructure.db import Database
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
-from app.infrastructure.schema import jobs, heads
+from app.infrastructure.schema import alembic_version, heads, jobs
 from app.infrastructure.uow import locked_library
 from app.http import response, valid_session, write_command
 from app.operations import lookup
@@ -46,6 +46,8 @@ def _build_app(db, management, lan):
     config = db.config
     db.gate.check()
     db.verify()
+    from app.modules.catalog.queries import list_sections
+
     session_secret(config.root)
     app = FastAPI(title="GuLuNote", version=__version__, lifespan=_lifespan)
     app.state.db = db
@@ -60,31 +62,20 @@ def _build_app(db, management, lan):
     def ready(request: Request):
         db.gate.check()
         with db.engine.connect() as c:
-            schema = c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            schema = c.execute(alembic_version.select()).scalar_one()
             lib = db.identity(c)
         return response(request, {"ready": True, "schema_version": schema}, lib["epoch"])
 
     @app.get("/api/v1/bootstrap")
     def bootstrap(request: Request):
         with db.read_library() as (c, lib):
-            schema = c.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            head = c.execute(select(heads).where(heads.c.library_id == lib["id"])).mappings().one()
+            schema, auth, tree = c.execute(
+                select(alembic_version.c.version_num, heads.c.authorization_version, heads.c.tree_revision)
+                .select_from(heads.join(alembic_version, true()))
+                .where(heads.c.library_id == lib["id"])
+            ).one()
             config_values, feature_state = features.read(c, lib)
-            sections = []
-            if (
-                "sections"
-                in __import__("app.infrastructure.schema", fromlist=["metadata"]).metadata.tables
-            ):
-                from app.infrastructure.schema import metadata
-
-                sections = [
-                    dict(r)
-                    for r in c.execute(
-                        select(metadata.tables["sections"]).where(
-                            metadata.tables["sections"].c.library_id == lib["id"]
-                        )
-                    ).mappings()
-                ]
+            sections = list_sections(c, lib["id"])
         secret = lan_scope.scoped(session_secret(config.root), lan_scope.opening.get())
         token = request.cookies.get("gulunote_session", "")
         if not valid_session(token, secret, lib, management):
@@ -100,8 +91,8 @@ def _build_app(db, management, lan):
                 "timezone": lib["timezone"],
                 "sections_ready": bool(sections),
                 "sections": sections,
-                "authorization_version": str(head["authorization_version"]),
-                "tree_revision": str(head["tree_revision"]),
+                "authorization_version": str(auth),
+                "tree_revision": str(tree),
                 "capabilities": {
                     **{k: config_values[k]["value"] for k in features.ACTIONS},
                     "task_actions_v1": True,

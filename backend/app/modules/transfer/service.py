@@ -9,7 +9,7 @@ import os
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now
 from app.core.errors import require
-from app.infrastructure.schema import id_key
+from app.infrastructure.schema import alembic_version, id_key
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
@@ -177,7 +177,7 @@ def export(db, job):
         t = dict(c.execute(select(transfers).where(transfers.c.id == tid)).mappings().one())
         pdf = t["kind"] == "note_pdf"
         payload = t["payload_json"]
-        schema = None if pdf else c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+        schema = None if pdf else c.scalar(alembic_version.select())
         aa = payload.get("assets")
         if aa is None:
             aa = [

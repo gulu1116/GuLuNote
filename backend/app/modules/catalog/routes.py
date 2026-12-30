@@ -2,7 +2,8 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, Expected, Counter
 from app.http import response, write_command
-from .schema import sections, folders
+from .queries import list_sections
+from .schema import folders
 from . import service
 
 
@@ -26,12 +27,7 @@ def register(app):
     @app.get("/api/v1/sections")
     def roots(request: Request):
         with db.read_library() as (c, lib):
-            data = [
-                dict(r)
-                for r in c.execute(
-                    select(sections).where(sections.c.library_id == lib["id"])
-                ).mappings()
-            ]
+            data = list_sections(c, lib["id"])
         return response(request, {"items": data})
 
     @app.get("/api/v1/folders/{id}/children")
