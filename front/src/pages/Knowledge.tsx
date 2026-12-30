@@ -10,11 +10,11 @@ import { readDenied, isNetworkError } from "../lib/network-errors";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { api, getLibraryEpoch } from "../data/session";
+import { api, libraryScope, getLibraryEpoch } from "../data/session";
 import { useAccessView } from "../hooks/access-view";
 import { beginCardRead, cachedCards, saveCards } from "../lib/knowledge-cache";
 import { type KnowledgeCard } from "../lib/knowledge";
-import { SmartCollections } from "../components/SmartCollections";
+import { SmartCollections, type CollectionDraft } from "../components/SmartCollections";
 import { ProjectCard } from "../components/ProjectCard";
 import { KnowledgeCardView } from "../components/KnowledgeCardView";
 import { PageHead, ErrorMessage } from "../components/Primitives";
@@ -32,6 +32,8 @@ export function Knowledge() {
     [error, setError] = useState(""),
     [offline, setOffline] = useState(false),
     [updating, setUpdating] = useState<KnowledgeCard>();
+  const drafts = useMemo(() => new Map<string, CollectionDraft>(), [tab]);
+  const target = params.get("collection");
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
   const { current: currentView } = useAccessView(cache);
   const view = useMemo(() => ({ read: 0, selection: 0 }), [currentView]);
@@ -169,6 +171,9 @@ export function Knowledge() {
         <>
           {tab === "collections" ? (
             <SmartCollections
+              key={JSON.stringify([libraryScope(), target])}
+              target={target}
+              drafts={drafts}
               onCardSaved={() => setParams({ tab: "project" })}
             />
           ) : (

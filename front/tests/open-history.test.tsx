@@ -10,6 +10,7 @@ import { Knowledge } from "../src/pages/Knowledge";
 import { Conversations } from "../src/components/Conversations";
 import { ConversationMessages } from "../src/components/ConversationMessages";
 import { KnowledgeCardView } from "../src/components/KnowledgeCardView";
+import { SmartCollections } from "../src/components/SmartCollections";
 import { ProjectCard } from "../src/components/ProjectCard";
 import { WorkflowRunner } from "../src/components/WorkflowRunner";
 import { PdfSources, TaskSourcesPicker } from "../src/components/QuestionSources";
@@ -700,6 +701,78 @@ it.each(["library", "unmount", "new topic", "current"])(
     } else expect(page.write).not.toHaveBeenCalled();
   },
 );
+
+function Panel(props: Parameters<typeof SmartCollections>[0]) {
+  nodes = walk(SmartCollections(props));
+  return null;
+}
+function Browse() {
+  const view = walk(Knowledge()).find((x) => x.type === SmartCollections);
+  return <Panel key={view.key} {...view.props} />;
+}
+
+it.each(["library", "epoch"] as const)(
+  "never previews another %s's collection and restores unsaved filters on return",
+  async (field) => {
+    setup();
+    page.tab = "collections&collection=c";
+    page.write.mockReset().mockResolvedValue({ items: [], note_ids: [] });
+    const fieldNode = (label: string) => nodes.find((n) => n.props?.["aria-label"] === label)?.props;
+    const edit = () => nodes.find((n) =>
+      n.type === "button" && n.props.children.includes("编辑条件"),
+    );
+    const change = async (value: string) => {
+      page[field] = value;
+      page.scope = page.library + "." + page.epoch + ".1";
+      await act(async () => page.listeners.forEach((notify) => notify()));
+    };
+    const items = (name: string) => ({
+      items: [{ id: "c", revision: "3", name, filters_json: { tag: name } }],
+    });
+    const old = holdRead();
+    await act(async () => root.render(<Browse />));
+    expect(page.api).toHaveBeenCalledWith("/ai/collections");
+    page.api.mockResolvedValue(items("new"));
+    const origin = page[field];
+    await change("second");
+    await act(async () => old.resolve(items("private")));
+    expect(page.write.mock.calls.map(([, body]) => body.filters.tag)).toEqual(["new"]);
+    await act(async () => edit().props.onClick());
+    await act(async () => {
+      fieldNode("合集名称").onChange({ target: { value: "unsaved name" } });
+      fieldNode("合集标签").onChange({ target: { value: "unsaved tag" } });
+    });
+    page.api.mockResolvedValue(items("private"));
+    await change(origin);
+    expect(fieldNode("合集名称")).toBeUndefined();
+    expect(slot("h2").children).toBe("private");
+    page.api.mockResolvedValue(items("new"));
+    await change("second");
+    expect(fieldNode("合集名称").value).toBe("unsaved name");
+    expect(fieldNode("合集标签").value).toBe("unsaved tag");
+    expect(page.write).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("waits for the current library snapshot before offering collection folders", async () => {
+  setup();
+  page.tab = "collections&collection=c";
+  const previous = page.data.preferences;
+  page.data.preferences = { settingsScope: "old.library" };
+  page.write.mockReset().mockResolvedValue({ items: [], note_ids: [] });
+  page.api.mockResolvedValue({
+    items: [{ id: "c", revision: "1", name: "active", filters_json: {} }],
+  });
+  try {
+    await act(async () => root.render(<Browse />));
+    expect(slot("h2")).toBeUndefined();
+    page.data.preferences = { settingsScope: "lib.epoch" };
+    await act(async () => root.render(<Browse />));
+    expect(slot("h2").children).toBe("active");
+  } finally {
+    page.data.preferences = previous;
+  }
+});
 
 it("does not redisplay cards from cache or a delayed response after explicit denial", async () => {
   await open(false);

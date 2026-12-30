@@ -4,10 +4,10 @@ import { bindValue, fixedSelect, entryOption } from "./options";
 import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
 import { confirmDanger } from "../lib/confirm";
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
-import { write } from "../data/session";
+import { libraryScope, write } from "../data/session";
 import { sectionNames, type Section } from "../data/types";
 import { folderOptions } from "./FolderPicker";
 import { folderPath, notesById, relativeTime } from "../lib/domain";
@@ -24,7 +24,13 @@ import { NoteList } from "./NoteList";
 import { ErrorMessage, Icon } from "./Primitives";
 import { ProjectCard } from "./ProjectCard";
 
-export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
+export type CollectionDraft = Collection & { query: string; pending?: Promise<unknown> };
+
+export function SmartCollections({ target, drafts, onCardSaved }: {
+  target: string | null;
+  drafts: Map<string, CollectionDraft>;
+  onCardSaved: () => void;
+}) {
   const { data } = useLibrary(),
     navigate = useNavigate();
   const [items, setItems] = useState<Collection[]>([]),
@@ -43,17 +49,52 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
   });
   const ids = matches?.map((item) => item.id) || [];
   const notes = notesById(data!.notes);
-  const [params] = useSearchParams();
-  const target = params.get("collection");
+  const library = libraryScope();
+  const active = useRef(false);
+  const current = () => active.current && libraryScope() === library;
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  // The parent keys this page by library and target. Keep only unsaved
+  // fields in memory while the collections tab is open, never old matches.
+  useLayoutEffect(() => {
+    if (editing)
+      drafts.set(library, { id, name, query, revision, filters_json: filters });
+    else if (!loading && !error) drafts.delete(library);
+  }, [editing, name, query, revision, filters, id, loading, error]);
+
+  async function commit(path: string, body: object) {
+    if (!current()) return;
+    const draft = drafts.get(library);
+    const pending = write(path, body);
+    if (draft) draft.pending = pending;
+    const result = await pending;
+    if (drafts.get(library) === draft) drafts.delete(library);
+    return result;
+  }
+
+  async function list() {
+    const pending = drafts.get(library)?.pending;
+    if (pending) await pending.catch(() => {});
+    if (!current()) return { items: [] };
+    return listCollections();
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    choose();
-    setEditing(false);
     return observeResult(
-      listCollections(),
+      list(),
       async (r) => {
+        if (!current()) return;
         setItems(r.items);
+        const draft = drafts.get(library);
+        if (draft && draft.id === (target || "")) {
+          choose(draft);
+          setQuery(draft.query);
+          setEditing(true);
+          return;
+        }
         if (target) {
           const item = requireCollection(r, target, "原合集已失效，请重新选择");
           choose(item);
@@ -111,13 +152,14 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
     const title = name.trim();
     return submit(
       () =>
-        write("/ai/collections", {
+        commit("/ai/collections", {
           id: id || undefined,
           expected_revision: revision,
           name: title,
           filters,
         }),
       (r) => {
+        if (!current()) return;
         if (!id) {
           navigate("/knowledge?collection=" + r.id);
           return;
@@ -148,14 +190,16 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
       return;
     return submit(
       () =>
-        write(`/ai/collections/${id}/delete`, {
+        commit(`/ai/collections/${id}/delete`, {
           expected_revision: revision,
         }),
-      () => navigate("/knowledge", { replace: true }),
+      () => current() && navigate("/knowledge", { replace: true }),
     );
   }
 
-  if (loading) return <p role="status">正在读取合集…</p>;
+  const owner = data!.preferences.settingsScope;
+  if (loading || (owner && library !== owner))
+    return <p role="status">正在读取合集…</p>;
   if (!id && !editing)
     return (
       <section className="collection-list">
@@ -410,7 +454,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
               }}
               scopeRef={{ collection: id }}
               title={name + " · 接续"}
-              onSaved={onCardSaved}
+              onSaved={() => current() && onCardSaved()}
             />
           )}
           {matches.slice(0, limit).map((row) => {
