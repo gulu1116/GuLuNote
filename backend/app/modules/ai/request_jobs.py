@@ -41,8 +41,9 @@ def current_pair(library):
     )
 
 
+_CURRENT = current_pair(dict(id=bindparam("lid"), epoch=bindparam("current_epoch")))
 _ATTEMPT = update(requests).where(
-    current_pair(dict(id=bindparam("lid"), epoch=bindparam("current_epoch"))),
+    _CURRENT,
     requests.c.id == bindparam("rid"), jobs.c.id == bindparam("jid"),
     jobs.c.attempt == bindparam("claimed"),
     (jobs.c.lease_token == bindparam("token")) | jobs.c.lease_token.is_(None),
@@ -57,12 +58,22 @@ def update_attempt(tx, job, *conditions, **changes):
     )).rowcount
 
 
+_REQUEST = _CURRENT & (requests.c.id == bindparam("target"))
+_CANCEL = update(requests).where(ACTIVE_PAIR).values({
+    requests.c.state: "cancelled", jobs.c.state: "cancelled", jobs.c.cancel_requested: True,
+})
+_CANCEL_ONE = _CANCEL.where(_REQUEST)
+_EXISTS = select(requests.c.id).where(_REQUEST)
+# Let MySQL start with a small active range or look up each matching request's job by ID.
+# A library-wide job scan decodes every other provider's JSON even for a single match.
+_CANCEL_PROVIDER = _CANCEL.where(_CURRENT, requests.c.provider_id == bindparam("target")).prefix_with(
+    "/*+ JOIN_INDEX(jobs PRIMARY, ix_jobs_claim) */", dialect="mysql"
+)
+
+
 def cancel_requests(tx, id, *, by_provider=False):
-    r, j = requests.c, jobs.c
-    scope = current_pair(tx.library) & ((r.provider_id if by_provider else r.id) == id)
+    params = dict(lid=tx.lid, current_epoch=tx.epoch, target=id)
+    changed = tx.conn.execute(_CANCEL_PROVIDER if by_provider else _CANCEL_ONE, params)
     # A worker can finish the attempt before updating the request, e.g. on lease expiry.
-    changed = tx.conn.execute(update(requests).where(scope, ACTIVE_PAIR).values({
-        r.state: "cancelled", j.state: "cancelled", j.cancel_requested: True,
-    }))
     if not by_provider and not changed.rowcount:
-        require(tx.conn.scalar(select(r.id).where(scope)), "NOT_FOUND", "请求不存在", 404)
+        require(tx.conn.scalar(_EXISTS, params), "NOT_FOUND", "请求不存在", 404)
