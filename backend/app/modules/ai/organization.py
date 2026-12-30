@@ -4,8 +4,7 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.modules.notes import editing, service as notes
-from app.modules.catalog.queries import tag_details
-from app.modules.catalog.schema import note_tags
+from app.modules.catalog.schema import note_tags, tags
 from app.modules.catalog.service import NoteDestinations, location, path, paths_for, undo_created
 from .schema import analyses, operations
 
@@ -41,14 +40,23 @@ def _applicable(tx, a, cmd, n):
     )
 
 
-def current_tags(tx, ids):
-    result = {id: set() for id in ids}
-    if result:
-        for nid, tid in tx.conn.execute(select(note_tags.c.note_id, note_tags.c.tag_id).where(
-            note_tags.c.note_id.in_(result)
-        )):
-            result[nid].add(tid)
-    return result
+def _tag_links(tx, ids):
+    # Undo records compare raw links. Metadata events include only visible library tags.
+    grouped = {id: (set(), []) for id in ids}
+    if grouped:
+        query = select(note_tags.c.note_id, note_tags.c.tag_id, tags.c.id).outerjoin(
+            tags, (tags.c.id == note_tags.c.tag_id) & (tags.c.library_id == tx.lid)
+        ).where(note_tags.c.note_id.in_(grouped)).order_by(note_tags.c.tag_id)
+        for nid, tid, visible in tx.conn.execute(query):
+            linked, displayed = grouped[nid]
+            linked.add(tid)
+            if visible is not None:
+                displayed.append(visible)
+    return grouped
+
+
+def _named_tags(tx, cmd, known):
+    return {name: known.get(name) or editing.tag_id(tx, name) for name in dict.fromkeys(cmd.tag_names)}
 
 
 def _target(tx, a, cmd):
@@ -89,7 +97,6 @@ def apply_analysis(tx, id, cmd):
     note = check_apply(tx, id, cmd)
     analysis = tx.conn.execute(select(analyses).where(analyses.c.id == id)).mappings().first()
     _applicable(tx, analysis, cmd, note)
-    note.update(tag_details(tx.conn, [note["id"]], tag_library=tx.lid)[note["id"]])
     return _apply(tx, cmd, analysis, note, cmd.operation_id)
 
 
@@ -115,25 +122,30 @@ def apply_group(tx, items):
             ready.append((rid, cmd, a, note))
         except Problem as exc:
             results[rid] = {"error": exc.code}
-    labels = tag_details(tx.conn, notes_seen, tag_library=tx.lid)
-    existing = current_tags(tx, notes_seen)
+    links = _tag_links(tx, (n["id"] for _, cmd, _, n in ready if cmd.tag_ids or cmd.tag_names))
+    known = {}
     for rid, cmd, a, note in ready:
-        note.update(labels[note["id"]])
         try:
             with tx.savepoint():
                 # 外层命令统一去重，每篇保留独立的可撤销记录。
-                results[rid] = _apply(tx, cmd, a, note, uid(), existing[note["id"]])
+                operation_id = uid()
+                names = _named_tags(tx, cmd, known)
+                results[rid] = _apply(tx, cmd, a, note, operation_id, links=links.get(note["id"]), names=names)
+            known.update(names)
         except Problem as exc:
             results[rid] = {"error": exc.code}
     return {"items": results}
 
 
-def _apply(tx, cmd, a, n, operation_id, existing_tags=None, *, automatic=False):
-    if existing_tags is None:
-        existing_tags = current_tags(tx, [n["id"]])[n["id"]] if cmd.tag_names or cmd.tag_ids else set()
-    tag_ids = [*cmd.tag_ids, *(editing.tag_id(tx, name) for name in cmd.tag_names)]
+def _apply(tx, cmd, a, n, operation_id, *, links=None, names=None, automatic=False):
+    if links is None and (cmd.tag_names or cmd.tag_ids):
+        links = _tag_links(tx, [n["id"]])[n["id"]]
+    existing_tags, visible = links or (set(), [])
+    if names is None:
+        names = _named_tags(tx, cmd, {})
+    tag_ids = set(cmd.tag_ids).union(names.values())
     target, created_folders = _target(tx, a, cmd)
-    added = set(tag_ids) - existing_tags
+    added = tag_ids - existing_tags
     moving = target and target.id != n["folder_id"]
     require(
         moving or added,
@@ -152,7 +164,9 @@ def _apply(tx, cmd, a, n, operation_id, existing_tags=None, *, automatic=False):
     else:
         editing.validate_tags(tx, set(cmd.tag_ids), "Missing tags")
         move = editing.move_values(target) if moving else {}
-        after = {**n, **editing.amend(tx, n, move, set(tag_ids) - set(n["tag_ids"]), set())}
+        if tag_ids:
+            n["tag_ids"] = visible
+        after = {**n, **editing.amend(tx, n, move, tag_ids.difference(visible), set())}
     tx.conn.execute(update(analyses).where(analyses.c.id == a["id"]).values(state="applied"))
     paths = paths_for(tx.conn, tx.lid, [n["folder_id"], after["folder_id"]])
 
@@ -215,7 +229,7 @@ def undo(tx, id):
     )
     added = set(payload["added_tag_ids"])
     if added:
-        existing = current_tags(tx, [note["id"]])[note["id"]]
+        existing = set(tx.conn.scalars(select(note_tags.c.tag_id).where(note_tags.c.note_id == note["id"])))
         require(added <= existing, "UNDO_CONFLICT", "部分标签之后已改变，请先核对标签")
     if moved:
         values = editing.move_values(location(tx, before["folder_id"]), undo=note, conflict="UNDO_CONFLICT")

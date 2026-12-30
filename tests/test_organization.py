@@ -392,6 +392,53 @@ def test_undo_removes_only_untouched_empty_proposed_directories(client, db, monk
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["markdown"] == "正文"
 
 
+def test_group_reuses_committed_labels_only_and_keeps_raw_links_out_of_events(client, db, monkeypatch, sql_calls):
+    from app.infrastructure.schema import events
+    from app.modules.catalog.schema import note_tags
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    notes = [post(client, "/notes", title=f"分组{i}").json()["data"] for i in range(4)]
+    target = next(s["root_folder_id"] for s in client.get("/api/v1/sections").json()["data"]["items"]
+                  if s["code"] == "work")
+    nid, missing = notes[2]["id"], uid()
+    with db.engine.begin() as conn:
+        conn.execute(note_tags.insert().values(note_id=nid, tag_id=missing, library_id=notes[2]["library_id"]))
+    monkeypatch.setattr(service, "invoke", lambda *args: {
+        "summary": "总结", "keywords": [], "tag_suggestions": ["公用"],
+        "folder_candidates": [{"folder_id": target, "reason": "主题匹配"}],
+    })
+    batch = send(client, "/ai/organization/batches", provider_id=provider["id"], note_ids=[n["id"] for n in notes])
+    for _ in notes:
+        assert run_once(db)
+    items = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]["items"]
+    op = uid()
+    commands = {
+        item["request_id"]: dict(**application(item["result"]), operation_id=op, library_epoch=client.epoch,
+                                 folder_id=target, tag_names=["公用"])
+        for item in items
+    }
+    keys = list(commands)
+    # The first savepoint creates the new tag and then fails explicit tag validation.
+    commands[keys[0]]["tag_ids"] = [uid()]
+    sql_calls.clear()
+    result = post(client, "/ai/organization/apply", operation_id=op, items=commands).json()["data"]["items"]
+    statements = list(sql_calls)
+    assert result[keys[0]] == {"error": "INVALID_INPUT"}
+    assert all(result[k]["applied"] for k in keys[1:])
+    rows = [client.get("/api/v1/notes/" + n["id"]).json()["data"] for n in notes]
+    assert rows[0]["folder_id"] == notes[0]["folder_id"] and rows[0]["tags"] == []
+    assert all(n["folder_id"] == target and n["tags"] == ["公用"] for n in rows[1:])
+    with db.engine.connect() as conn:
+        delta = conn.scalar(select(events.c.delta).where(events.c.entity_id == nid, events.c.operation_id == op))
+        assert delta["tag_ids"] == [[], rows[2]["tag_ids"]]
+        assert set(conn.scalars(select(note_tags.c.tag_id).where(note_tags.c.note_id == nid))) == {
+            missing, *rows[2]["tag_ids"]
+        }
+    assert sum(q.startswith("SELECT") and "tags.name_key_hash =" in q for q in statements) == 2
+    assert sum(q.startswith("SELECT") and "note_tags." in q for q in statements) == 2
+
+
 def test_group_checks_original_tree_and_keeps_individual_undo(client, db, monkeypatch, sql_calls):
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
