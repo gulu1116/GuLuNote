@@ -85,3 +85,35 @@ def test_restore_rejects_broken_relationships_before_changing_library(client, db
     assert not db.gate.intent.exists() and not db.gate.active.exists()
     assert client.get(f"/api/v1/notes/{nid}").status_code == 200
     assert client.get(f"/api/v1/assets/{aid}/download").content == b"data"
+
+
+def test_streamed_originals_match_the_full_snapshot_and_detect_late_changes(client, db, monkeypatch):
+    from pathlib import Path
+    from app.core.errors import Problem
+    from app.supervisor.inventory import capture, inventory, readback
+
+    nid = post(client, "/notes").json()["data"]["id"]
+    content = bytes(range(256)) * 1024 + b"tail"
+    aid = upload(client, nid, content)
+    path = db.asset_root / aid / "original"
+    with db.snapshot() as conn:
+        _, tables, files = capture(conn, db.asset_root)
+        expected = inventory(tables, files)
+        assert files[f"assets/{aid}/original"] == content
+        read = Path.read_bytes
+
+        def bounded(source):
+            assert source != path
+            return read(source)
+
+        monkeypatch.setattr(Path, "read_bytes", bounded)
+        assert readback(conn, db.asset_root) == expected
+        try:
+            for broken in (content[:-1], content[:-1] + b"x", content + b"x"):
+                path.write_bytes(broken)
+                with pytest.raises(Problem, match="Original file mismatch") as error:
+                    readback(conn, db.asset_root)
+                assert (error.value.code, error.value.status) == ("INVALID_BACKUP", 422)
+        finally:
+            path.write_bytes(content)
+        assert readback(conn, db.asset_root) == expected

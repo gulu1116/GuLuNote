@@ -1,15 +1,26 @@
 """Private paths and durable, same-volume publication of completed files."""
 
-from hashlib import file_digest
+from hashlib import sha256
 from pathlib import Path
 import os
 import time
 from uuid import uuid4
 
 
-def file_sha256(path):
+def file_fingerprint(path, *, size_hint=256 * 1024):
+    """Count and hash the same bytes on one descriptor, including a short final read."""
+    size, checksum = 0, sha256()
     with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
+        # The hint only sizes the buffer. A truncated or extended file must still be read to EOF.
+        buf = memoryview(bytearray(min(256 * 1024, max(16 * 1024, size_hint))))
+        while n := stream.readinto(buf):
+            size += n
+            checksum.update(buf[:n])
+    return size, checksum.hexdigest()
+
+
+def file_sha256(path):
+    return file_fingerprint(path)[1]
 
 
 def restrict_private_path(path):

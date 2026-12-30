@@ -12,7 +12,9 @@ from app.modules.ai import ACTIVE_REQUESTS
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
 from .migrations import upgrade
-from .inventory import HEAD, capture, columns, convert, decode, encode, inventory, schema, strip_authority
+from .inventory import (
+    HEAD, columns, convert, decode, encode, inspect_snapshot, inventory, readback, schema, strip_authority,
+)
 from .validation import valid
 
 
@@ -162,8 +164,7 @@ def load(engine, snapshot, root: Path, checkpoints: Path, *, resume=False, progr
         else:
             durable_write(dest, content)
     with engine.connect() as conn:
-        _, actual, originals = capture(conn, root)
-        valid(inventory(actual, originals) == inventory(tables, files), "Trial readback mismatch")
+        valid(readback(conn, root) == inventory(tables, files), "Trial readback mismatch")
 
 
 def build(db, snapshot, target, directory, *, at, resume=False):
@@ -190,7 +191,7 @@ def build(db, snapshot, target, directory, *, at, resume=False):
         lid = data["libraries"][0]["id"]
         data["search_documents"] = [document(lid, row) for row in data["notes"]]
         with engine.begin() as conn:
-            before = capture(conn, root)[1]
+            before = inspect_snapshot(conn, root)[1]
             fields = columns(revision)
             for name, rows in source.items():
                 old = before[name]
@@ -203,8 +204,7 @@ def build(db, snapshot, target, directory, *, at, resume=False):
                 )
             apply_changes(conn, before, data)
             del before
-            _, actual, originals = capture(conn, root)
-            result = inventory(actual, originals)
+            result = readback(conn, root)
             valid(inventory(data, files) == result, "Candidate readback mismatch")
             target["watermark"] = data["library_heads"][0]["write_seq"]
             target["asset_device"] = str(root.stat().st_dev)

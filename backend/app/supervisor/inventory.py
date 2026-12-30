@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
+from app.platform.files import file_fingerprint
 from app.infrastructure.schema import alembic_version, metadata, CHAR
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
@@ -107,12 +108,19 @@ def capture_active(conn, db):
 
 
 def capture(conn, root):
+    files = {}
+    revision, tables, _ = inspect_snapshot(conn, root, files=files)
+    return revision, tables, files
+
+
+def inspect_snapshot(conn, root, *, files=None):
+    """Validate the entire snapshot. Only an export or exact copy needs original bytes."""
     revision = schema(conn)
     tables = {}
     for name, cols in columns(revision).items():
         rows = conn.execute(select(*cols).order_by(*metadata.tables[name].primary_key)).mappings()
         tables[name] = [{k: encode(v) for k, v in row.items()} for row in rows]
-    files = {}
+    originals = {}
     for a in tables["assets"]:
         if a["state"] == "ready":
             path = root / a["storage_key"]
@@ -122,9 +130,14 @@ def capture(conn, root):
                 and path.is_file(),
                 "Missing or unsafe original",
             )
-            files["assets/" + a["storage_key"]] = path.read_bytes()
-    check(tables, {k: (len(data), sha(data)) for k, data in files.items()}, revision)
-    return revision, tables, files
+            key = "assets/" + a["storage_key"]
+            if files is None:
+                originals[key] = file_fingerprint(path, size_hint=a["bytes"])
+            else:
+                files[key] = content = path.read_bytes()
+                originals[key] = len(content), sha(content)
+    check(tables, originals, revision)
+    return revision, tables, originals
 
 
 def check(tables, originals, revision):
@@ -250,11 +263,20 @@ def _key_rows(name, rows, value):
     return items
 
 
+def readback(conn, root):
+    _, tables, originals = inspect_snapshot(conn, root)
+    return _report(tables, ((k, checksum) for k, (_, checksum) in originals.items()))
+
+
 def inventory(tables, files):
+    return _report(tables, ((k, sha(data)) for k, data in files.items()))
+
+
+def _report(tables, originals):
     report = {}
     for name, rows in sorted(tables.items()):
         report[name] = dict(sorted(_key_rows(name, rows, digest).items()))
-    report["originals"] = {name: sha(data) for name, data in sorted(files.items())}
+    report["originals"] = dict(sorted(originals))
     return report
 
 

@@ -17,12 +17,12 @@ from .inventory import (
     HEAD,
     OLD,
     archive_report,
-    capture,
     capture_active,
     convert,
     difference,
     inventory,
     read_package,
+    readback,
 )
 from .validation import valid
 
@@ -333,12 +333,12 @@ def finish_rollback(db, record, directory):
         "Protected package changed",
     )
     with isolated(db, record["trial"]) as trial, trial.connect() as conn:
-        actual = capture(conn, directory / "trial-originals")
-        valid(inventory(*actual[1:]) == inventory(*read_package(retained)[1:]), "Trial changed")
+        actual = readback(conn, directory / "trial-originals")
+        valid(actual == inventory(*read_package(retained)[1:]), "Trial changed")
     target = record["new"]
     with isolated(db, target["db_schema"]) as engine, engine.connect() as conn:
-        actual = capture(conn, db.config.root / target["asset_root"])
-        valid(digest(inventory(*actual[1:])) == record["baseline"], "Candidate changed")
+        actual = readback(conn, db.config.root / target["asset_root"])
+        valid(digest(actual) == record["baseline"], "Candidate changed")
     return switch(db, record, directory)
 
 
