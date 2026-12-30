@@ -6,13 +6,14 @@ import { confirmDanger } from "../lib/confirm";
 import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
+import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import { libraryScope } from "../data/session";
 import { isNetworkError } from "../lib/network-errors";
 import { copyText } from "../lib/clipboard";
 import {
   draft,
-  enqueue,
+  finishDraft,
   CAPTURE_LIMIT,
   flags,
   freeze,
@@ -121,8 +122,9 @@ export function Composer({
     (!input.markdown.trim() && !input.files.length) ||
     tooLong;
   function change(next: Input) {
-    setInput(next);
-    void saveDraft(key, next).catch(() =>
+    const saved = { ...next, draftVersion: uid() };
+    setInput(saved);
+    void saveDraft(key, saved, input).catch(() =>
       setIssue("本机保存失败，请先复制输入"),
     );
   }
@@ -176,7 +178,7 @@ export function Composer({
     try {
       if (!zone) throw Error("缺少库时区，输入已保留");
       const row = freeze(input, zone, alone || !flags().period_enabled);
-      await enqueue(row, key);
+      await finishDraft(key, input, row);
       setInput({ markdown: "", files: [], source: sourceId });
       setNotice("");
       setIssue("");

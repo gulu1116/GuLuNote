@@ -92,7 +92,12 @@ type PendingFile = {
   complete: string;
   file: File;
 };
-export type Input = { markdown: string; files: File[]; source?: string };
+export type Input = {
+  markdown: string;
+  files: File[];
+  source?: string;
+  draftVersion?: string;
+};
 export type Pending = {
   origin: Authorization;
   capture_id: string;
@@ -139,21 +144,60 @@ const queue = () =>
   });
 let connection: ReturnType<typeof queue> | undefined;
 const store = () => (connection ??= queue());
-export async function saveDraft(key: string, input: Input) {
-  const db = await store();
-  if (input.markdown || input.files.length) await db.put("draft", input, key);
-  else await db.delete("draft", key);
+export async function saveDraft(key: string, input: Input, previous: Input) {
+  if (!input.markdown && !input.files.length) return finishDraft(key, previous);
+  await (await store()).put("draft", input, key);
 }
 export async function draft(key: string): Promise<Input | undefined> {
-  return (await store()).get("draft", key);
+  const tx = (await store()).transaction("draft", "readwrite");
+  const input: Input | undefined = await tx.store.get(key);
+  if (input?.files.length && !input.draftVersion) {
+    // 给带附件的旧草稿补上标识，不能仅用文件名和大小判断原件。
+    input.draftVersion = uid();
+    try {
+      await Promise.all([tx.store.put(input, key), tx.done]);
+    } catch {
+      // 空间不足时仍可取回原件。未写入的标识不会匹配并删除旧草稿。
+    }
+  }
+  return input;
 }
-export async function enqueue(row: Pending, key: string) {
+
+// 清空和入队只移除本次输入。旧窗口可能没有版本或沿用原版本，所以还要核对内容。
+export async function finishDraft(key: string, input: Input, row?: Pending) {
   const db = await store();
-  const tx = db.transaction(["pending", "draft"], "readwrite");
-  await tx.objectStore("pending").add(row);
-  await tx.objectStore("draft").delete(key);
-  await tx.done;
-  updated();
+  const tx = db.transaction(row ? ["pending", "draft"] : ["draft"], "readwrite");
+  try {
+    const drafts = tx.objectStore("draft");
+    const current: Input | undefined = await drafts.get(key);
+    if (row) await tx.objectStore("pending").add(row);
+    if (
+      current &&
+      current.draftVersion === input.draftVersion &&
+      current.markdown === input.markdown &&
+      current.source === input.source &&
+      current.files.length === input.files.length &&
+      current.files.every((file, i) => {
+        const other = input.files[i];
+        return (
+          file.name === other.name &&
+          file.size === other.size &&
+          file.type === other.type &&
+          file.lastModified === other.lastModified
+        );
+      })
+    ) await drafts.delete(key);
+    await tx.done;
+  } catch (error) {
+    try {
+      tx.abort();
+    } catch {
+      // 请求失败时 IndexedDB 可能已中止此事务。
+    }
+    await tx.done.catch(() => {});
+    throw error;
+  }
+  if (row) updated();
 }
 export async function pending(): Promise<Pending[]> {
   const rows: Pending[] = await (await store()).getAll("pending");
