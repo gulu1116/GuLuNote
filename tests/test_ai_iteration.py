@@ -117,6 +117,35 @@ def test_analysis_covers_document_tail_and_reports_partial_budget(client, db, mo
     assert len(parts) == 24 and covered == 288000
 
 
+def test_directory_scores_keep_repeated_terms_and_reset_for_each_note(client, db):
+    from app.core.types import uid
+    from app.infrastructure.uow import ReadContext
+    from app.modules.ai.analysis_context import directory_context, directory_index
+    from app.modules.ai.schema import classification_preferences
+
+    roots = client.get("/api/v1/sections").json()["data"]["items"]
+    root = next(s["root_folder_id"] for s in roots if s["code"] == "work")
+    single, repeated, other, source, preferred = [
+        post(client, "/folders", parent_id=root, name=name).json()["data"]["id"]
+        for name in ["A MySQL", "Z mysql MYSQL", "X postgres", "B source", "C preferred"]
+    ]
+    with db.engine.begin() as conn:
+        tx = ReadContext(conn, db.identity(conn))
+        conn.execute(classification_preferences.insert().values(
+            id=uid(), library_id=tx.lid, folder_id=preferred, keyword="MySQL", enabled=True
+        ))
+        index = directory_index(tx)
+
+        def ranked(text):
+            note = {"folder_id": source, "markdown": text, "title": ""}
+            return [r["folder_id"] for r in directory_context(tx, note, index) if r["parent_id"]]
+
+        assert ranked("mysql") == [preferred, source, repeated, single, other]
+        # "re" in Postgres matches twice in "preferred", even without the preference.
+        assert ranked("Postgres") == [source, other, preferred, single, repeated]
+        assert ranked("YS") == [source, repeated, single, preferred, other]
+
+
 def test_directory_candidates_are_ranked_across_large_tree(client, db):
     from app.infrastructure.uow import internal
     from app.modules.catalog.service import create

@@ -1,6 +1,9 @@
 """Bounded, traceable inputs for analysis; helpers never modify a note."""
 
 from bisect import bisect_right
+from collections import defaultdict
+from functools import lru_cache
+from heapq import nsmallest
 from itertools import accumulate
 import json
 import re
@@ -9,24 +12,19 @@ from app.core.errors import require, Problem
 from app.modules.catalog.schema import folders, sections
 from app.modules.notes.document_parser import parser
 from app.modules.notes.schema import notes
+from .schema import classification_preferences as prefs
 
 PART_SIZE = 12000
 MAX_PARTS = 24
 
 
 def directory_index(tx):
-    rows = {
-        f["id"]: dict(f)
-        for f in tx.conn.execute(
-            select(folders)
-            .join(sections, sections.c.id == folders.c.section_id)
-            .where(
-                folders.c.library_id == tx.lid,
-                folders.c.state == "active",
-                sections.c.code != "inbox",
-            )
-        ).mappings()
-    }
+    query = select(folders.c.id, folders.c.name, folders.c.parent_id, folders.c.is_root).join(
+        sections, sections.c.id == folders.c.section_id
+    ).where(
+        folders.c.library_id == tx.lid, folders.c.state == "active", sections.c.code != "inbox"
+    )
+    rows = {row.id: row for row in tx.conn.execute(query)}
 
     def names(fid):
         result, visited = [], set()
@@ -34,19 +32,19 @@ def directory_index(tx):
             if fid not in rows or fid in visited:
                 return []
             visited.add(fid)
-            result.append(rows[fid]["name"])
-            fid = rows[fid]["parent_id"]
-        return list(reversed(result))
+            _, name, fid, _ = rows[fid]
+            result.append(name)
+        result.reverse()
+        return result
 
-    examples = {}
-    for fid, title in tx.conn.execute(
-        select(notes.c.folder_id, notes.c.title)
-        .where(notes.c.library_id == tx.lid, notes.c.state == "active")
-        .order_by(notes.c.updated_at.desc())
-    ):
-        if len(examples.setdefault(fid, [])) < 3:
-            examples[fid].append(title)
-    from .schema import classification_preferences as prefs
+    examples = defaultdict(list)
+    titles = select(notes.c.folder_id, notes.c.title).where(
+        notes.c.library_id == tx.lid, notes.c.state == "active"
+    ).order_by(notes.c.updated_at.desc())
+    with tx.conn.execute(titles.execution_options(yield_per=128)) as recent:
+        for fid, title in recent:
+            if fid in rows and len(examples[fid]) < 3:
+                examples[fid].append(title)
 
     preferences = tx.conn.execute(select(prefs.c.folder_id, prefs.c.keyword).where(
         prefs.c.library_id == tx.lid, prefs.c.enabled.is_(True)
@@ -65,16 +63,22 @@ def directory_context(tx, note, index=None):
     text = (note["title"] + " " + note["markdown"]).casefold()
     preferred = {fid for fid, keyword in preferences if keyword.casefold() in text}
 
+    # Keep both term and substring scores bounded to this note.
+    contains = lru_cache(maxsize=1024)(text.__contains__)
+
+    @lru_cache(maxsize=1024)
+    def weight(term):
+        # Terms repeated along paths still contribute for every occurrence.
+        return 8 * contains(term) + sum(contains(term[i:i + 2]) for i in range(len(term) - 1))
+
     def rank(item):
-        f, path, terms = item
-        score = sum(8 for t in terms if t in text)
-        score += sum(1 for t in terms for i in range(len(t) - 1) if t[i : i + 2] in text)
-        return (f["id"] not in preferred, f["id"] != note["folder_id"], not f["is_root"], -score, path)
+        (fid, _, _, root), path, terms = item
+        score = sum(map(weight, terms))
+        return (fid not in preferred, fid != note["folder_id"], not root, -score, path)
 
     return [
-        dict(folder_id=f["id"], name=f["name"], parent_id=f["parent_id"],
-             path=path, preferred=f["id"] in preferred)
-        for f, path, _ in sorted(candidates, key=rank)[:100] if path
+        dict(folder_id=f.id, name=f.name, parent_id=f.parent_id, path=path, preferred=f.id in preferred)
+        for f, path, _ in nsmallest(100, candidates, key=rank) if path
     ]
 
 
