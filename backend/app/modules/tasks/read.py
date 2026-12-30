@@ -22,20 +22,24 @@ UNPLANNED = and_(tasks.c.plan_kind == "none", *(field.is_(None) for field in _ST
 
 
 def calendar_candidates(window, view=None):
-    # Goals outside the displayed range still contribute to rescheduling.
-    if view == "schedule":
-        return or_(tasks.c.task_type == "schedule", tasks.c.plan_kind.in_(dates.GOALS))
-    if not window or window.left.year <= 1000 or window.right.year >= 9999:
+    if window.left.year <= 1000 or window.right.year >= 9999:
         return ~UNPLANNED
     # A civil midnight is less than one day from UTC. Round outwards for
     # offsets and inclusive due dates, then use Window.matches for exact bounds.
     first = func.coalesce(*_START, *_END)
     last = func.coalesce(*_END, *_START)
     pad = timedelta(days=1)
-    return or_(
-        tasks.c.plan_kind != "none",
-        and_(first <= window.right.date() + pad, last >= window.left.date() - pad),
-    )
+    if view == "future":
+        # Future placement uses the local day of one endpoint.
+        start, stop = window.start - pad, window.stop + pad
+        timed = or_(first.between(start, stop), last.between(start, stop))
+    else:
+        timed = and_(first <= window.right.date() + pad, last >= window.left.date() - pad)
+    # Goals outside the displayed range still contribute to rescheduling.
+    candidates = or_(tasks.c.plan_kind != "none", timed)
+    if view == "schedule":
+        candidates &= or_(tasks.c.task_type == "schedule", tasks.c.plan_kind.in_(dates.GOALS))
+    return candidates
 
 
 def scan(conn, query, size):

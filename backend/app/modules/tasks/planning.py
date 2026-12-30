@@ -101,14 +101,14 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     total = 0
     conflicts = set()
     reschedule = done = 0
-    scope = dates.Window(start, stop, clock.timezone, view) if view in dates.GOALS else None
+    scope = dates.Window(start, stop, clock.timezone, view)
     candidates = calendar_candidates(scope, view)
     for task, completed, _ in actions.collect(conn, lid, query, include_done, calendar=candidates):
         tid = task["id"]
         times = dates.bounds(task, clock.timezone)
         facts = dates.facts(task, clock, times)
         reschedule += int(not completed and facts["reschedule"])
-        if scope and not scope.matches(task, times):
+        if view in dates.GOALS and not scope.matches(task, times):
             continue
         positions = list(placement(view, task, facts, days, times))
         if not positions and "goals" in cells and task["plan_kind"] in dates.GOALS:
