@@ -210,6 +210,32 @@ def test_provider_rejects_untyped_or_unregistered_agent_options(client, paramete
     assert response.status_code == 422
 
 
+def test_provider_parameter_precedence_and_wire_fields(client):
+    from app.modules.ai.provider import wire
+
+    values = dict(
+        kind="openai_compatible_chat_completions", display_name=" 模型 ", model=" 测试 ",
+        endpoint="https://agent.example/v1/",
+    )
+    for params, message in [
+        ({"temperature": False, "unregistered": 1}, "模型参数未登记"),
+        ({"temperature": True}, "模型参数格式或范围不正确"),
+        ({"max_tokens": 1.0}, "模型参数格式或范围不正确"),
+        ({"agent_mode": 1}, "模型参数格式或范围不正确"),
+    ]:
+        result = post(client, "/providers", **values, parameters=params)
+        assert result.status_code == 422
+        assert result.json()["error"]["message"] == message
+    for temperature, limit in ((0, 1), (2.0, 32768)):
+        params = {"max_tokens": limit, "agent_mode": True, "temperature": temperature}
+        pid = post(client, "/providers", **values, parameters=params).json()["data"]["id"]
+        records = client.get("/api/v1/providers").json()["data"]["items"]
+        saved = next(p for p in records if p["id"] == pid)
+        assert saved["parameters_json"] == params
+        expected = {"model": "测试", "messages": [], "temperature": temperature, "max_tokens": limit}
+        assert wire(saved, []) == httpx.Request("POST", "https://agent.example", json=expected).content
+
+
 def test_cancelling_during_retry_prevents_another_external_dispatch(client, db, monkeypatch):
     pid, note, _ = setup_agent(client)
     request = ask(client, pid, note)

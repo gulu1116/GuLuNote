@@ -8,6 +8,11 @@ from app.core.errors import Problem, require
 from app.core.json_output import model_json, object_json
 
 dispatch_guard = ContextVar("ai_dispatch_guard", default=None)
+# Preserve request byte order. Agent mode and mock scenarios are local controls.
+CHAT_PARAMETERS = {
+    "temperature": lambda v: type(v) in (int, float) and 0 <= v <= 2,
+    "max_tokens": lambda v: type(v) is int and 1 <= v <= 32768,
+}
 
 
 def validate_endpoint(endpoint, mode):
@@ -64,8 +69,8 @@ def _request_json(client, method, url, **values):
 
 
 def wire(provider, messages):
-    allowed = {k: provider["parameters_json"][k] for k in ("temperature", "max_tokens")
-               if k in provider["parameters_json"]}
+    params = provider["parameters_json"]
+    allowed = {k: params[k] for k in CHAT_PARAMETERS if k in params}
     return httpx.Request("POST", "https://local.invalid", json={
         "model": provider["model"], "messages": messages, **allowed}).content
 

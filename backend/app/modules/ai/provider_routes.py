@@ -12,7 +12,7 @@ from app.infrastructure.db import library_row, library_rows
 from app.modules import features
 from app.worker.jobs import enqueue
 from . import configuration
-from .provider import list_models, normalize_endpoint, validate_endpoint
+from .provider import CHAT_PARAMETERS, list_models, normalize_endpoint, validate_endpoint
 from .request_jobs import cancel_requests
 from .schema import providers
 
@@ -34,6 +34,11 @@ class EditProvider(Provider):
     expected_revision: Counter
 
 
+_AGENT = {"agent_mode": lambda v: isinstance(v, bool)}
+_CHAT = CHAT_PARAMETERS | _AGENT
+_MOCK = {"scenario": lambda v: isinstance(v, str)}
+
+
 def provider_values(cmd, mode):
     """Normalize before hashing the command. Creation and editing persist the same fields."""
     cmd.display_name = cmd.display_name.strip()
@@ -42,21 +47,15 @@ def provider_values(cmd, mode):
     if cmd.kind == "openai_compatible_chat_completions":
         cmd.endpoint = normalize_endpoint(cmd.endpoint)
         validate_endpoint(cmd.endpoint, mode)
-        allowed = {"temperature", "max_tokens", "agent_mode"}
+        checks = _CHAT
     elif cmd.kind == "codex":
         require(not cmd.endpoint, "INVALID_INPUT", "Codex 官方账号不使用自定义 API 地址", 422)
-        allowed = {"agent_mode"}
+        checks = _AGENT
     else:
-        allowed = {"scenario"}
-    require(cmd.parameters.keys() <= allowed, "INVALID_INPUT", "模型参数未登记", 422)
+        checks = _MOCK
+    require(cmd.parameters.keys() <= checks.keys(), "INVALID_INPUT", "模型参数未登记", 422)
     for key, value in cmd.parameters.items():
-        valid = {
-            "agent_mode": isinstance(value, bool),
-            "temperature": type(value) in {int, float} and 0 <= value <= 2,
-            "max_tokens": type(value) is int and 1 <= value <= 32768,
-            "scenario": isinstance(value, str),
-        }[key]
-        require(valid, "INVALID_INPUT", "模型参数格式或范围不正确", 422)
+        require(checks[key](value), "INVALID_INPUT", "模型参数格式或范围不正确", 422)
     return dict(
         display_name=cmd.display_name, kind=cmd.kind, endpoint=cmd.endpoint,
         model=cmd.model, parameters_json=cmd.parameters,
