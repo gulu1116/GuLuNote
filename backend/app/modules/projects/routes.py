@@ -8,7 +8,7 @@ from app.http import response, response_rows, write_command
 from app.modules import features
 from app.modules.ai.history import readable
 from app.modules.ai.schema import knowledge_cards as cards
-from app.modules.catalog.queries import blocked_folders
+from app.modules.notes.read import active_in_tree
 from app.modules.notes.schema import notes
 from app.modules.resources.schema import clips, outcomes
 from app.modules.tasks import dates, read as task_read
@@ -37,8 +37,6 @@ def snapshot(db, c, lib, task_id):
             query = query.order_by(tasks.c.created_at, tasks.c.id)
         return response_rows(c.execute(query), utc=utc)
 
-    blocked = blocked_folders(lid)
-    available = (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)
     actions = rows(
         tasks,
         tasks.c.id,
@@ -63,7 +61,7 @@ def snapshot(db, c, lib, task_id):
         fields=rows(fields),
         values=rows(values),
         tasks=actions,
-        notes=rows(notes, notes.c.id, notes.c.title, where=available),
+        notes=rows(notes, notes.c.id, notes.c.title, where=active_in_tree(lid)),
         cards=rows(
             cards,
             cards.c.id,

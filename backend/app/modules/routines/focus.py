@@ -9,7 +9,7 @@ from sqlalchemy import case, select, update
 
 from app.core.errors import require
 from app.core.types import Command, iso, now, uid
-from app.modules.catalog.queries import blocked_folders
+from app.modules.notes.read import active_in_tree
 from app.modules.notes.schema import notes
 from app.modules.projects.schema import projects
 from app.modules.tasks.dates import day_range, local, midnight
@@ -33,10 +33,9 @@ class Timer(Command):
 
 
 def choices(conn, lid, flags, search="", target_id=None):
-    blocked = blocked_folders(lid)
     sources = [
         ("task", tasks, OPEN_TASK),
-        ("note", notes, (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)),
+        ("note", notes, active_in_tree(lid)),
     ]
     if flags["projects_enabled"]:
         sources.append(("project", projects, projects.c.status.not_in(("Done", "Cancelled"))))

@@ -6,7 +6,8 @@ from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.http import response, write_command
-from app.modules.catalog.queries import blocked_folders, location
+from app.modules.catalog.queries import location
+from app.modules.notes.read import active_notes
 from app.modules.notes.schema import notes
 from .organization import require_destination
 from .schema import (
@@ -206,15 +207,6 @@ def register(app):
     def restored(request: Request):
         with db.read_library() as (conn, lib):
             lid = lib["id"]
-            blocked = blocked_folders(lid)
-            ids = list(
-                conn.execute(
-                    select(notes.c.id).where(
-                        notes.c.library_id == lid,
-                        notes.c.archived_at.is_not(None),
-                        notes.c.state == "active",
-                        notes.c.folder_id.not_in(blocked),
-                    )
-                ).scalars()
-            )
+            query = active_notes(lid, notes.c.id, include_archived=True)
+            ids = list(conn.scalars(query.where(notes.c.archived_at.is_not(None))))
         return response(request, {"note_ids": ids})

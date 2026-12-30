@@ -2,10 +2,10 @@
 
 from sqlalchemy import select
 from app.core.errors import require
-from app.modules.catalog.queries import blocked_folders, descendants, folder
+from app.modules.catalog.queries import descendants, folder
 from app.modules.catalog.schema import folders
 from .schema import notes
-from .read import require_notes
+from .read import active_notes, require_notes
 
 _FIELDS = {
     "all": {"kind"},
@@ -28,15 +28,6 @@ def validate_scope(scope):
         ids = scope["note_ids"]
         require(isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids),
                 "INVALID_INPUT", "请选择有效笔记", 422)
-
-
-def active_notes(lid, *, include_archived=False, include_blocked=False):
-    q = select(notes).where(notes.c.library_id == lid, notes.c.state == "active")
-    if not include_archived:
-        q = q.where(notes.c.archived_at.is_(None))
-    if not include_blocked:
-        q = q.where(notes.c.folder_id.not_in(blocked_folders(lid)))
-    return q
 
 
 def scope_query(c, lid, scope, *, include_blocked=False):

@@ -9,6 +9,7 @@ from app.core.types import now
 from app.infrastructure.edit import proof_factory
 from app.infrastructure.schema import events, tombstones
 from app.modules.catalog.queries import blocked_folders
+from app.modules.notes.read import active_notes
 from app.modules.notes.schema import notes
 from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
@@ -17,12 +18,7 @@ from app.modules.properties import TASK_FIELDS
 
 
 def task_proof(conn, lid, row, sign):
-    blocked = blocked_folders(lid)
-    available = select(notes.c.id).where(
-        notes.c.library_id == lid,
-        notes.c.state == "active",
-        notes.c.folder_id.not_in(blocked),
-    )
+    available = active_notes(lid, notes.c.id, include_archived=True)
     query = select(edges.c.note_id, edges.c.is_broken, edges.c.note_id.in_(available)).where(
         edges.c.task_id == row["id"]
     ).order_by(edges.c.note_id)

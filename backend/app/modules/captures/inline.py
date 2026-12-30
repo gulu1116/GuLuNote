@@ -11,7 +11,8 @@ from app.core.errors import require
 from app.core.types import uid
 from app.infrastructure.uow import locked_library
 from app.http import response
-from app.modules.catalog.queries import blocked_folders, paths_for
+from app.modules.catalog.queries import paths_for
+from app.modules.notes.read import active_notes
 from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes
 from app.modules.notes.schema import notes
 
@@ -170,9 +171,7 @@ def groups(tx, kind, sid, excluded):
     access.permit(tx, "inline_todos")
     result = []
     if kind in (None, "note"):
-        blocked = blocked_folders(tx.lid)
-        q = select(notes).where(notes.c.library_id == tx.lid, notes.c.state == "active",
-            notes.c.archived_at.is_(None), notes.c.folder_id.not_in(blocked))
+        q = active_notes(tx.lid)
         q = q.where(notes.c.id == sid) if sid else q.where(notes.c.markdown.contains("["))
         for batch in batched(tx.conn.execute(q).mappings(), 512):
             folders = paths(tx.conn, tx.lid, (n["folder_id"] for n in batch))

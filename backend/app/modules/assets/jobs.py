@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.core.errors import require
 from app.infrastructure.schema import heads, jobs
-from app.modules.catalog.queries import blocked_folders
+from app.modules.notes.read import active_in_tree
 from app.modules.notes.schema import notes
 from app.worker.jobs import enqueue_many
 from .schema import assets
@@ -25,7 +25,6 @@ def enqueue_assets(tx, kind, payloads):
 
 
 def pending_images(lid, epoch):
-    blocked = blocked_folders(lid)
     scheduled = select(jobs.c.id).where(
         jobs.c.library_id == lid, jobs.c.epoch == epoch,
         jobs.c.dedupe_key == key("thumbnail", assets.c.id),
@@ -36,8 +35,7 @@ def pending_images(lid, epoch):
         .where(
             assets.c.library_id == lid, assets.c.state == "ready",
             assets.c.thumbnail_status == "pending", ~scheduled,
-            notes.c.library_id == lid, notes.c.state == "active",
-            notes.c.folder_id.not_in(blocked),
+            notes.c.library_id == lid, active_in_tree(lid),
         )
     )
 

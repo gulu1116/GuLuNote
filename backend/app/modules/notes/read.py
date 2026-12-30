@@ -4,7 +4,7 @@ from sqlalchemy import bindparam, select
 from app.core.errors import Problem, require
 from app.core.types import iso
 from app.infrastructure.schema import id_key, tombstones
-from app.modules.catalog.queries import blocked_descendants, require_folder
+from app.modules.catalog.queries import blocked_descendants, blocked_folders, require_folder
 from app.modules.catalog.schema import folders
 from .schema import notes, versions
 
@@ -14,6 +14,17 @@ def _headers(table):
 
 
 HEADER_COLUMNS = _headers(notes)
+
+
+def active_in_tree(lid):
+    """Predicate for a library-scoped query. Archived notes are still active."""
+    return (notes.c.state == "active") & notes.c.folder_id.not_in(blocked_folders(lid))
+
+
+def active_notes(lid, *columns, include_archived=False, include_blocked=False):
+    state = notes.c.state == "active" if include_blocked else active_in_tree(lid)
+    query = select(*(columns or (notes,))).where(notes.c.library_id == lid, state)
+    return query if include_archived else query.where(notes.c.archived_at.is_(None))
 
 
 def active_headers(lid):

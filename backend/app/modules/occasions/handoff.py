@@ -18,7 +18,6 @@ from app.modules.captures import inline, conversion
 from app.modules.notes.document_parser import TEMPLATES, checkboxes
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
-from app.modules.catalog.queries import blocked_folders
 from app.modules.projects import relations
 from app.modules.projects.schema import projects
 from app.modules.tasks.schema import tasks
@@ -221,17 +220,10 @@ def register(app):
                 "Local handoff disabled",
                 403,
             )
-            blocked = blocked_folders(lib["id"])
             n = note_table.c
             rows = conn.execute(
-                select(n.id, n.title)
-                .where(
-                    n.library_id == lib["id"],
-                    n.archived_at.is_(None),
-                    n.state == "active",
-                    n.folder_id.not_in(blocked),
-                    n.title.icontains(q, autoescape=True),
-                )
+                notes.active_notes(lib["id"], n.id, n.title)
+                .where(n.title.icontains(q, autoescape=True))
                 .order_by(n.updated_at.desc(), n.id)
                 .limit(30)
             )

@@ -130,7 +130,6 @@ def remaining(tx, rule, zone):
 
 def pending_matches(tx, approval, limit):
     from app.modules.notes.schema import notes as rows
-    from app.modules.notes.scope import active_notes
 
     rule = approval.rule
     scoped = (
@@ -167,7 +166,7 @@ def pending_matches(tx, approval, limit):
     c = rows.c
     # Approval already checked the source path. Descendants can be hidden independently.
     tree = descendants(tx.lid, rule["source_folder_id"])
-    query = active_notes(tx.lid).where(c.folder_id.in_(tree))
+    query = notes.active_notes(tx.lid).where(c.folder_id.in_(tree))
     if rule["mode"] == "organize":
         query = query.where(c.manual_folder.is_(False))
     columns = [c.id, c.revision, c.title, c.content_hash, c.folder_id]
