@@ -94,7 +94,7 @@ def apply(tx, cmd):
         row = notes.get(tx.conn, tx.lid, cmd.note_id)
         check(
             cmd.model_copy(update={"edit_token": cmd.note_token}),
-            note_proof(tx, row),
+            note_proof(tx, notes.public(row)),
             cmd.note_revision,
         )
         text = (

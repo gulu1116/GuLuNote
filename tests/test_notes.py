@@ -86,6 +86,41 @@ def test_write_proofs_follow_loaded_note_id(client, action):
     assert replay.json()["data"] == receipt
 
 
+@pytest.mark.parametrize("operation", ["upload", "template"])
+def test_archived_note_edit_proof_matches_reader_for_upload_and_template(client, operation):
+    created = post(client, "/notes", title="归档资料", markdown="原稿").json()["data"]
+    path = "/api/v1/notes/" + created["id"]
+
+    def scope(row):
+        return {k: row[k] for k in ("authorization_version", "edit_token", "library_id")}
+
+    assert client.put(path + "/archive", json=dict(
+        operation_id=uid(), library_epoch=client.epoch, expected_revision="1", value=True,
+        **scope(created),
+    )).is_success
+    archived = client.get(path).json()["data"]
+    assert archived["archived_at"]
+    if operation == "upload":
+        route, token = "/uploads", "edit_token"
+        body = dict(note_id=created["id"], writer_id=uid(), category="image", file_name="图片.png",
+                    declared_mime="image/png", expected_bytes=4, **scope(archived))
+    else:
+        route, token = "/templates", "note_token"
+        proof = client.get("/api/v1/templates").json()["data"]["proof"]
+        body = dict(action="apply", kind="note", title="模板", body="追加", note_id=created["id"],
+                    note_token=archived["edit_token"], note_revision=archived["revision"],
+                    expected_revision=proof["revision"], **scope(proof))
+    stale = post(client, route, **{**body, token: created["edit_token"]})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "EDIT_TOKEN_INVALID"
+    body["operation_id"] = uid()
+    result = post(client, route, **body)
+    assert result.status_code == 200
+    assert post(client, route, **body).json()["data"] == result.json()["data"]
+    current = client.get(path).json()["data"]
+    assert current["archived_at"] == archived["archived_at"]
+    assert current["markdown"] == ("原稿" if operation == "upload" else "原稿\n\n追加")
+
+
 def test_save_history_delete(client, db):
     c = client
     n = post(c, "/notes", title="原文", markdown="A\r\n  ").json()["data"]

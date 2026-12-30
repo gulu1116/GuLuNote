@@ -98,7 +98,7 @@ def require_id(value, label):
 def create(tx, cmd):
     if cmd.writer_id is not None:
         owner = notes.get(tx.conn, tx.lid, cmd.note_id, body=False)
-        current = note_proof(tx, owner)
+        current = note_proof(tx, notes.public(owner))
         check(cmd, current, current["revision"])
         require(cmd.authorization_version == current["authorization_version"] and cmd.writer_id,
                 "AUTHORIZATION_CHANGED", "请核对上传授权", 403)
