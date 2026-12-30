@@ -84,13 +84,15 @@ export function Settings() {
         {current === "appearance" ? (
           <ReadingSettings />
         ) : (
-          <SettingsPanel key={current} tab={current} onClose={() => {}} />
+          <SettingsPanel key={current} tab={current} />
         )}
       </div>
     </section>
   );
 }
-function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
+const mebibytes = (bytes: number) => (bytes / 1048576).toFixed(2);
+
+function SettingsPanel({ tab }: { tab: string }) {
   const {
     data,
     run,
@@ -201,7 +203,6 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         if (pending?.deviceOnly) settleSettings(key, pending, "本机设置已保存");
         setDirty(false);
         notify("设置已保存");
-        onClose();
       } catch (e) {
         if (e instanceof CancelledSettings) return;
         if (e instanceof SupersededSettings) {
@@ -229,6 +230,19 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
       returnKey.current = key;
     return submit(fn);
   };
+  const limitInput = (field: "historyLimit" | "attachmentLimit", max: number) => (
+    <input
+      className="form-input"
+      type="number"
+      min="1"
+      max={max}
+      disabled={readOnly || busy}
+      value={prefs[field]}
+      onChange={(e) =>
+        setPrefs({ ...prefs, [field]: Math.max(1, Math.min(max, +e.target.value)) })
+      }
+    />
+  );
   const enableAI = (feature: "ai" | "automation") =>
     void action(async () => {
       try {
@@ -482,46 +496,17 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               )}
               <label>
                 保留手动版本数量
-                <input
-                  className="form-input"
-                  type="number"
-                  min="1"
-                  max="200"
-                  disabled={readOnly || busy}
-                  value={prefs.historyLimit}
-                  onChange={(e) =>
-                    setPrefs({
-                      ...prefs,
-                      historyLimit: Math.max(1, Math.min(200, +e.target.value)),
-                    })
-                  }
-                />
+                {limitInput("historyLimit", 200)}
               </label>
             </fieldset>
           </div>
-          <button className="primary" disabled={busy} onClick={save}>
-            保存设置
-          </button>
         </>
       )}
       {tab === "storage" && (
         <>
           <label>
             普通附件上限（MiB）
-            <input
-              className="form-input"
-              type="number"
-              min="1"
-              max="1024"
-              disabled={readOnly || busy}
-              value={prefs.attachmentLimit}
-              onChange={(e) =>
-                setPrefs({
-                  ...prefs,
-                  attachmentLimit: Math.max(1, Math.min(1024, +e.target.value)),
-                })
-              }
-            />
+            {limitInput("attachmentLimit", 1024)}
           </label>
           <p className="inline-note">
             正文图片不受此限制，无法解码的图片保留原文件。
@@ -547,11 +532,7 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
             已保存附件
             <small>
               {data!.assets.length} 个 ·{" "}
-              {(
-                data!.assets.reduce((s, a) => s + a.size, 0) /
-                1024 /
-                1024
-              ).toFixed(2)}{" "}
+              {mebibytes(data!.assets.reduce((s, a) => s + a.size, 0))}{" "}
               MiB（文件字节合计）
             </small>
           </div>
@@ -567,18 +548,18 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
             <details className="storage-breakdown">
               <summary>
                 服务端占用约{" "}
-                {(usage.total_estimated_bytes / 1048576).toFixed(2)} MiB
+                {mebibytes(usage.total_estimated_bytes)} MiB
               </summary>
               <p>
-                当前原文件：{(usage.attachment_bytes / 1048576).toFixed(2)} MiB
+                当前原文件：{mebibytes(usage.attachment_bytes)} MiB
               </p>
               <p>
-                其他应用文件：{(usage.other_file_bytes / 1048576).toFixed(2)}{" "}
+                其他应用文件：{mebibytes(usage.other_file_bytes)}{" "}
                 MiB
               </p>
               <p>
                 数据库估算：
-                {(usage.database_estimated_bytes / 1048576).toFixed(2)} MiB
+                {mebibytes(usage.database_estimated_bytes)} MiB
               </p>
               <p className="inline-note">
                 其他文件包含缩略图、临时文件、日志及放在数据目录内的备份。数据库按
@@ -587,10 +568,12 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
               </p>
             </details>
           )}
-          <button className="primary" disabled={busy} onClick={save}>
-            保存设置
-          </button>
         </>
+      )}
+      {(tab === "editor" || tab === "storage") && (
+        <button className="primary" disabled={busy} onClick={save}>
+          保存设置
+        </button>
       )}
       {tab === "connection" && (
         <>
@@ -653,76 +636,70 @@ function SettingsPanel({ tab, onClose }: { tab: string; onClose: () => void }) {
         ))}
       {tab === "data" && (
         <>
-          {!demoMode && <DesktopTools />}
-          {demoMode && (
-            <div className="file-row">
-              <h3>浏览器演示数据备份</h3>
-              <p className="inline-note">
-                {demoMode
-                  ? "包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。"
-                  : "当前请按运行说明停止服务后备份；网页备份入口尚未开放。"}
-              </p>
-              <button
-                className="secondary"
-                disabled={busy || !demoMode}
-                onClick={() =>
-                  void action(async () => {
-                    await backupBrowser(data!);
-                  })
-                }
-              >
-                {demoMode ? "创建备份" : "请使用运行说明中的备份流程"}
-              </button>
-            </div>
-          )}
-          {demoMode && (
-            <div className="file-row">
-              <h3>恢复浏览器备份</h3>
-              <label className="secondary file-button">
-                选择备份并预检
-                <input
-                  type="file"
-                  accept=".zip"
-                  disabled={!demoMode || busy}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f)
-                      void action(async () =>
-                        setRestore(await inspectBackup(f)),
-                      );
-                  }}
-                />
-              </label>
-              {restore && (
-                <div className="danger-zone">
-                  <p>
-                    预检通过：{restore.notes.length} 篇笔记、
-                    {restore.tasks.length} 个事项、{restore.assets.length}{" "}
-                    个附件。恢复将覆盖当前浏览器演示库。
-                  </p>
-                  <button
-                    className="secondary"
-                    onClick={() => setRestore(null)}
-                  >
-                    取消
-                  </button>{" "}
-                  <button
-                    className="danger-button"
+          {demoMode ? (
+            <>
+              <div className="file-row">
+                <h3>浏览器演示数据备份</h3>
+                <p className="inline-note">
+                  包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。
+                </p>
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void action(() => backupBrowser(data!))}
+                >
+                  创建备份
+                </button>
+              </div>
+              <div className="file-row">
+                <h3>恢复浏览器备份</h3>
+                <label className="secondary file-button">
+                  选择备份并预检
+                  <input
+                    type="file"
+                    accept=".zip"
                     disabled={busy}
-                    onClick={() =>
-                      void action(async () => {
-                        replace(await restoreDemo(restore));
-                        setRestore(null);
-                        notify("浏览器数据已恢复");
-                        onClose();
-                      })
-                    }
-                  >
-                    确认覆盖恢复
-                  </button>
-                </div>
-              )}
-            </div>
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f)
+                        void action(async () =>
+                          setRestore(await inspectBackup(f)),
+                        );
+                    }}
+                  />
+                </label>
+                {restore && (
+                  <div className="danger-zone">
+                    <p>
+                      预检通过：{restore.notes.length} 篇笔记、
+                      {restore.tasks.length} 个事项、{restore.assets.length}{" "}
+                      个附件。恢复将覆盖当前浏览器演示库。
+                    </p>
+                    <button
+                      className="secondary"
+                      onClick={() => setRestore(null)}
+                    >
+                      取消
+                    </button>{" "}
+                    <button
+                      className="danger-button"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          replace(await restoreDemo(restore));
+                          setRestore(null);
+                          notify("浏览器数据已恢复");
+                        })
+                      }
+                    >
+                      确认覆盖恢复
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <DesktopTools />
           )}
           {busy && <p role="status">正在处理，请稍候…</p>}
         </>
