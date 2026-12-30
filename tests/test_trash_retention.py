@@ -323,6 +323,54 @@ def test_card_withdrawal_keeps_other_kinds_personal_text_and_unrelated_originals
                     assert row.sources_json[1]["title"] == "来源已删除"
 
 
+def test_card_redaction_keeps_personal_json_and_removes_shared_history_only_once(client, sql_calls):
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.schema import knowledge_cards as cards
+    from app.modules.ai.withdrawal import forget
+
+    db = client.app.state.db
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        first, second, other = uid(), uid(), uid()
+        a, b, keep = (dict(note_id=n, excerpt=n, path=[n], title=n) for n in (first, second, other))
+        safe = dict(a, title="来源已删除", path=[], excerpt="")
+        user = dict(user_notes="自己写的 𠮷", scope_ref={"ids": [other, None]}, paused=False, interval=3, due_date=None)
+        shared, prior = dict(sources=[a, b], body="撤下"), dict(sources=[keep], body="独立")
+        common = dict(library_id=tx.lid, epoch=tx.epoch, created_at=now(), updated_at=now(),
+                      kind="project", revision=3, scope_json={}, body="摘要", title="标题", slot="0")
+        rows = [dict(common, id=uid(), request_id=uid(), sources_json=[a, keep, a], payload_json=dict(
+            user, answer="撤下", history=[shared, prior, shared, prior, shared])) for _ in range(257)]
+        conn.execute(cards.insert(), rows)
+        sql_calls.clear()
+        forget(tx, "note", [second, first])
+        for card in conn.execute(select(cards)):
+            assert card.title == "标题" and card.body == "" and card.revision == 5
+            assert card.sources_json == [safe, keep, safe]
+            assert card.payload_json == dict(user, history=[prior, prior], source_deleted=True)
+            assert card.payload_json["source_deleted"] is True and card.payload_json["paused"] is False
+        assert sum(q.startswith("UPDATE knowledge_cards ") for q in sql_calls) == 2
+
+
+def test_withdrawal_cannot_remove_the_wrong_history_entry_if_sources_are_missing(db):
+    import pytest
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.schema import knowledge_cards as cards
+    from app.modules.ai.withdrawal import forget
+
+    note = uid()
+    history = [{"body": "缺少来源"}, {"body": "撤下", "sources": [{"note_id": note}]}]
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        conn.execute(cards.insert().values(
+            library_id=tx.lid, epoch=tx.epoch, id=uid(), request_id=uid(), created_at=now(), updated_at=now(),
+            slot="0", kind="project", revision=4, scope_json={}, body="摘要", title="标题", sources_json=[],
+            payload_json={"history": history}))
+    with pytest.raises(KeyError, match="sources"), db.engine.begin() as conn:
+        forget(locked_tx(db, conn), "note", [note])
+    with db.engine.connect() as conn:
+        assert conn.execute(select(cards.c.payload_json, cards.c.revision)).one() == ({"history": history}, 4)
+
+
 def test_withdrawal_skips_unrelated_payloads_and_matches_each_padded_batch(db):
     from sqlalchemy import event
     from app.infrastructure.uow import locked_tx

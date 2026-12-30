@@ -1,7 +1,7 @@
 """Redact generated output when its original source has been deleted."""
 
 from collections import defaultdict
-from itertools import batched
+from itertools import batched, chain
 
 from sqlalchemy import bindparam, delete, func, select, text, update
 
@@ -11,11 +11,11 @@ from .schema import analyses, batches, citations, documents, events, knowledge_c
 
 
 STUDY_UNAVAILABLE = "来源不可用的回顾卡"
+PERSONAL_FIELDS = {"user_notes", "paused", "due_date", "interval", "scope_ref"}
 
 
 def personal_fields(payload):
-    return {k: v for k, v in payload.items()
-            if k in {"user_notes", "paused", "due_date", "interval", "scope_ref"}}
+    return {k: v for k, v in payload.items() if k in PERSONAL_FIELDS}
 
 
 def _references(document, path, ids):
@@ -47,35 +47,62 @@ def forget(tx, kind, ids):
     )
     if kind == "note":
         related |= c.note_id.in_(ids)
-    query = select(c.id, c.note_id, c.kind, c.sources_json, c.payload_json, c.revision)
-    for card in tx.conn.execute(query.where(c.library_id == tx.lid, related)):
-        current = {key(s) for s in card.sources_json} & order.keys()
-        if kind == "note" and card.note_id in order:
-            current.add(card.note_id)
-        payload = card.payload_json
-        history, changed = [], current.copy()
-        for entry in payload.get("history", []):
-            removed = {key(s) for s in entry["sources"]} & order.keys()
-            if removed:
-                # A shared snapshot used to disappear on the first matching deletion.
-                changed.add(min(removed, key=order.get))
-            else:
-                history.append(entry)
-        if not changed:
-            continue
-        values = {}
-        if current:
-            values["body"] = ""
-            values["sources_json"] = [
-                {**s, "excerpt": "", "title": "来源已删除", "path": []} if key(s) in order else s
-                for s in card.sources_json
-            ]
-            if card.kind == "study":
-                values["title"] = STUDY_UNAVAILABLE
-            payload = personal_fields(payload)
-            payload["source_deleted"] = True
-        tx.conn.execute(update(cards).where(cards.c.id == card.id).values(
-            **values, revision=card.revision + len(changed), payload_json={**payload, "history": history}))
+    payload = c.payload_json
+    query = select(
+        c.id, c.note_id, c.kind, c.sources_json, func.json_keys(payload, type_=payload.type),
+        func.json_length(payload, "$.history"),
+        func.json_extract(payload, "$.history[*].sources", type_=payload.type),
+    ).where(c.library_id == tx.lid, related)
+    groups = defaultdict(list)
+    for cid, owner, card_kind, sources, fields, size, history in tx.conn.execute(query):
+        hits = {i: ref for i, s in enumerate(sources) if (ref := key(s)) in order}
+        steps = set(hits.values())
+        if kind == "note" and owner in order:
+            steps.add(owner)
+        live = None
+        if steps:
+            live = (tuple(hits), card_kind == "study", tuple(k for k in fields if k in PERSONAL_FIELDS))
+        removed = []
+        if len(history or ()) != (size or 0):
+            raise KeyError("sources")
+        for i, group in enumerate(history or ()):
+            lost = {key(s) for s in group} & order.keys()
+            if lost:
+                # Only the first deletion touching a shared entry used to revise the card.
+                steps.add(min(lost, key=order.get))
+                removed.append(i)
+        if steps:
+            groups[len(steps), tuple(removed), live].append(cid)
+
+    for change, card_ids in groups.items():
+        values = _card_changes(*change)
+        for group in batched(card_ids, 256):
+            tx.conn.execute(update(cards).where(c.id.in_(group)).values(**values))
+
+
+def _card_changes(steps, removed, live):
+    """Edit only the matching indexes, in reverse order so that earlier indexes stay valid."""
+    c = cards.c
+    values = dict(revision=c.revision + steps)
+    if live is None:
+        paths = [f"$.history[{i}]" for i in reversed(removed)]
+        return dict(values, payload_json=func.json_remove(c.payload_json, *paths))
+
+    hits, study, keep = live
+    history = func.coalesce(c.payload_json["history"], func.json_array())
+    if removed:
+        history = func.json_remove(history, *(f"$[{i}]" for i in reversed(removed)))
+    data = {k: c.payload_json[k] for k in keep}
+    data.update(history=history, source_deleted=func.json_extract("true", "$"))
+    values.update(body="", payload_json=func.json_object(*chain.from_iterable(data.items())))
+    if study:
+        values["title"] = STUDY_UNAVAILABLE
+    if hits:
+        patches = []
+        for i in hits:
+            patches.extend((f"$[{i}].title", "来源已删除", f"$[{i}].excerpt", "", f"$[{i}].path", func.json_array()))
+        values["sources_json"] = func.json_set(c.sources_json, *patches)
+    return values
 
 
 def invalidate(tx, kind, ids):
