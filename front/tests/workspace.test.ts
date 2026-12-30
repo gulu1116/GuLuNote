@@ -84,6 +84,41 @@ it("retains navigation, tree and tools preferences when changing the startup pag
   expect(workspace()).toMatchObject(options);
 });
 
+it("reads local and remote layout changes without altering older snapshots", () => {
+  const key = "gulunote.workspace.library.epoch";
+  const prefs = {
+    undo: { planner: true, knowledge: false },
+    hiddenTree: { work: ["folder"] },
+    other: { preserve: true },
+  };
+  localStorage.setItem(key, JSON.stringify(prefs));
+  const previous = workspace();
+  expect(workspace()).toBe(previous);
+  remember({ knowledge: true });
+  expect(previous).toEqual(prefs);
+  expect(workspace()).toEqual({ ...prefs, knowledge: true, undo: { planner: true } });
+  localStorage.setItem(key, "{");
+  expect(workspace()).toEqual({});
+  localStorage.setItem(key, '{"hiddenTree":{"work":["updated"]},"undo":[]}');
+  remember({ start: "last" });
+  expect(workspace()).toEqual({ start: "last", hiddenTree: { work: ["updated"] }, undo: [] });
+  localStorage.setItem(key, "");
+  expect(workspace()).toEqual({});
+});
+
+it("never publishes uncommitted preferences after a storage failure", () => {
+  remember({ undo: { planner: false } });
+  const previous = workspace();
+  vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw Error("quota"); });
+  expect(() => remember({ planner: true })).toThrow("quota");
+  expect(window.dispatchEvent).toHaveBeenCalledTimes(1);
+  expect(workspace()).toEqual({ undo: { planner: false } });
+  expect(workspace()).toBe(previous);
+  vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => { throw Error("disabled"); });
+  expect(workspace()).toEqual({});
+  expect(workspace()).toEqual(previous);
+});
+
 it("keeps the dragged revision local and puts only the identity on a native drag", () => {
   const setData = vi.fn();
   const transfer = { setData } as unknown as DataTransfer;

@@ -12,36 +12,44 @@ export type WorkspacePosition = {
   };
 };
 
-export type Workspace = {
+export type Workspace = Readonly<{
   start?: string;
   last?: string;
   planner?: boolean;
   knowledge?: boolean;
-  actions?: string[];
-  hiddenNav?: string[];
-  hiddenTree?: Record<string, string[]>;
+  actions?: readonly string[];
+  hiddenNav?: readonly string[];
+  hiddenTree?: Readonly<Record<string, readonly string[]>>;
   toolTab?: "动作" | "收藏";
-  foldedTools?: string[];
+  foldedTools?: readonly string[];
   recent?: boolean;
-  opened?: string[];
+  opened?: readonly string[];
   shortcut?: string;
-  undo?: Partial<Record<"planner" | "knowledge", boolean>>;
-};
+  undo?: Readonly<Partial<Record<"planner" | "knowledge", boolean>>>;
+}>;
 const key = () => "gulunote.workspace." + libraryScope();
+// Read storage even on cache hits so another tab can change or clear this scope.
+let cached: { scope: string; raw: string; value: Workspace } | undefined;
 export function workspace(): Workspace {
   try {
-    return JSON.parse(localStorage.getItem(key()) || "{}") || {};
+    const scope = key();
+    const raw = localStorage.getItem(scope) || "{}";
+    if (cached?.scope !== scope || cached.raw !== raw)
+      cached = { scope, raw, value: JSON.parse(raw) || {} };
+    return cached.value;
   } catch {
     return {};
   }
 }
 
 export function remember(change: Workspace) {
-  const previous = workspace();
-  const next = { ...previous, ...change };
-  if (previous.undo && !("undo" in change)) {
-    if ("planner" in change) delete previous.undo.planner;
-    if ("knowledge" in change) delete previous.undo.knowledge;
+  const next = { ...workspace(), ...change };
+  if (next.undo && !("undo" in change) &&
+      typeof next.undo === "object" && !Array.isArray(next.undo)) {
+    const undo = { ...next.undo };
+    if ("planner" in change) delete undo.planner;
+    if ("knowledge" in change) delete undo.knowledge;
+    next.undo = undo;
   }
   localStorage.setItem(key(), JSON.stringify(next));
   window.dispatchEvent(new Event("gulunote:layout"));

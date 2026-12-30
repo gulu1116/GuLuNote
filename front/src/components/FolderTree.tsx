@@ -4,7 +4,7 @@ import { openBranch } from "../data/listing";
 import { DirectoryTransfer } from "./DirectoryTransfer";
 import { NoteMenu } from "./NoteMenu";
 import { NoteActions } from "./NoteActions";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { patchNote, resolveCreated } from "../data/commands";
@@ -66,7 +66,8 @@ export function FolderTree({
     });
   const { busy, error, setError, submit } = useSubmission();
   const [peek, showHidden] = useState(false);
-  const hidden = new Set(workspace().hiddenTree?.[section] || []);
+  const hiddenIds = workspace().hiddenTree?.[section];
+  const hidden = useMemo(() => new Set(hiddenIds || []), [hiddenIds]);
   function hide(id?: string) {
     const next = new Set(hidden);
     if (!id) next.clear();
@@ -111,12 +112,14 @@ export function FolderTree({
   };
   const [query, setQuery] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const currentNote = currentNoteId
-    ? data!.notes.find((n) => n.id === currentNoteId)
-    : undefined;
+  const { notes, folders, openedBranches } = data!;
+  const currentNote = useMemo(
+    () => currentNoteId ? notes.find((n) => n.id === currentNoteId) : undefined,
+    [notes, currentNoteId],
+  );
   const selectedFolderId = currentNote?.folderId || currentId;
-  const opened = new Set(data!.openedBranches);
-  const folded = new Set(closed);
+  const opened = useMemo(() => new Set(openedBranches), [openedBranches]);
+  const folded = useMemo(() => new Set(closed), [closed]);
   const expand = (id: string) => {
     setClosed((old) => old.filter((x) => x !== id));
     if (data!.listingGeneration && !opened.has(id))
@@ -133,19 +136,19 @@ export function FolderTree({
       expand(selectedFolderId);
   }, [selectedFolderId, data!.listingGeneration]);
   const reveal = () => {
-    const ancestors = addAncestors(data!.folders, selectedFolderId);
+    const ancestors = addAncestors(folders, selectedFolderId);
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
   };
   useEffect(() => {
     const ancestors = new Set<string>();
-    let folder = findById(data!.folders, selectedFolderId);
+    let folder = findById(folders, selectedFolderId);
     if (currentNoteId && folder) ancestors.add(folder.id);
     while (folder?.parentId && !ancestors.has(folder.parentId)) {
       ancestors.add(folder.parentId);
-      folder = findById(data!.folders, folder.parentId);
+      folder = findById(folders, folder.parentId);
     }
     setClosed((old) => old.filter((id) => !ancestors.has(id)));
-  }, [selectedFolderId, currentNoteId, section, data!.openedBranches]);
+  }, [selectedFolderId, currentNoteId, section, openedBranches]);
   const open = (id: string) =>
     navigate(
       section === "inbox" && id === "root"
@@ -171,7 +174,10 @@ export function FolderTree({
     if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
   };
   const { search, populated, path, notePath, notesByParent, foldersByParent } =
-    noteTree(data!, query, { section, hidden: peek ? undefined : hidden });
+    useMemo(
+      () => noteTree({ folders, notes }, query, { section, hidden: peek ? undefined : hidden }),
+      [folders, notes, query, section, peek, hidden],
+    );
   const localDrag = useRef<Note | undefined>(undefined);
   const dragNote = sharedDrag ?? localDrag;
   const dragEnd = () => {
@@ -197,9 +203,9 @@ export function FolderTree({
     return submit(async () => {
       const item = JSON.parse(event.dataTransfer.getData(treeDragType));
       if (item.kind === "folder") {
-        const folder = findById(data!.folders, item.id);
+        const folder = findById(folders, item.id);
         if (!folder) throw Error("文件夹不存在，请刷新后重试");
-        if (parentId && descendants(data!.folders, folder.id).has(parentId))
+        if (parentId && descendants(folders, folder.id).has(parentId))
           throw Error("不能将文件夹移入自身或它的子文件夹");
         if (folder.section !== section || folder.parentId !== parentId)
           await run({
@@ -380,8 +386,9 @@ export function FolderTree({
           </button>
         ),
       );
-  const foldable = [...populated].filter(
-    (id) => !data!.listingGeneration || opened.has(id),
+  const foldable = useMemo(
+    () => [...populated].filter((id) => !data!.listingGeneration || opened.has(id)),
+    [populated, opened, data!.listingGeneration],
   );
   const fold = !!search || foldable.some((id) => !folded.has(id));
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
@@ -563,7 +570,7 @@ export function FolderTree({
           aria-label="新建文件夹"
           onClick={() =>
             begin(
-              findById(data!.folders, selectedFolderId)
+              findById(folders, selectedFolderId)
                 ? selectedFolderId
                 : null,
             )
@@ -725,7 +732,7 @@ export function FolderTree({
           <FolderSelect
             section={target.s}
             folderId={target.f}
-            exclude={descendants(data!.folders, moving.id)}
+            exclude={descendants(folders, moving.id)}
             onChange={(s, f) => setTarget({ s, f })}
           />
         </Modal>
