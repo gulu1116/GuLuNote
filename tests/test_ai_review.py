@@ -280,6 +280,55 @@ def test_ai_stop_preserves_finished_attempts_and_only_cancels_its_own_jobs(clien
         assert statuses == [404] * len(invalid)
 
 
+@pytest.mark.parametrize("change", ["request", "job", "session", "reclaimed", "completed"])
+@pytest.mark.parametrize("outcome", ["answer", "error"])
+def test_provider_result_cannot_overwrite_a_reassigned_request(client, db, monkeypatch, change, outcome):
+    from sqlalchemy import select, update
+    from app.infrastructure.schema import jobs
+    from app.modules.ai import service
+    from app.modules.ai.schema import events, requests, sessions
+
+    enable(client)
+    pid = post(client, "/providers", display_name="模型", kind="mock").json()["data"]["id"]
+    note = post(client, "/notes", title="回执", markdown="内容").json()["data"]["id"]
+    sent = confirmed_post(
+        client, "/ai/questions", provider_id=pid, question="内容",
+        scope={"kind": "selected_notes", "note_ids": [note]},
+    ).json()["data"]
+    rid = sent["request_id"]
+    read = select(requests).where(requests.c.id == rid)
+    expected = {}
+
+    def receive(*args):
+        # Simulate a restored or repaired link while the external call is in flight.
+        with db.engine.begin() as conn:
+            row = conn.execute(read).mappings().one()
+            assert row["dispatch_state"] == "handed_off"
+            target = update(requests).where(requests.c.id == rid)
+            work = update(jobs).where(jobs.c.id == sent["job_id"])
+            if change == "request":
+                conn.execute(target.values(job_id=uid()))
+            elif change == "job":
+                payload = conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == sent["job_id"]))
+                conn.execute(work.values(payload_json={**payload, "request_id": uid()}))
+            elif change == "session":
+                conn.execute(update(sessions).where(sessions.c.id == row["session_id"]).values(library_id=uid()))
+            elif change == "reclaimed":
+                conn.execute(work.values(attempt=2, lease_token=uid()))
+            else:
+                conn.execute(target.values(state="completed", result_json={"answer": "保留内容"}))
+            expected.update(conn.execute(read).mappings().one())
+        if outcome == "error":
+            raise OSError("delivery unknown")
+        return {"answer": "迟到的答复", "citations": ["E1"]}
+
+    monkeypatch.setattr(service, "invoke", receive)
+    assert run_once(db)
+    with db.engine.connect() as conn:
+        assert dict(conn.execute(read).mappings().one()) == expected
+        assert not conn.scalar(select(events.c.event_id).where(events.c.request_id == rid))
+
+
 def test_permission_change_pauses_jobs_without_cancelling_unrelated_answers(client, db):
     from sqlalchemy import select
     from app.infrastructure.schema import jobs

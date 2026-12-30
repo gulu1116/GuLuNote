@@ -23,6 +23,7 @@ from .commands import Analysis, BatchSelection, Question
 from . import ACTIVE_REQUESTS, configuration, sources
 from . import preparation, provider, codex, agent, rule_access, global_context
 from .preparation import CHANGED
+from .request_jobs import update_attempt
 from .analysis_context import AnalysisParts, directory_index, MAX_PARTS, split_document
 from .schema import analyses, requests, citations
 
@@ -260,7 +261,6 @@ def _review_sources(tx, db, job_id, payload, state, split, *, row=None):
 
 def permit(db, job, p, messages, step, split):
     """Commit intent separately so a stop can still win at transport handoff."""
-    rid = job["payload_json"]["request_id"]
 
     def record(tx, handoff=False, content=None):
         # Each boundary locks and authorizes the current row, including its exact payload.
@@ -288,8 +288,8 @@ def permit(db, job, p, messages, step, split):
             log.append(entry)
         tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(
             payload_json={**payload, "dispatch_log": log}))
-        tx.conn.execute(update(requests).where(requests.c.id == rid).values(
-            dispatch_state="handed_off" if handoff else "intent"))
+        require(update_attempt(tx, job, dispatch_state="handed_off" if handoff else "intent"),
+                "SOURCES_CHANGED", CHANGED)
 
     internal(db, job["epoch"], record)
 

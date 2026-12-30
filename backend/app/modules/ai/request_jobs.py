@@ -1,6 +1,6 @@
-"""AI 请求和后台作业必须双向对应。只允许当前资料库、当前世代的活动请求写入。"""
+"""AI 请求和后台作业必须双向对应。只允许当前资料库、当前世代的对应作业写入。"""
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, bindparam, select, update
 from app.core.errors import require
 from app.infrastructure.schema import jobs, readable_epoch
 from app.worker import ACTIVE_JOBS
@@ -25,18 +25,34 @@ def owns_request(job):
     )
 
 
-def current_pair(tx):
+def current_pair(library):
     r, j = requests.c, jobs.c
     return and_(
-        r.library_id == tx.lid, r.epoch == tx.epoch, owns_request(jobs), ~foreign_session(tx.library),
+        r.library_id == library["id"], r.epoch == library["epoch"], owns_request(jobs), ~foreign_session(library),
         ((r.kind == "question") & (j.type == "ai_question"))
         | ((r.kind == "analysis") & (j.type == "ai_analysis")),
     )
 
 
+_ATTEMPT = update(requests).where(
+    current_pair(dict(id=bindparam("lid"), epoch=bindparam("current_epoch"))),
+    requests.c.id == bindparam("rid"), jobs.c.id == bindparam("jid"),
+    jobs.c.attempt == bindparam("claimed"),
+    (jobs.c.lease_token == bindparam("token")) | jobs.c.lease_token.is_(None),
+)
+
+
+def update_attempt(tx, job, *conditions, **changes):
+    """A late reply can outlive a revoked lease, never its original job and request."""
+    return tx.conn.execute(_ATTEMPT.where(*conditions).values(**changes), dict(
+        lid=tx.lid, current_epoch=tx.epoch, rid=job["payload_json"]["request_id"],
+        jid=job["id"], claimed=job["attempt"], token=job["lease_token"],
+    )).rowcount
+
+
 def cancel_requests(tx, id, *, by_provider=False):
     r, j = requests.c, jobs.c
-    scope = current_pair(tx) & ((r.provider_id if by_provider else r.id) == id)
+    scope = current_pair(tx.library) & ((r.provider_id if by_provider else r.id) == id)
     # A worker can finish the attempt before updating the request, e.g. on lease expiry.
     changed = tx.conn.execute(update(requests).where(scope, ACTIVE_PAIR).values({
         r.state: "cancelled", j.state: "cancelled", j.cancel_requested: True,

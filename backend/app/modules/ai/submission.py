@@ -18,7 +18,7 @@ def _active_analyses(tx, plans):
     query = select(
         requests.c.id, requests.c.session_id, requests.c.state, requests.c.job_id,
         analyses.c.note_id, jobs.c.payload_json,
-    ).join_from(requests, analyses, analyses.c.id == requests.c.id).join(jobs, current_pair(tx)).where(
+    ).join_from(requests, analyses, analyses.c.id == requests.c.id).join(jobs, current_pair(tx.library)).where(
         ACTIVE_PAIR, requests.c.kind == "analysis",
         requests.c.provider_id == first.request["provider_id"],
         requests.c.provider_revision == first.request["provider_revision"],

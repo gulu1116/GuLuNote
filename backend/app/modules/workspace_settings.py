@@ -155,7 +155,7 @@ def commit(tx, cmd):
     if impact["jobs"]:
         # Provider checks and automatic tasks have no request, but still lose their leases.
         ids = [jid for jid, _ in impact["jobs"]]
-        affected = jobs.outerjoin(requests, current_pair(tx) & ACTIVE_PAIR)
+        affected = jobs.outerjoin(requests, current_pair(tx.library) & ACTIVE_PAIR)
         tx.conn.execute(update(affected).where(jobs.c.id.in_(ids)).values({
             jobs.c.state: "needs_confirmation", jobs.c.lease_token: None,
             jobs.c.last_error: "AUTHORIZATION_CHANGED", requests.c.state: "cancelled",

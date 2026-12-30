@@ -13,6 +13,7 @@ from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, finalize_analysis, split_document
 from .configuration import DISPATCH_FIELDS, VERSION_FIELDS, provider, provider_secret
 from .schema import requests, analyses, events
+from .request_jobs import update_attempt
 from .submission import persist
 from .provider import dispatch_guard, invoke
 from . import automation, codex, rule_access, preparation, scope, workflow_generation, global_context
@@ -109,8 +110,8 @@ def run(db, job):
     def prepare(tx):
         _, state = fenced(tx, job)
         prepared = scope.recheck(tx, job, db, split, state=state)
-        tx.conn.execute(update(requests).where(requests.c.id == rid)
-                        .values(state="generating", dispatch_state="prepared"))
+        require(update_attempt(tx, job, state="generating", dispatch_state="prepared"),
+                "SOURCES_CHANGED", preparation.CHANGED)
         return prepared
 
     initial = internal(db, job["epoch"], prepare)
@@ -179,11 +180,8 @@ def run(db, job):
             error_code = exc.code if isinstance(exc, Problem) else "DELIVERY_UNKNOWN"
 
             def failed(tx):
-                tx.conn.execute(
-                    update(requests)
-                    .where(requests.c.id == rid, requests.c.state == "generating")
-                    .values(state="needs_confirmation", result_json={"error": error_code})
-                )
+                update_attempt(tx, job, requests.c.state == "generating",
+                               state="needs_confirmation", result_json={"error": error_code})
 
             internal(db, job["epoch"], failed)
             if not isinstance(exc, Problem):
@@ -236,11 +234,8 @@ def run(db, job):
         if not result.get("no_evidence"):
             workflow_generation.validate(result, job["payload_json"].get("workflow"), current_evidence)
         result["mock"] = p["kind"] == "mock"
-        tx.conn.execute(
-            update(requests)
-            .where(requests.c.id == rid)
-            .values(state="completed", dispatch_state="finished", result_json=result)
-        )
+        require(update_attempt(tx, job, state="completed", dispatch_state="finished", result_json=result),
+                "SOURCES_CHANGED", preparation.CHANGED)
         tx.conn.execute(
             events.insert().values(
                 request_id=rid, event_id=1, event_type="completed", payload_json=result
@@ -259,11 +254,11 @@ def run(db, job):
             raise
         # 已交付后停用或失权只留下待核结果，不发布为完成或触发自动应用。
         def late(tx):
-            tx.conn.execute(update(requests).where(
-                requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
-                requests.c.id == rid, requests.c.dispatch_state == "handed_off",
-                requests.c.state != "sources_deleted"
-            ).values(dispatch_state="late", state="needs_confirmation", result_json=result))
+            update_attempt(
+                tx, job, requests.c.dispatch_state == "handed_off",
+                requests.c.state.in_(("generating", "cancelled", "needs_confirmation")),
+                dispatch_state="late", state="needs_confirmation", result_json=result,
+            )
         internal(db, job["epoch"], late)
         raise
 

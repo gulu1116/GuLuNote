@@ -2,6 +2,7 @@ from hashlib import sha256
 import json
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy import select, update
 
 from app.core.types import uid
@@ -252,8 +253,6 @@ def test_changed_scope(client, db):
 
 
 def test_preparation_checks_both_the_claimed_job_and_the_locked_job(client, db):
-    import pytest
-
     from app.core.errors import Problem
     from app.modules.ai import service
 
@@ -371,6 +370,48 @@ def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transa
     assert [len(calls) for calls in boundaries] == [1, 1]
     assert boundaries[0][0] is not boundaries[1][0]
     assert encodings == [1, 1]
+
+
+@pytest.mark.parametrize("window", ["claim", "intent"])
+def test_dispatch_stops_if_session_moves_to_another_library(client, db, window):
+    from app.modules.ai.schema import sessions
+
+    _, params = question(client)
+    body, _ = review(client, **params)
+    sent = submit(client, body)
+    original = scope.permit
+
+    def transfer():
+        with db.engine.begin() as conn:
+            moved = conn.execute(update(sessions).where(
+                sessions.c.id == sent["session_id"]
+            ).values(library_id=uid()))
+            assert moved.rowcount == 1
+
+    def acquire(db):
+        job = claim(db)
+        if window == "claim":
+            transfer()
+        return job
+
+    def prepare(*args):
+        handoff = original(*args)
+        if window == "intent":
+            transfer()
+        return handoff
+
+    with patch("app.worker.main.claim", acquire), patch.object(scope, "permit", prepare), patch(
+        "app.modules.ai.service.invoke", return_value={"answer": "回答", "citations": ["E1"]}
+    ) as receiver:
+        assert run_once(db)
+    receiver.assert_not_called()
+    with db.engine.connect() as conn:
+        row = conn.execute(select(requests).where(requests.c.id == sent["request_id"])).mappings().one()
+        assert row["dispatch_state"] == ("not_sent" if window == "claim" else "intent")
+        assert row["result_json"] is None
+        work = conn.execute(select(jobs).where(jobs.c.id == sent["job_id"])).mappings().one()
+        assert work["state"] == "needs_confirmation"
+        assert not any(d.get("handed_off") for d in work["payload_json"].get("dispatch_log", []))
 
 
 def test_stop_windows(client, db):
