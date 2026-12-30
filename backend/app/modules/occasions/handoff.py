@@ -85,13 +85,15 @@ def saved_analysis(tx, row):
 
 
 def preview(tx, id):
-    flags, state = features.read(tx.conn, tx.library)
-    require(flags["handoff_enabled"]["value"], "FEATURE_DISABLED", "Local handoff disabled", 403)
+    flags = features.visibility(
+        tx.conn, tx.library, "handoff_enabled", "inline_todos_enabled", "projects_enabled"
+    )
+    require(flags["handoff_enabled"], "FEATURE_DISABLED", "Local handoff disabled", 403)
     row = notes.get(tx.conn, tx.lid, id)
     require(not row["archived_at"], "INACTIVE_NOTE", "Restore note first")
     path = inline.path_of(tx.conn, tx.lid, row["folder_id"])
     items, lines = [], {}
-    if flags["inline_todos_enabled"]["value"] and not TEMPLATES.intersection(
+    if flags["inline_todos_enabled"] and not TEMPLATES.intersection(
         path.split("/")
     ):
         indexed, links = inline.indexed_lines(tx, "note", [(row, path)])
@@ -112,10 +114,10 @@ def preview(tx, id):
                     position=line["position"],
                 )
             )
-    if state["ai"]:
+    if flags["ai_enabled"]:
         items.extend(saved_analysis(tx, row))
     options = []
-    if flags["projects_enabled"]["value"]:
+    if flags["projects_enabled"]:
         options = [
             dict(id=p.id, title=p.title, revision=str(p.revision))
             for p in tx.conn.execute(

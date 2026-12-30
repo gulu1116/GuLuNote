@@ -65,17 +65,33 @@ def saved(conn, lid, keys):
     )).all()) if keys else {}
 
 
+def _local_keys(keys):
+    return (k for k in keys if k in DEFAULTS and k not in SCOPES)
+
+
 def local(conn, library, *keys):
     """Read just the named local values. Outbound permissions require read()."""
-    values = {k: _default(library, k) for k in keys if k in DEFAULTS and k not in SCOPES}
+    values = {k: _default(library, k) for k in _local_keys(keys)}
     values.update(saved(conn, library["id"], values))
     return values
 
 
-def read(conn, library):
-    lid = library["id"]
+def _verified(conn, library):
+    # 升级只认同世代、同一配置修订最近成功的基础验证。绝不在此探测服务。
+    c = providers.c
+    rows = conn.execute(select(c.id, c.revision, c.kind, c.model, c.secret_ref).where(c.library_id == library["id"]))
+    candidates = (
+        p for p in rows.mappings()
+        if p["kind"] == "mock" or (p["model"] and (p["secret_ref"] or p["kind"] == "codex"))
+    )
+    statuses = test_statuses(conn, library, candidates, completed_only=True)
+    return sorted(id for id, tests in statuses.items() if tests.get(False) == "succeeded")
+
+
+def _ai_settings(conn, library, keys=None):
+    names = DEFAULTS if keys is None else ("ai_enabled", *_local_keys(keys))
     values = {
-        k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in DEFAULTS
+        k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in names
     }
     c = settings.c
     epoch = None
@@ -86,27 +102,34 @@ def read(conn, library):
             epoch = value
         else:
             values[key] = dict(value=value, revision=str(revision), source="saved")
-    # 升级只认同世代、同一配置修订最近成功的基础验证。绝不在此探测服务。
-    c = providers.c
-    rows = conn.execute(select(c.id, c.revision, c.kind, c.model, c.secret_ref).where(c.library_id == lid))
-    candidates = (
-        p for p in rows.mappings()
-        if p["kind"] == "mock" or (p["model"] and (p["secret_ref"] or p["kind"] == "codex"))
-    )
-    statuses = test_statuses(conn, library, candidates, completed_only=True)
-    configured = sorted(id for id, tests in statuses.items() if tests.get(False) == "succeeded")
+    ai = values["ai_enabled"]
+    infer = epoch is None and ai["source"] == "default"
+    configured = _verified(conn, library) if infer or keys is None else []
+    if infer:
+        ai["value"] = bool(configured)
+    same = epoch is None or epoch == library["epoch"]
+    ai["effective"] = same and ai["value"] is True
+    if keys is None:
+        ai["reason"] = "review" if not same else "configure" if not configured else ""
+    return values, epoch, configured
+
+
+def visibility(conn, library, *keys):
+    """Local display flags, including effective AI visibility. Outbound work needs authorize()."""
+    values, _, _ = _ai_settings(conn, library, keys)
+    return {key: row["effective" if key == "ai_enabled" else "value"] for key, row in values.items()}
+
+
+def read(conn, library):
+    lid = library["id"]
+    values, epoch, configured = _ai_settings(conn, library)
     enabled = dict(conn.execute(select(rules.c.provider_id, func.count()).where(
         rules.c.library_id == lid, rules.c.enabled.is_(True)
     ).group_by(rules.c.provider_id)).all())
     ai, auto = (values[k] for k in SCOPES)
-    if epoch is None and ai["source"] == "default":
-        ai["value"] = bool(configured)
     if epoch is None and auto["source"] == "default":
         auto["value"] = not enabled.keys().isdisjoint(configured) and ai["value"] is True
-    same = epoch is None or epoch == library["epoch"]
-    ai["effective"] = same and ai["value"] is True
     auto["effective"] = ai["effective"] and auto["value"] is True and bool(configured)
-    ai["reason"] = "review" if not same else "configure" if not configured else ""
     auto["reason"] = "requires_verified_ai" if not ai["effective"] or not configured else ""
     version = digest([lid, library["epoch"], epoch, ai, auto, configured])
     return values, {

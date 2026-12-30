@@ -27,14 +27,14 @@ def register(app):
         db = app.state.db
         with db.read_library() as (conn, lib):
             tx = ReadContext(conn, lib)
-            settings, state = features.read(conn, lib)
-            require(state["ai"], "FEATURE_DISABLED", "请先开启 AI 问答", 403)
+            settings = features.visibility(conn, lib, "projects_enabled")
+            require(settings["ai_enabled"], "FEATURE_DISABLED", "请先开启 AI 问答", 403)
             scope = dict(kind="all", include_archived=include_archived)
             choices = [
                 ("note", sources.eligible(tx, scope), notes, notes.c.markdown),
                 ("task", sources.task_query(tx, scope, []), tasks, tasks.c.description),
             ]
-            if settings["projects_enabled"]["value"]:
+            if settings["projects_enabled"]:
                 choices.append(
                     (
                         "project",
@@ -62,6 +62,4 @@ def register(app):
                     query.order_by(c.updated_at.desc(), c.id).limit(12 if kind == "all" else 40)
                 ):
                     results.append(dict(kind=name, id=id, title=title, excerpt=excerpt))
-        return response(
-            request, dict(items=results, projects=settings["projects_enabled"]["value"])
-        )
+        return response(request, dict(items=results, projects=settings["projects_enabled"]))

@@ -14,30 +14,26 @@ def register(app):
     def summary(request: Request):
         db = app.state.db
         with db.read_library() as (conn, library):
-            if not features.read(conn, library)[1]["ai"]:
+            if not features.visibility(conn, library)["ai_enabled"]:
                 return response(request, dict(known=True, connected=False,
                                               codex_authenticated=False, api_configured=0))
-            items = list(
-                conn.execute(
-                    select(providers).where(providers.c.library_id == library["id"])
-                ).mappings()
-            )
-        configured = sum(
-            bool(p["endpoint"] and p["secret_ref"])
-            for p in items
-            if p["kind"] == "openai_compatible_chat_completions"
-        )
+            c = providers.c
+            configured, accounts = 0, []
+            query = select(c.id, c.kind, c.endpoint, c.secret_ref).where(c.library_id == library["id"])
+            for id, kind, endpoint, secret_ref in conn.execute(query):
+                if kind == "mock" or (
+                    kind == "openai_compatible_chat_completions" and endpoint and secret_ref
+                ):
+                    configured += 1
+                elif kind == "codex":
+                    accounts.append(id)
         authenticated, known = False, True
-        for p in items:
-            if p["kind"] == "mock":
-                configured += 1
-            if p["kind"] != "codex":
-                continue
+        for id in accounts:
             try:
                 status = codex.call(
                     db.config,
                     library["id"],
-                    p["id"],
+                    id,
                     "status",
                     library_epoch=library["epoch"],
                     _timeout=3,

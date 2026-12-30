@@ -116,6 +116,7 @@ def test_features(client, db):
             jid = enqueue(tx, "legacy", {"provider_id": pid, "revision": 1}, uid())
             c.execute(jobs.update().where(jobs.c.id == jid).values(type="provider_test", state="succeeded"))
         assert bootstrap(client)["capabilities"]["ai"]
+        assert client.get(API + "/ai/connections").json()["data"]["connected"]
         assert not bootstrap(client)["capabilities"]["feature_state"]["automation"]
         assert client.get(API + "/providers").json()["data"]["items"][0]["verified"]
         assert client.get(API + "/ai/organization/rules").json()["data"]["items"][0]["enabled"] is False

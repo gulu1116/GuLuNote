@@ -5,6 +5,41 @@ from api_client import post
 from ai_commands import confirmed_post, enable
 
 
+def test_ai_visibility_matches_full_settings_across_review_and_legacy_states(client, db, sql_calls):
+    from app.infrastructure.schema import settings
+    from app.modules.ai.schema import providers
+    from app.modules import features
+    from app.core.types import uid
+
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        conn.execute(providers.insert().values(
+            id=uid(), library_id=lib["id"], display_name="旧配置", kind="mock",
+            endpoint="", model="", revision=1, parameters_json={},
+        ))
+    for saved, epoch in [(None, None), (False, None), (True, None),
+                         (True, uid()), (None, client.epoch), (True, client.epoch), (False, client.epoch)]:
+        with db.engine.begin() as conn:
+            conn.execute(settings.delete())
+            for key, value in (("ai_enabled", saved), ("feature_epoch", epoch), ("projects_enabled", True)):
+                if value is not None:
+                    conn.execute(settings.insert().values(
+                        key=key, value_json=value, library_id=lib["id"], revision=1,
+                    ))
+            active = features.read(conn, lib)[1]["ai"]
+        sql_calls.clear()
+        state = client.get("/api/v1/ai/connections").json()["data"]
+        assert state == dict(known=True, connected=active, codex_authenticated=False, api_configured=int(active))
+        materials = client.get("/api/v1/ai/materials")
+        assert materials.status_code == (200 if active else 403)
+        if active:
+            assert materials.json()["data"]["projects"] is True
+        assert not any("ai_automation_rules" in q or "parameters_json" in q for q in sql_calls)
+        legacy = saved is None and epoch is None
+        assert sum("FROM provider_configs" in q for q in sql_calls) == 2 * legacy + active
+        assert sum("FROM jobs" in q for q in sql_calls) == 2 * legacy
+
+
 def test_connection_presence_is_independent_from_model_tests(client, monkeypatch):
     enable(client)
     assert client.get("/api/v1/ai/connections").json()["data"] == {
