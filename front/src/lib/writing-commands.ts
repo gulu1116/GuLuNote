@@ -13,6 +13,18 @@ export function shortcut(
     return "reference";
   if (input === "/" && /^ {0,3}$/.test(prefix)) return "block";
 }
+// The typed trigger is already in the document when the menu opens.
+export function commandRange(kind: WritingCommand["kind"], at: number, current: boolean) {
+  if (!current) throw Error("插入位置已变化，请重新选择");
+  return { from: kind === "reference" ? at - 1 : at, to: at + 1 };
+}
+
+export function takeFiles(data: DataTransfer | null, accept: (files: File[]) => void) {
+  if (!data?.files?.length) return false;
+  accept(Array.from(data.files));
+  return true;
+}
+
 export function autoLink(id: string, title: string) {
   return (
     "[" +

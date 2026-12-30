@@ -56,7 +56,7 @@ import { exportServer } from "../data/exports";
 import { readAssetInfo } from "../data/listing";
 import { findById } from "../lib/group-by";
 import { copyPastedAssets } from "../lib/asset-copy";
-import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import {
@@ -298,6 +298,10 @@ function NoteEditor({
   }, [panel]);
   const sourceInsert = useRef<((text: string) => void) | null>(null);
   const richInsert = useRef<((text: string) => void) | null>(null);
+  const activeInsert = mode === "rich" ? richInsert : sourceInsert;
+  const onReady = useCallback((fn: typeof activeInsert.current) => {
+    activeInsert.current = fn;
+  }, [activeInsert]);
   const history = useRef(new BodyHistory());
   const range = useRef<Range | undefined>(undefined);
   function rememberRange(from: number, to: number) {
@@ -679,11 +683,9 @@ function NoteEditor({
     };
   }, []);
   const insert = (text: string) => {
-    if (mode !== "rich" && sourceInsert.current) {
-      sourceInsert.current(text);
-      setMode("source");
-    } else if (mode === "rich" && richInsert.current) {
-      richInsert.current(text);
+    if (activeInsert.current) {
+      activeInsert.current(text);
+      if (mode !== "rich") setMode("source");
     } else {
       const { body, from, to } = frame();
       edit({
@@ -863,6 +865,13 @@ function NoteEditor({
       replace(next);
       return next.uploadedAssetId;
     });
+  const editorInput = {
+    onCommand: setCommand,
+    onReady,
+    onFiles: files,
+    onPaste: paste,
+    onError: setError,
+  };
   useEffect(() => {
     if (new URLSearchParams(location.search).get("analysis") === "1")
       setPanel("analysis");
@@ -1460,7 +1469,7 @@ function NoteEditor({
           {mode === "rich" ? (
             <Suspense fallback={<p>正在加载富文本编辑器…</p>}>
               <RichEditor
-                onCommand={setCommand}
+                {...editorInput}
                 key={richKey}
                 initial={body}
                 history={{
@@ -1469,12 +1478,6 @@ function NoteEditor({
                   canRedo: history.current.canRedo,
                 }}
                 initialRange={range.current}
-                onReady={(fn) => {
-                  richInsert.current = fn;
-                }}
-                onFiles={(f) => void files(f)}
-                onPaste={paste}
-                onError={setError}
                 onSelection={(from, to) => {
                   if (rememberRange(from, to))
                     setRewriteSelection(
@@ -1491,7 +1494,7 @@ function NoteEditor({
                 initialRange={fresh ? (hit ?? undefined) : range.current}
                 onDraftDrop={(id, pos) => draftDrop.current?.(id, pos)}
                 onRange={rememberRange}
-                onCommand={setCommand}
+                {...editorInput}
                 onSelectionChange={setRewriteSelection}
                 value={body}
                 onHistory={step}
@@ -1513,12 +1516,6 @@ function NoteEditor({
                     : params.get("highlight") || undefined
                 }
                 line={Number(params.get("line"))}
-                onFiles={(f) => void files(f)}
-                onPaste={paste}
-                onReady={(fn) => {
-                  sourceInsert.current = fn;
-                }}
-                onError={setError}
               />
               {mode === "split" && !compact && (
                 <ResizeHandle

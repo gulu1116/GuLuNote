@@ -4,7 +4,7 @@ import {
   type Range,
 } from "../lib/body-history";
 import { useLatest } from "../hooks/latest";
-import { shortcut, type WritingCommand } from "../lib/writing-commands";
+import { commandRange, shortcut, takeFiles, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef } from "react";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import {
@@ -35,6 +35,13 @@ const sharedEdit = StateEffect.define<null>();
 // CodeMirror counts one UTF-16 unit per line break. The shared editor range,
 // history and backlink contract all address the original Markdown instead.
 const normalized = (text: string) => text.replace(/\r\n?/g, "\n");
+function insertAt(view: EditorView, { from, to }: Range, insert: string, scrollIntoView = false) {
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + normalized(insert).length },
+    scrollIntoView,
+  });
+}
 function orderedOffsets(raw: string) {
   // ChangeSet and selection endpoints arrive in order. Scan each CRLF once.
   const breaks = /\r\n/g;
@@ -291,21 +298,13 @@ export function SourceEditor(props: {
               view.composing,
             );
             if (!kind) return false;
-            view.dispatch({
-              changes: { from, to, insert: text },
-              selection: { anchor: from + 1 },
-            });
+            insertAt(view, { from, to }, text);
             const doc = view.state.doc;
             issue({
               kind,
               apply: (markdown) => {
-                if (!view.dom.isConnected || doc !== view.state.doc)
-                  throw Error("插入位置已变化，请重新选择");
-                const start = kind === "reference" ? from - 1 : from;
-                view.dispatch({
-                  changes: { from: start, to: from + 1, insert: markdown },
-                  selection: { anchor: start + normalized(markdown).length },
-                });
+                const range = commandRange(kind, from, view.dom.isConnected && doc === view.state.doc);
+                insertAt(view, range, markdown);
                 view.focus();
               },
             });
@@ -319,15 +318,11 @@ export function SourceEditor(props: {
               latest.current.onComposition(false);
             },
             paste: (e) => {
-              const files = Array.from(e.clipboardData?.files || []);
-              if (files.length) {
-                latest.current.onFiles(files);
-                return true;
-              }
+              if (takeFiles(e.clipboardData, latest.current.onFiles)) return true;
               const text = e.clipboardData?.getData("text/plain") || "";
               if (text.includes("asset:") && latest.current.onPaste) {
                 const original = editor.state.doc;
-                const { from, to } = editor.state.selection.main;
+                const selection = editor.state.selection.main;
                 void latest.current
                   .onPaste(text)
                   .then((content) => {
@@ -336,11 +331,7 @@ export function SourceEditor(props: {
                       throw Error(
                         "复制资源期间正文已改变，请重新粘贴；现有内容已保留。",
                       );
-                    editor.dispatch({
-                      changes: { from, to, insert: content },
-                      selection: { anchor: from + normalized(content).length },
-                      scrollIntoView: true,
-                    });
+                    insertAt(editor, selection, content, true);
                   })
                   .catch((e) => latest.current.onError?.(e.message));
                 return true;
@@ -355,12 +346,7 @@ export function SourceEditor(props: {
                   latest.current.onDraftDrop(draft, orderedOffsets(source.current)(pos));
                 return true;
               }
-              const files = Array.from(e.dataTransfer?.files || []);
-              if (files.length) {
-                latest.current.onFiles(files);
-                return true;
-              }
-              return false;
+              return takeFiles(e.dataTransfer, latest.current.onFiles);
             },
           }),
           EditorView.theme({
@@ -389,12 +375,7 @@ export function SourceEditor(props: {
     });
     view.current = editor;
     onReady?.((text) => {
-      const { from, to } = editor.state.selection.main;
-      editor.dispatch({
-        changes: { from, to, insert: text },
-        selection: { anchor: from + normalized(text).length },
-        scrollIntoView: true,
-      });
+      insertAt(editor, editor.state.selection.main, text, true);
       editor.focus();
     });
     if (initialRange) {

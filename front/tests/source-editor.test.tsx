@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { EditorView, ViewUpdate } from "@codemirror/view";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Transaction, TransactionSpec } from "@codemirror/state";
 import { undo } from "@codemirror/commands";
 import { getSchema } from "@tiptap/core";
@@ -15,6 +15,7 @@ const hooks = vi.hoisted(() => ({
   effects: [] as (() => void | (() => void))[],
   mounted: false,
   view: undefined as EditorView | undefined,
+  handlers: {} as Parameters<typeof EditorView.domEventHandlers>[0],
 }));
 vi.mock("react", async (load) => ({
   ...(await load<typeof import("react")>()),
@@ -29,6 +30,11 @@ vi.mock("react", async (load) => ({
 // only the DOM surface and deliver transactions to the registered listener.
 vi.mock("@codemirror/view", async (load) => {
   const actual = await load<typeof import("@codemirror/view")>();
+  const handlers = actual.EditorView.domEventHandlers;
+  vi.spyOn(actual.EditorView, "domEventHandlers").mockImplementation((spec) => {
+    if (spec.paste && spec.drop) hooks.handlers = spec;
+    return handlers(spec);
+  });
   return {
     ...actual,
     EditorView: new Proxy(actual.EditorView, {
@@ -62,7 +68,11 @@ vi.mock("@codemirror/view", async (load) => {
   };
 });
 
-function mount(value: string, initialRange?: Range) {
+function mount(
+  value: string,
+  initialRange?: Range,
+  input: Partial<Parameters<typeof SourceEditor>[0]> = {},
+) {
   hooks.mounted = false;
   hooks.refs = [];
   const changes: string[] = [];
@@ -88,6 +98,7 @@ function mount(value: string, initialRange?: Range) {
       onSave: vi.fn(),
       onFiles: vi.fn(),
       onComposition: vi.fn(),
+      ...input,
     });
     element.props.ref.current = { isConnected: true };
     for (const effect of hooks.effects.splice(0)) {
@@ -271,5 +282,60 @@ it("positions the caret after multiline programmatic insertion and restores the 
   expect(undo(editor.view)).toBe(true);
   expect(editor.changes.at(-1)).toBe("头\r\n尾");
   expect(editor.shared().range).toEqual({ from: 3, to: 4 });
+  editor.close();
+});
+
+it("prefers files over clipboard text and rejects a late asset copy after another edit", async () => {
+  const onFiles = vi.fn();
+  const onPaste = vi.fn(async () => "已复制");
+  const onError = vi.fn();
+  const editor = mount("原文", undefined, { onFiles, onPaste, onError });
+  const { view } = editor;
+  const file = new File(["a"], "a.txt");
+  const paste = (text: string, files: File[] = []) =>
+    hooks.handlers.paste!.call(view, {
+      clipboardData: { files, getData: () => text },
+    } as unknown as ClipboardEvent, view);
+  expect(paste("普通内容")).toBe(false);
+  expect(paste("asset:1", [file])).toBe(true);
+  const dataTransfer = { files: [file], getData: () => "" };
+  expect(hooks.handlers.drop!.call(view, { dataTransfer } as unknown as DragEvent, view)).toBe(true);
+  expect(onFiles.mock.calls).toEqual([[[file]], [[file]]]);
+  expect(onPaste).not.toHaveBeenCalled();
+  expect(paste("asset:2")).toBe(true);
+  editor.insert("新");
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(
+    "复制资源期间正文已改变，请重新粘贴；现有内容已保留。",
+  ));
+  expect(editor.changes).toEqual(["新原文"]);
+  expect(paste("asset:3")).toBe(true);
+  view.dispatch({ selection: { anchor: 3 } });
+  await vi.waitFor(() => expect(editor.changes.at(-1)).toBe("新已复制原文"));
+  expect(editor.selected()).toEqual({ from: 4, to: 4, text: "" });
+  editor.close();
+});
+
+it("replaces both brackets but leaves a stale block command and its trigger alone", () => {
+  const onCommand = vi.fn();
+  const editor = mount("[", { from: 1, to: 1 }, { onCommand });
+  const { view } = editor;
+  function type(text: string) {
+    const { from, to } = view.state.selection.main;
+    return view.state.facet(EditorView.inputHandler).some((handler) =>
+      handler(view, from, to, text, () => view.state.update()),
+    );
+  }
+  expect(type("[")).toBe(true);
+  const reference = onCommand.mock.calls[0][0];
+  expect(reference.kind).toBe("reference");
+  reference.apply("目标");
+  expect(editor.changes.at(-1)).toBe("目标");
+  editor.insert("\n");
+  expect(type("/")).toBe(true);
+  const block = onCommand.mock.calls[1][0];
+  expect(block.kind).toBe("block");
+  editor.insert("继续");
+  expect(() => block.apply("标题")).toThrow("插入位置已变化，请重新选择");
+  expect(editor.changes.at(-1)).toBe("目标\n/继续");
   editor.close();
 });

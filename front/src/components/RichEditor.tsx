@@ -2,7 +2,7 @@ import { useLatest } from "../hooks/latest";
 import type { ChainedCommands } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { selectionMap, type Range } from "../lib/body-history";
-import { shortcut, type WritingCommand } from "../lib/writing-commands";
+import { commandRange, shortcut, takeFiles, type WritingCommand } from "../lib/writing-commands";
 import { useEffect, useRef, useState } from "react";
 import {
   useEditor,
@@ -128,17 +128,12 @@ export function RichEditor(props: {
           issue({
             kind,
             apply: (markdown) => {
-              if (view.isDestroyed || doc !== view.state.doc)
-                throw Error("插入位置已变化，请重新选择");
-              const start = kind === "reference" ? from - 1 : from;
+              const range = commandRange(kind, from, !view.isDestroyed && doc === view.state.doc);
               if (
                 !editor
                   ?.chain()
                   .focus()
-                  .insertContentAt(
-                    { from: start, to: from + 1 },
-                    richInsertion(markdown),
-                  )
+                  .insertContentAt(range, richInsertion(markdown))
                   .run()
               )
                 throw Error("当前位置无法插入，请切换源码模式");
@@ -147,11 +142,7 @@ export function RichEditor(props: {
           return true;
         },
         handlePaste: (view, event) => {
-          const files = Array.from(event.clipboardData?.files || []);
-          if (files.length) {
-            callbacks.current.onFiles(files);
-            return true;
-          }
+          if (takeFiles(event.clipboardData, callbacks.current.onFiles)) return true;
           const text = event.clipboardData?.getData("text/plain") || "";
           if (!text) return false;
           const bookmark = view.state.selection.getBookmark();
