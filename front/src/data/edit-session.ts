@@ -1,4 +1,4 @@
-import type { IDBPTransaction } from "idb";
+import { atomicWrite } from "./idb";
 import { sameScope, type EditGrant } from "./operations";
 import { capabilities } from "./session";
 import { local, deviceId, scanStore } from "./note-cache";
@@ -78,25 +78,7 @@ export function originalNote(note?: Note) {
   return note.origin;
 }
 
-// 请求间的同步异常不会自动撤销已提交给 IndexedDB 的写入。
-async function editTransaction<T>(
-  change: (tx: IDBPTransaction<unknown, string[], "readwrite">) => Promise<T>,
-) {
-  const tx = (await local).transaction(["drafts", "state", "outbox"], "readwrite");
-  try {
-    const result = await change(tx);
-    await tx.done;
-    return result;
-  } catch (error) {
-    try {
-      tx.abort();
-    } catch {
-      // IndexedDB 可能已因请求失败自行中止。
-    }
-    await tx.done.catch(() => {});
-    throw error;
-  }
-}
+const editStores = ["drafts", "state", "outbox"];
 
 export async function persist(
   session: EditSession,
@@ -106,7 +88,7 @@ export async function persist(
   const seq = ++session.seq;
   if (manual === undefined) session.inputSeq = seq;
   const { key, writer, noteId, inputSeq } = session;
-  const operation = await editTransaction(async (tx) => {
+  const operation = await atomicWrite(await local, editStores, async (tx) => {
     const state = tx.objectStore("state"),
       drafts = tx.objectStore("drafts");
     const head = await state.get(key);
@@ -196,7 +178,7 @@ export async function acknowledge(op: any, result: any, lease: string) {
     BigInt(next.base_revision) !== BigInt(body.base_revision) + 1n
   )
     throw Error("保存回执不完整，请核对");
-  return editTransaction(async (tx) => {
+  return atomicWrite(await local, editStores, async (tx) => {
     const state = tx.objectStore("state"),
       queue = tx.objectStore("outbox"),
       drafts = tx.objectStore("drafts");
@@ -316,7 +298,7 @@ export async function discardDraft(
   seq?: number,
   expected?: Input & { updatedAt?: number },
 ) {
-  return editTransaction(async (tx) => {
+  return atomicWrite(await local, editStores, async (tx) => {
     const queue = tx.objectStore("outbox"),
       state = tx.objectStore("state"),
       drafts = tx.objectStore("drafts");

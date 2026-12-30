@@ -1,3 +1,4 @@
+import { atomicWrite } from "./idb";
 import { sameScope, type Authorization, type LibraryScope } from "./operations";
 import { noteLookup } from "../lib/domain";
 import { idSet, groupBy, indexById } from "../lib/group-by";
@@ -223,11 +224,9 @@ export async function rememberBodies(
   epoch: string,
   snapshot?: Snapshot,
 ) {
-  const db = await local,
-    tx = db.transaction(["state", "bodies"], "readwrite");
-  const store = tx.objectStore("state"),
-    bodies = tx.objectStore("bodies");
-  try {
+  return atomicWrite(await local, ["state", "bodies"], async (tx) => {
+    const store = tx.objectStore("state"),
+      bodies = tx.objectStore("bodies");
     const key = "body_index:" + epoch;
     // A task or tree patch still commits under the cursor lock. Its empty note
     // delta needs only the index key, not a clone of every cached revision.
@@ -250,10 +249,7 @@ export async function rememberBodies(
     if (snapshot?.migrate) {
       // The initial read is only a hint. A peer can replace or clear the legacy
       // snapshot before this transaction gets the write lock.
-      if (!cached || cached.lazy) {
-        await tx.done;
-        return;
-      }
+      if (!cached || cached.lazy) return;
       if (cached.epoch !== epoch) throw new SnapshotChanged("缓存知识库已切换，请重新读取");
       data = cached.data;
       snapshot = { data: cached.data };
@@ -355,18 +351,9 @@ export async function rememberBodies(
       if (snapshot.cursor)
         await store.put({ epoch, cursor: snapshot.cursor }, "sync_cursor");
     }
-    await tx.done;
     // 仅在合并成功后返回事务实际读到的共享任务，不使用缺缓存时的页面兜底。
     if (snapshot?.patch && snapshot.mergeTasks && boot) return previous?.tasks;
-  } catch (e) {
-    try {
-      tx.abort();
-    } catch {
-      /* Already aborted by IndexedDB. */
-    }
-    await tx.done.catch(() => {});
-    throw e;
-  }
+  });
 }
 export async function migrateCache() {
   const cached = await (await local).get("state", "cache");
