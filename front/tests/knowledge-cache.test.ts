@@ -84,6 +84,49 @@ test("groups interleaved and shared attachments by owner in original order", asy
   }
 });
 
+test.each(["sync", "drop", "legacy", "new epoch"])(
+  "migrates only the cache still present when the write transaction starts (%s)",
+  async (change) => {
+    const db = await local;
+    const original = {
+      notes: [note], versions: [], assets: [], tasks: [], folders: [],
+      preferences: defaultPreferences,
+    };
+    const next = { ...original, notes: [{ ...note, id: "other", body: "另一页的内容" }] };
+    await db.put("state", { epoch: "e1", data: original }, "cache");
+    await db.put("drafts", { body: "不能覆盖" }, "e1:n1");
+    const converting = migrateCache();
+    // The original header read is queued first. Another window commits before conversion.
+    await Promise.resolve();
+    if (change === "sync") {
+      await rememberBodies(next, "e1", { data: next, cursor: "42", prune: true });
+    } else if (change === "new epoch") {
+      const replacement = { epoch: "e2", data: next };
+      await db.put("state", replacement, "cache");
+      await expect(converting).rejects.toThrow("缓存知识库已切换");
+      expect(await db.get("state", "cache")).toEqual(replacement);
+      expect(await db.getAll("bodies")).toEqual([]);
+      expect((await db.get("drafts", "e1:n1")).body).toBe("不能覆盖");
+      return;
+    } else if (change === "drop") {
+      await db.delete("state", "cache");
+    } else {
+      await db.put("state", { epoch: "e1", data: next }, "cache");
+    }
+    const after = await converting;
+    expect(await db.get("state", "cache")).toEqual(after);
+    if (change === "drop") expect(after).toBeUndefined();
+    else {
+      expect(after.lazy).toBe(true);
+      expect(after.data.notes.map((n: Note) => n.id)).toEqual(["other"]);
+      expect((await cachedBody("e1", "other"))?.note.body).toBe("另一页的内容");
+      if (change === "sync") expect(after.cursor).toBe("42");
+    }
+    expect(await cachedBody("e1", note.id)).toBeUndefined();
+    expect((await db.get("drafts", "e1:n1")).body).toBe("不能覆盖");
+  },
+);
+
 test("old full cache becomes headers plus individual bodies without losing drafts or pending writes", async () => {
   const db = await local;
   const data = {

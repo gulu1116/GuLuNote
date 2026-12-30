@@ -202,6 +202,7 @@ export async function invalidateCursor(epoch: string, expected: string) {
 }
 
 type Snapshot = {
+  migrate?: boolean;
   mergeTasks?: (data: LibraryData) => LibraryData;
   patch?: boolean;
   tree?: boolean;
@@ -240,6 +241,17 @@ export async function rememberBodies(
     if (snapshot?.prior !== undefined && cursor !== snapshot.prior)
       throw new CursorAdvanced("其他页面已推进同步，请重新读取");
     const cached = snapshot && (await store.get("cache"));
+    if (snapshot?.migrate) {
+      // The initial read is only a hint. A peer can replace or clear the legacy
+      // snapshot before this transaction gets the write lock.
+      if (!cached || cached.lazy) {
+        await tx.done;
+        return;
+      }
+      if (cached.epoch !== epoch) throw new SnapshotChanged("缓存知识库已切换，请重新读取");
+      data = cached.data;
+      snapshot = { data: cached.data };
+    }
     const previous: LibraryData | undefined =
       cached?.epoch === epoch ? cached.data : undefined;
     const priorNotes = indexById(previous?.notes ?? []);
@@ -346,7 +358,7 @@ export async function rememberBodies(
 export async function migrateCache() {
   const cached = await (await local).get("state", "cache");
   if (!cached || cached.lazy) return cached;
-  await rememberBodies(cached.data, cached.epoch, { data: cached.data });
+  await rememberBodies(cached.data, cached.epoch, { data: cached.data, migrate: true });
   return (await local).get("state", "cache");
 }
 async function validContent(body: Note) {
