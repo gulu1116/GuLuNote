@@ -80,12 +80,13 @@ export function timingError(t: Task, zone: string) {
   return "";
 }
 export function localFacts(t: Task, base: string, instant = Date.now()) {
-  const s = dayOf(t.startAt),
-    e = dayOf(endOf(t)),
+  const end = endOf(t),
+    s = dayOf(t.startAt),
+    e = dayOf(end),
     a = t.period === "day" ? t.date : "";
   const active = !(t.done || t.cancelledAt || t.trashedAt);
   const expired =
-    e && (endOf(t).length === 10 ? e < base : Date.parse(endOf(t)) <= instant);
+    e && (end.length === 10 ? e < base : Date.parse(end) <= instant);
   const group = !active
     ? null
     : expired
@@ -103,11 +104,12 @@ export function localFacts(t: Task, base: string, instant = Date.now()) {
   };
 }
 export function occupies(t: Task, from: string, to: string) {
-  const s = dayOf(t.startAt),
-    e = dayOf(endOf(t));
+  const end = endOf(t),
+    s = dayOf(t.startAt),
+    e = dayOf(end);
   if (s && e && s !== e)
     return (
-      s < to && (e > from || (e === from && endOf(t).slice(11, 16) !== "00:00"))
+      s < to && (e > from || (e === from && end.slice(11, 16) !== "00:00"))
     );
   return !!(s || e) && (s || e) >= from && (s || e) < to;
 }

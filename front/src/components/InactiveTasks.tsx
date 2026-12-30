@@ -1,19 +1,19 @@
 import { useState, useEffect } from "react";
+import { useSubmission } from "../hooks/submission";
 import { useLibrary } from "../data/context";
 import { api } from "../data/session";
 import { readTask, taskKey } from "../data/tasks";
 import type { Task } from "../data/types";
 export function InactiveTasks({
   trash = false,
-  query = "",
+  query,
 }: {
   trash?: boolean;
-  query?: string;
+  query: string;
 }) {
   const { data, runTask } = useLibrary();
-  const [rows, show] = useState<Task[]>(),
-    [error, fail] = useState(""),
-    [busy, wait] = useState(false);
+  const [rows, show] = useState<Task[]>();
+  const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   useEffect(() => {
     let live = true;
     async function read() {
@@ -30,17 +30,16 @@ export function InactiveTasks({
       } while (cursor && live);
       if (live) {
         show(rows);
-        fail("");
+        setError("");
       }
     }
-    void read().catch((e) => live && fail(e.message));
+    void read().catch((e) => live && setError(e.message));
     return () => {
       live = false;
     };
   }, [data?.tasks, trash]);
-  const matches = rows?.filter((t) =>
-    t.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
-  );
+  const term = query.trim().toLocaleLowerCase();
+  const matches = term ? rows?.filter((t) => t.title.toLocaleLowerCase().includes(term)) : rows;
   if (trash && matches && !matches.length && !error) return null;
   return (
     <section className="task-group">
@@ -65,21 +64,16 @@ export function InactiveTasks({
           <button
             className="secondary"
             disabled={busy}
-            onClick={async () => {
-              wait(true);
-              try {
-                await runTask({
+            onClick={() =>
+              submit(
+                () => runTask({
                   type: "task.transition",
                   task: t,
                   action: trash ? "restore" : "reopen",
-                });
-                show((existing) => existing?.filter((x) => x.id !== t.id));
-              } catch (e) {
-                fail((e as Error).message);
-              } finally {
-                wait(false);
-              }
-            }}
+                }),
+                () => show((existing) => existing?.filter((x) => x.id !== t.id)),
+              )
+            }
           >
             {trash ? "恢复任务" : "重开为待处理"}
           </button>

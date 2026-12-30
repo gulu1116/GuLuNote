@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   excerpt,
-  taskInView,
+  taskFilter,
   taskWeekDay,
   taskOverdue,
   displayPlanLabel,
@@ -26,17 +26,17 @@ const task: Task = {
   noteId: "",
 };
 it("今日到期的周期目标可在对应日期看到，不改变安排周期", () => {
-  expect(taskInView(task, "day", "2026-10-28")).toBe(true);
+  expect(taskFilter("day", "2026-10-28")(task)).toBe(true);
   expect(task.period).toBe("week");
-  expect(taskInView(task, "long", "2026-10-28")).toBe(false);
+  expect(taskFilter("long", "2026-10-28")(task)).toBe(false);
 });
 it("逾期由日期计算，完成后不再属于逾期", () => {
   expect(taskOverdue(task, "2026-10-29")).toBe(true);
-  expect(taskInView(task, "overdue", "2026-10-29")).toBe(true);
+  expect(taskFilter("overdue", "2026-10-29")(task)).toBe(true);
   expect(taskOverdue({ ...task, done: true }, "2026-10-29")).toBe(false);
   const missed = { ...task, due: "", period: "day" as const, date: "2026-10-27" };
   expect(taskOverdue(missed, "2026-10-28")).toBe(false);
-  expect(taskInView(missed, "missed", "2026-10-28", "2026-10-28")).toBe(true);
+  expect(taskFilter("missed", "2026-10-28", "2026-10-28")(missed)).toBe(true);
 });
 it("周、月、年的导航跨边界保持清楚的范围", () => {
   const start = planDate("week", "2026-12-31");
@@ -82,12 +82,12 @@ it("连接通过仍不能冒充知识库能力已通过，配置改变后应重�
 it("only a deadline still appears on its day, week, month and year", () => {
   const due = { ...task, period: "none" as const, date: "", due: "2027-01-01" };
   for (const view of ["day", "week", "month", "year"])
-    expect(taskInView(due, view, "2027-01-01", "2027-01-01")).toBe(true);
-  expect(taskInView(due, "week", "2027-01-04", "2027-01-04")).toBe(false);
-  expect(taskInView(due, "day", "2027-01-02", "2027-01-02")).toBe(false);
-  expect(taskInView(due, "today", "2027-01-02", "2027-01-02")).toBe(true);
+    expect(taskFilter(view, "2027-01-01", "2027-01-01")(due)).toBe(true);
+  expect(taskFilter("week", "2027-01-04", "2027-01-04")(due)).toBe(false);
+  expect(taskFilter("day", "2027-01-02", "2027-01-02")(due)).toBe(false);
+  expect(taskFilter("today", "2027-01-02", "2027-01-02")(due)).toBe(true);
   expect(
-    taskInView({ ...due, done: true }, "today", "2027-01-02", "2027-01-02"),
+    taskFilter("today", "2027-01-02", "2027-01-02")({ ...due, done: true }),
   ).toBe(false);
 });
 it("the week view includes different scheduled and due days, but not adjacent weeks", () => {
@@ -97,10 +97,10 @@ it("the week view includes different scheduled and due days, but not adjacent we
     date: "2026-12-28",
     due: "2027-01-03",
   };
-  expect(taskInView(scheduled, "day", "2026-12-28", "")).toBe(true);
-  expect(taskInView(scheduled, "day", "2027-01-03", "")).toBe(true);
-  expect(taskInView(scheduled, "day", "2026-12-29", "")).toBe(false);
-  expect(taskInView(scheduled, "week", "2027-01-04", "")).toBe(false);
+  expect(taskFilter("day", "2026-12-28", "")(scheduled)).toBe(true);
+  expect(taskFilter("day", "2027-01-03", "")(scheduled)).toBe(true);
+  expect(taskFilter("day", "2026-12-29", "")(scheduled)).toBe(false);
+  expect(taskFilter("week", "2027-01-04", "")(scheduled)).toBe(false);
   expect(planDate("day", "2024-02-28", 1)).toBe("2024-02-29");
   expect(planDate("day", "2023-02-28", 1)).toBe("2023-03-01");
   expect(planDate("day", "2026-03-08", 1)).toBe("2026-03-09");

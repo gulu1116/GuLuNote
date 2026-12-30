@@ -1,9 +1,10 @@
+export const planPeriods: readonly string[] = ["day", "week", "month", "year"];
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 
 /** 对齐到计划周期的首日，再按相同单位偏移。库日用 UTC 运算，不随设备夏令时变化。 */
 export function planDate(kind: string, value: string, delta?: number) {
-  if (!["day", "week", "month", "year"].includes(kind) || !isoDate.test(value))
+  if (!planPeriods.includes(kind) || !isoDate.test(value))
     return "";
   let d = new Date(value + "T12:00:00Z");
   if (Number.isNaN(d.getTime()) || dayOf(d) !== value) return "";

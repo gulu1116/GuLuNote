@@ -13,7 +13,7 @@ export function useTaskWindow(
   query: string,
   priority: string,
   enabled: boolean,
-  showDone = true,
+  showDone: boolean,
 ) {
   const { data, accessDenied, mode } = useLibrary();
   const [window, set] = useState<Window>();
@@ -40,31 +40,27 @@ export function useTaskWindow(
   async function load(next?: string) {
     const id = ++serial.current;
     wait(true);
-    if (next) params.set("cursor", next);
     try {
-      const page = await api("/tasks?" + params);
-      if (serial.current !== id) return;
-      const items: Task[] = page.items.map(readTask);
-      if (items.some((t) => !sameScope(data?.taskScope, t.scope)))
-        throw Error("知识库已变化，请刷新后再试。");
-      let after = page.next_cursor;
       const wanted = expanded.current.key === key ? expanded.current.size : 0;
-      while (!next && after && items.length < wanted) {
-        params.set("cursor", after);
-        const more = await api("/tasks?" + params);
+      const items: Task[] = [];
+      let total, after = next;
+      do {
+        if (after) params.set("cursor", after);
+        const page = await api("/tasks?" + params);
         if (serial.current !== id) return;
-        const rows: Task[] = more.items.map(readTask);
+        const rows: Task[] = page.items.map(readTask);
         if (rows.some((t) => !sameScope(data?.taskScope, t.scope)))
           throw Error("知识库已变化，请刷新后再试。");
         items.push(...rows);
-        after = more.next_cursor;
-      }
+        total ??= page.total;
+        after = page.next_cursor;
+      } while (!next && after && items.length < wanted);
       const loaded = next && result ? [...result.items, ...items] : items;
       expanded.current = { key, size: loaded.length };
       set({
         key,
         items: loaded,
-        total: page.total,
+        total,
         next: after,
       });
       fail("");

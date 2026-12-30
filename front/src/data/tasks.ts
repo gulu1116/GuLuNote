@@ -1,3 +1,4 @@
+import { planPeriods } from "../lib/plan-date";
 import { dayOf } from "../lib/task-time";
 import { indexById } from "../lib/group-by";
 import {
@@ -430,7 +431,7 @@ function completeSharedTask(row: Task) {
     typeof row.title !== "string" ||
     !row.title.trim() ||
     typeof row.description !== "string" ||
-    !["none", "day", "week", "month", "year"].includes(row.period) ||
+    (row.period !== "none" && !planPeriods.includes(row.period)) ||
     typeof row.date !== "string" ||
     typeof row.due !== "string" ||
     typeof row.done !== "boolean" ||

@@ -7,18 +7,17 @@ import { Actions, TaskTime, useTaskAction } from "../components/Actions";
 import { CreateTask, newTask } from "../components/Timing";
 import { InactiveTasks } from "../components/InactiveTasks";
 import { InlineTodos } from "../captures";
-import { capabilities } from "../data/session";
+import { api, capabilities } from "../data/session";
 import { normalizeTask } from "../lib/task-time";
 import { FirstSource, MoreTasks } from "../components/TaskSources";
 import { readTask, taskKey, type TaskCommand } from "../data/tasks";
 import { sameScope } from "../data/operations";
-import { api } from "../data/session";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
-import { taskInView, taskOverdue, displayPlanLabel } from "../lib/domain";
-import { planDate } from "../lib/plan-date";
+import { taskFilter, taskOverdue, displayPlanLabel } from "../lib/domain";
+import { planDate, planPeriods } from "../lib/plan-date";
 import { Icon, ErrorMessage, Empty } from "../components/Primitives";
 import { TaskDialog } from "../components/TaskDialog";
 import { useTaskWindow } from "../components/TaskWindow";
@@ -156,7 +155,7 @@ export function Planner() {
     setQuickDate(null);
     setShowQuickDate(false);
   };
-  const timeView = ["day", "week", "month", "year"].includes(view);
+  const timeView = planPeriods.includes(view);
   const period = (timeView ? view : "none") as Task["period"];
   const dateLabel = timeView ? displayPlanLabel(view, date) : views[view];
   const tomorrow = planDate("day", now, 1);
@@ -238,17 +237,20 @@ export function Planner() {
     showDone,
   );
   const hasMore = listed.active ? !!listed.result?.next : !!data!.taskCursor;
-  const rows = (custom ? [] : (listed.result?.items ?? data!.tasks))
-    .map((t) => normalizeTask(t, zone))
-    .filter((t) => !priority || t.priority === priority)
-    .filter(
-      (t) =>
-        listed.result ||
-        (taskInView(t, view, view === "overdue" ? now : date, now) &&
-          `${t.title} ${t.description}`
-            .toLocaleLowerCase()
-            .includes(query.trim().toLocaleLowerCase())),
-    )
+  const tasks = custom ? undefined : (listed.result?.items ?? data!.tasks);
+  const normalized = useMemo(
+    () => tasks?.map((t) => normalizeTask(t, zone)) ?? [],
+    [tasks, zone],
+  );
+  const matches = tasks && !listed.result &&
+    taskFilter(view, view === "overdue" ? now : date, now);
+  const term = query.trim().toLocaleLowerCase();
+  const rows = normalized
+    .filter((t) => {
+      if (priority && t.priority !== priority) return false;
+      if (!matches) return true;
+      return matches(t) && (!term || `${t.title} ${t.description}`.toLocaleLowerCase().includes(term));
+    })
     .sort(
       (a, b) =>
         (a.due || a.date || "9999").localeCompare(b.due || b.date || "9999") ||

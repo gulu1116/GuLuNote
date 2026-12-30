@@ -16,7 +16,7 @@ import {
   noteTags,
   validateFolder,
   descendants,
-  taskInView,
+  taskFilter,
   searchNotes,
   folderPath,
 } from "../src/lib/domain";
@@ -285,10 +285,10 @@ describe("检索、计划与原文保护", () => {
   });
   it("今天只包含日事项，不把年度与未定日期塞入今天", () => {
     const d = seed();
-    expect(taskInView(d.tasks[3], "day", d.tasks[0].date)).toBe(false);
-    expect(taskInView(d.tasks[2], "day")).toBe(false);
-    expect(taskInView(d.tasks[0], "day", d.tasks[0].date)).toBe(true);
-    expect(taskInView(d.tasks[2], "long")).toBe(true);
+    expect(taskFilter("day", d.tasks[0].date)(d.tasks[3])).toBe(false);
+    expect(taskFilter("day")(d.tasks[2])).toBe(false);
+    expect(taskFilter("day", d.tasks[0].date)(d.tasks[0])).toBe(true);
+    expect(taskFilter("long")(d.tasks[2])).toBe(true);
   });
   it("外观非法值回默认，题词序号保持范围", () => {
     const p = normalizeAppearance({
@@ -334,9 +334,9 @@ it("跨月与跨年的周计划按实际周期重叠显示", () => {
     period: "week" as const,
     date: "2025-12-29",
   };
-  expect(taskInView(task, "month", "2026-01-01")).toBe(true);
-  expect(taskInView(task, "year", "2026-01-01")).toBe(true);
-  expect(taskInView(task, "day", "2026-01-01")).toBe(false);
+  expect(taskFilter("month", "2026-01-01")(task)).toBe(true);
+  expect(taskFilter("year", "2026-01-01")(task)).toBe(true);
+  expect(taskFilter("day", "2026-01-01")(task)).toBe(false);
 });
 
 it("keeps every demo link across independent completion and explicit edits", async () => {

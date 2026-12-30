@@ -1,4 +1,4 @@
-import { planDate } from "./plan-date";
+import { planDate, planPeriods } from "./plan-date";
 import { findById, groupBy, indexById } from "./group-by";
 import { localFacts, occupies } from "./task-time";
 import {
@@ -241,28 +241,26 @@ export function searchNotes(notes: Note[], q: string) {
   }
   return matches.sort((a, b) => b.score - a.score).map((m) => m.note);
 }
-export function taskInView(
-  t: Task,
-  view: string,
-  base = today(),
-  current = today(),
-) {
-  if (t.trashedAt || t.cancelledAt) return false;
-  if (view === "all") return true;
-  if (view === "today") return !!localFacts(t, current).group;
-  if (view === "missed") return localFacts(t, current).missed;
-  if (view === "overdue") return taskOverdue(t, base);
-  if (view === "long") return localFacts(t, current).unplanned;
-  const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
-  if (!(view in rank)) return false;
+// 同一列表共用日期边界。当前时间仍在各任务判断到期时读取。
+export function taskFilter(view: string, base = today(), current = today()) {
+  const rank = planPeriods.indexOf(view);
   const start = planDate(view, base);
   const end = planDate(view, base, 1);
-  if (occupies(t, start, end)) return true;
-  if (!t.date || !(t.period in rank) || rank[t.period] > rank[view])
-    return false;
-  return t.date < end && start < planDate(t.period, t.date, 1);
+  return (t: Task) => {
+    if (t.trashedAt || t.cancelledAt) return false;
+    if (view === "all") return true;
+    if (view === "today") return !!localFacts(t, current).group;
+    if (view === "missed") return localFacts(t, current).missed;
+    if (view === "overdue") return taskOverdue(t, base);
+    if (view === "long") return localFacts(t, current).unplanned;
+    if (rank < 0) return false;
+    if (occupies(t, start, end)) return true;
+    const taskRank = planPeriods.indexOf(t.period);
+    if (!t.date || taskRank < 0 || taskRank > rank) return false;
+    return t.date < end && start < planDate(t.period, t.date, 1);
+  };
 }
-export function taskOverdue(t: Task, base = today()) {
+export function taskOverdue(t: Task, base: string) {
   return localFacts(t, base).group === "overdue";
 }
 /** 面向用户的日期文案，避免把数据库的 ISO 日期直接显示在中文界面。 */
