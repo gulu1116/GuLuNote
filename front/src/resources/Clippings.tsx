@@ -6,7 +6,7 @@ import { Icon, Modal, Empty } from "../components/Primitives";
 import { api } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type Controls, type Clip, scope } from "./model";
-import { Star, projectOptions, Attachment } from "./Common";
+import { Star, projectOptions, Attachment, ownerFilters } from "./Common";
 
 const media = [
   "网页",
@@ -365,11 +365,10 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
     [type, choose] = useState(""),
     [advanced, expand] = useState(false),
     [undo, remember] = useState<{ id: string; revision: string }>(),
-    [project, pick] = useState(""),
-    [area, selectArea] = useState("");
+    [owner, pick] = useState({ project: "", area: "" });
   const { clips } = c.data;
   const navigate = useNavigate();
-  const matches = scope(c.data, "clip", project, area);
+  const matches = scope(c.data, "clip", owner.project, owner.area);
   const word = q.toLowerCase();
   const rows = clips.filter(
     (r) =>
@@ -382,11 +381,10 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
   if (old) rows.reverse();
   const unread = advanced ? rows.filter(isUnread) : [];
   const active = clips.find((r) => r.id === id);
-  const filters = [project, area, type, old].filter(Boolean).length;
+  const filters = [owner.project, owner.area, type, old].filter(Boolean).length;
   function reset() {
     choose("");
-    pick("");
-    selectArea("");
+    pick({ project: "", area: "" });
     sort(false);
   }
   const read = async (r: Clip, i: number) => {
@@ -453,26 +451,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
                     <option key={m}>{m}</option>
                   ))}
               </select>
-              {c.data.projects.length > 0 && (
-                <select
-                  aria-label="所属项目"
-                  value={project}
-                  onChange={(e) => pick(e.target.value)}
-                >
-                  <option value="">所有项目</option>
-                  {c.data.projects.map(titleOption)}
-                </select>
-              )}
-              {c.data.areas.length > 0 && (
-                <select
-                  aria-label="所属领域"
-                  value={area}
-                  onChange={(e) => selectArea(e.target.value)}
-                >
-                  <option value="">所有领域</option>
-                  {c.data.areas.map(titleOption)}
-                </select>
-              )}
+              {ownerFilters(c.data, owner, pick)}
               <select
                 aria-label="排序"
                 value={old ? "old" : "new"}

@@ -21,7 +21,7 @@ import {
 } from "./model";
 import { historyKey, noteHistory } from "../data/opened";
 import { states as projectStates } from "../projects/model";
-import { Star } from "./Common";
+import { ownerFilters, Star } from "./Common";
 
 const labels: Record<string, string> = {
   ...projectStates,
@@ -61,9 +61,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const saved = d.views.find((v) => v.id === id);
-  const ownerProject = params.get("project") || "",
-    ownerArea = params.get("area") || "";
-  const owner = { project: ownerProject, area: ownerArea };
+  const owner = { project: params.get("project") || "", area: params.get("area") || "" };
   const [f, change] = useState<Filter>(saved?.filters || { ...all, ...owner });
   const [error, fail] = useState(""),
     [moving, lock] = useState(false),
@@ -92,20 +90,19 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
         视图已删除或不可用。<Link to="/resources/views">返回总览</Link>
       </Empty>
     );
+  const extra = {
+    project: project === owner.project ? "" : owner.project,
+    area: area === owner.area ? "" : owner.area,
+  };
   const restricted =
     (kind === "clip" && !d.enabled.clips) ||
     (["project", "area"].includes(kind) && !d.enabled.projects) ||
     (collection && !old) ||
-    [owner, f].some(({ project, area }) =>
+    [extra, f].some(({ project, area }) =>
       (project && !d.projects.some((x) => x.id === project)) ||
       (area && !d.areas.some((x) => x.id === area)),
     );
-  const ownerScope = scope(
-    d,
-    kind,
-    project === ownerProject ? "" : ownerProject,
-    area === ownerArea ? "" : ownerArea,
-  );
+  const ownerScope = scope(d, kind, extra.project, extra.area);
   const source = kind === "clip" ? d.clips.filter((x) => !x.archived) : d[`${kind}s`];
   const matches = scope(d, kind, project, area);
   const words = query
@@ -425,43 +422,13 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               <option value="Done">已完成</option>
             </select>
           )}
-          {d.enabled.projects && (
-            <select
-              aria-label="限定项目"
-              value={project}
-              disabled={!!ownerProject}
-              onChange={(e) => update({ project: e.target.value })}
-            >
-              <option value="">所有项目</option>
-              {d.projects.map(titleOption)}
-            </select>
-          )}
-          {d.enabled.projects && (
-            <select
-              aria-label="限定领域"
-              value={area}
-              disabled={!!ownerArea}
-              onChange={(e) => update({ area: e.target.value })}
-            >
-              <option value="">所有领域</option>
-              {d.areas.map(titleOption)}
-            </select>
-          )}
+          {d.enabled.projects && ownerFilters(d, { project, area }, update, owner)}
           {!!(
-            status ||
-            collection ||
-            (!ownerProject && project) ||
-            (!ownerArea && area)
+            status || collection || (!owner.project && project) || (!owner.area && area)
           ) && (
             <button
               className="text-button"
-              onClick={() =>
-                update({
-                  collection: "",
-                  status: "",
-                  ...owner,
-                })
-              }
+              onClick={() => update({ collection: "", status: "", ...owner })}
             >
               重置筛选
             </button>

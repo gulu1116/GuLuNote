@@ -1,5 +1,31 @@
-import { type Controls, type Entry, type FileEntry } from "./model";
+import { kinds, type Controls, type Entry, type FileEntry, type Filter, type Snapshot } from "./model";
 import { titleOption } from "../components/options";
+
+type Owners = Pick<Filter, "project" | "area">;
+
+export function ownerFilters(
+  data: Snapshot,
+  value: Owners,
+  change: (owners: Owners) => void,
+  fixed?: Owners,
+) {
+  return (["project", "area"] as const).map((kind) => {
+    const items = data[`${kind}s`];
+    if (!fixed && !items.length) return null;
+    return (
+      <select
+        key={kind}
+        aria-label={(fixed ? "限定" : "所属") + kinds[kind]}
+        disabled={!!fixed?.[kind]}
+        value={value[kind]}
+        onChange={(e) => change({ ...value, [kind]: e.target.value })}
+      >
+        <option value="">{"所有" + kinds[kind]}</option>
+        {items.map(titleOption)}
+      </select>
+    );
+  });
+}
 
 export function projectOptions(projects: Entry[]) {
   return projects
