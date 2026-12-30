@@ -5,7 +5,7 @@ from datetime import UTC
 from zoneinfo import ZoneInfo
 import re
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, tuple_, update
 from app.core.errors import require
 from app.core.types import digest, uid
 from app.modules.notes import service as notes, read as note_read
@@ -268,8 +268,8 @@ def attach(tx, row, repair=None):
     return item
 
 
-def entries(lid, note_id, *columns):
-    return access.with_entries(lid, *columns).where(e.c.note_id == note_id, c.c.trashed_at.is_(None)).order_by(
+def entries(lid, condition, *columns):
+    return access.with_entries(lid, *columns).where(condition, c.c.trashed_at.is_(None)).order_by(
         c.c.captured_at, c.c.capture_id
     )
 
@@ -278,25 +278,48 @@ ENTRY = re.compile(r"\[速记\]\(#capture-([^\s)]+)\)")
 SOURCE = re.compile(r"\[(\d\d:\d\d)\]\(#capture-source-([0-9a-f-]{36})\)")
 
 
-def export_markdown(conn, lid, note_id, markdown):
-    if "[速记](#capture-" not in markdown:
-        return markdown
-    unique = unique_markers(markdown)
-    # Block keys are ASCII CHAR(36). Keep old short keys, ignore non-keys in user text.
-    positions = {m[1]: (a, b) for a, b, m in matching_links(markdown, ENTRY)
+def expand_diaries(conn, lid, snapshots):
+    """Expand real, unique links only in their own detached export copy."""
+    group, size = [], 0
+    for note in snapshots:
+        body = note["markdown"]
+        count = body.count("[速记](#capture-")
+        if not count:
+            continue
+        # Flush before parsing another large diary. Never split a single note.
+        if group and (len(group) == 32 or size + count > 96):
+            _expand_group(conn, lid, group)
+            group, size = [], 0
+        unique = unique_markers(body)
+        # Keep old short ASCII keys. Ignore non-keys, duplicates and examples in code.
+        spans = {m[1]: (a, b) for a, b, m in matching_links(body, ENTRY)
                  if len(m[1]) <= 36 and m[1].isascii() and unique(marker(m[1]))}
-    if not positions:
-        return markdown
-    query = entries(lid, note_id, c.c.capture_id, c.c.body, c.c.captured_at, c.c.timezone)
-    query = query.where(e.c.block_id.in_(positions))
-    values = {}
+        if spans:
+            group.append((note, spans))
+            size += len(spans)
+        del spans  # Only the group should keep offsets alive during the next parse.
+    if group:
+        _expand_group(conn, lid, group)
+
+
+def _expand_group(conn, lid, group):
+    if len(group) == 1:
+        note, spans = group[0]
+        match = (e.c.note_id == note["id"]) & e.c.block_id.in_(spans)
+    else:
+        match = tuple_(e.c.note_id, e.c.block_id).in_(
+            (note["id"], key) for note, spans in group for key in spans)
+    query = entries(lid, match, e.c.note_id, c.c.capture_id, c.c.body, c.c.captured_at, c.c.timezone)
+    values = defaultdict(dict)
     with conn.execute(query.execution_options(yield_per=16)) as rows:
         for row in rows:
             stamp = row.captured_at.replace(tzinfo=UTC).astimezone(ZoneInfo(row.timezone))
-            values[row.block_id] = f"[{stamp:%H:%M}](#capture-source-{row.capture_id}) {row.body}"
-    return replace_ranges(markdown, (
-        (*span, values[key]) for key, span in positions.items() if key in values
-    ))
+            values[row.note_id][row.block_id] = f"[{stamp:%H:%M}](#capture-source-{row.capture_id}) {row.body}"
+    for note, spans in group:
+        if expanded := values.get(note["id"]):
+            note["markdown"] = replace_ranges(note["markdown"], (
+                (*span, expanded[key]) for key, span in spans.items() if key in expanded
+            ))
 
 
 def import_markdown(conn, lid, markdown):

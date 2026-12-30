@@ -56,18 +56,13 @@ def create_export(tx, cmd, db=None):
             ).scalars()
         )
     require(ids or project, "INVALID_INPUT", "没有可导出的笔记", 422)
-    from app.modules.captures.diary import export_markdown
+    from app.modules.captures.diary import expand_diaries
 
-    rows = notes.get_many(tx.conn, tx.lid, sorted(ids))
-    paths = paths_for(tx.conn, tx.lid, (n["folder_id"] for n in rows)) if cmd.kind == "folder_zip" else {}
-    snapshots = [
-        {
-            **notes.public(n),
-            "markdown": export_markdown(tx.conn, tx.lid, n["id"], n["markdown"]),
-            "path": [f["name"] for f in paths.get(n["folder_id"], ())[base_depth:]],
-        }
-        for n in rows
-    ]
+    snapshots = [notes.public(n) for n in notes.get_many(tx.conn, tx.lid, sorted(ids))]
+    paths = paths_for(tx.conn, tx.lid, (n["folder_id"] for n in snapshots)) if cmd.kind == "folder_zip" else {}
+    for note in snapshots:
+        note["path"] = [f["name"] for f in paths.get(note["folder_id"], ())[base_depth:]]
+    expand_diaries(tx.conn, tx.lid, snapshots)
     tid = uid()
     aa = [
         dict(a)

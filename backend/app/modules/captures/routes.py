@@ -10,7 +10,7 @@ from app.modules import features
 
 from . import diary, service, access, inline, conversion, queries
 from .models import Attach, Create, Modify, Patch
-from .schema import period_bindings as p
+from .schema import capture_entries, period_bindings as p
 
 
 def register(app):
@@ -66,7 +66,7 @@ def register(app):
         header = diary.day_header(conn, lib["id"], condition)
         if header["note_id"] is None:
             return dict(**header, items=[])
-        query = diary.entries(lib["id"], header["note_id"])
+        query = diary.entries(lib["id"], capture_entries.c.note_id == header["note_id"])
         return dict(**header, items=queries.read_details(db, conn, lib, query, workflows))
 
     @app.get("/api/v1/day-records/by-note/{id}")

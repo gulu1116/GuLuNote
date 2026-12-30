@@ -49,8 +49,48 @@ def test_import_changes_only_real_links_to_missing_capture_sources(client):
     assert data(client.get(API + "/notes/" + nid))["markdown"] == body("17:45")
 
 
+def test_export_groups_diaries_without_expanding_markers_from_other_days(client, db, sql_calls):
+    from sqlalchemy import select, update
+    from app.modules.notes.schema import notes
+    from app.modules.transfer.schema import transfers
+
+    lib = scope(client)
+    days = [data(client.post(API + "/captures", json=command(lib, i, f"原文 {i}"))) for i in range(1, 5)]
+    markers = [f"[速记](#capture-{d['block_id']})" for d in days]
+    ids = [day["note_id"] for day in days]
+    # Copied links and padded aliases must not change ownership.
+    with db.engine.begin() as conn:
+        for i, nid in enumerate(ids):
+            conn.execute(update(notes).where(notes.c.id == nid).values(
+                markdown=f"{markers[i]}\r\n\r\n{markers[(i + 1) % len(days)]}"))
+    ordinary = data(post(client, "/notes", title="示例", markdown=markers[0]))["id"]
+    sql_calls.clear()
+    result = data(post(client, "/exports", kind="note_markdown", target_ids=[*ids, ids[0] + " ", ordinary]))
+    calls = [q for q in sql_calls if "JOIN capture_entries" in q]
+    with db.engine.connect() as conn:
+        snapshot = conn.scalar(select(transfers.c.payload_json).where(transfers.c.id == result["transfer_id"]))
+        originals = dict(conn.execute(select(notes.c.id, notes.c.markdown).where(notes.c.id.in_(ids))).all())
+    assert len(snapshot["notes"]) == len(ids) + 2
+    for note in snapshot["notes"]:
+        if note["id"] == ordinary:
+            assert note["markdown"] == markers[0]
+            continue
+        i = ids.index(note["id"])
+        expanded = f"[23:59](#capture-source-{days[i]['id']}) 原文 {i + 1}"
+        assert note["markdown"] == originals[note["id"]].replace(markers[i], expanded)
+    assert len(calls) == 1
+
+
+def export_markdown(conn, lid, note_id, markdown):
+    from app.modules.captures.diary import expand_diaries
+
+    note = {"id": note_id, "markdown": markdown}
+    expand_diaries(conn, lid, [note])
+    return note["markdown"]
+
+
 def test_day_exchange_preserves_duplicate_markers_and_checks_source_visibility(client, db):
-    from app.modules.captures.diary import export_markdown, import_markdown
+    from app.modules.captures.diary import import_markdown
 
     lib = scope(client)
     cmd = command(lib)
@@ -70,8 +110,6 @@ def test_day_exchange_preserves_duplicate_markers_and_checks_source_visibility(c
 
 
 def test_day_export_only_fetches_unique_markers_in_markdown_order(client, sql_calls):
-    from app.modules.captures.diary import export_markdown
-
     lib = scope(client)
     def create(body):
         row = data(client.post(API + "/captures", json=command(lib, body=body)))
