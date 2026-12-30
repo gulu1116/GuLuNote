@@ -241,6 +241,29 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == roots["work"]
 
 
+def test_rule_move_only_preserves_body_and_labels_without_reading_tags(client, db, sql_calls):
+    from api_client import command
+    from app.worker.main import run_once
+
+    note = post(client, "/notes", title="资料", markdown="正文匹配 mysql").json()["data"]
+    path = "/api/v1/notes/" + note["id"]
+    client.patch(path + "/metadata", json=command(note, new_tag_names=["手动"])).raise_for_status()
+    _, values, roots = rule_setup(client, db, "organize")
+    rule = post(client, RULES, **{**values, "name": "只移动", "tag_names": []}).json()["data"]
+    view = preview(client, rule["id"])
+    run = post(client, RULES + "/" + rule["id"] + "/run", edit_token=view["edit_token"])
+    assert run.json()["data"]["queued"] == 1
+    assert run_once(db) and run_once(db)
+    sql_calls.clear()
+    assert run_once(client.app.state.db)
+    assert any("UPDATE notes " in q for q in sql_calls)
+    tag_reads = [q for q in sql_calls if q.startswith("SELECT") and "note_tags." in q]
+    after = client.get(path).json()["data"]
+    assert after["folder_id"] == roots["work"]
+    assert after["tags"] == ["手动"] and after["markdown"] == note["markdown"]
+    assert not tag_reads
+
+
 def test_an_authorized_move_in_progress_is_not_proposed_again(client, db):
     from app.worker.main import run_once
 

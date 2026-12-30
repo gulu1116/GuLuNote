@@ -10,8 +10,8 @@ from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.worker.jobs import enqueue_many, publish
 from app.modules.notes import service as notes
-from app.modules.catalog.queries import descendants
-from app.modules.catalog.schema import closure, note_tags, tags
+from app.modules.catalog.queries import descendants, tag_names
+from app.modules.catalog.schema import closure
 from app.modules.tasks.dates import local
 from .rule_access import approvals, validate_job
 from .schema import rules, requests, analyses
@@ -224,15 +224,11 @@ def apply_rule(tx, job, state):
         "RULE_CHANGED",
         "用户位置已确定，自动移动已跳过",
     )
-    existing = set(
-        tx.conn.execute(
-            select(tags.c.name)
-            .join(note_tags, note_tags.c.tag_id == tags.c.id)
-            .where(note_tags.c.note_id == note["id"])
-        ).scalars()
-    )
-    if note["folder_id"] == rule["target_folder_id"] and set(rule["tag_names_json"]) <= existing:
-        return {"skipped": "位置和标签已符合规则"}
+    if note["folder_id"] == rule["target_folder_id"]:
+        names = rule["tag_names_json"]
+        nid = note["id"]
+        if not names or set(names).issubset(tag_names(tx.conn, [nid], link_library=None, by_name=False)[nid]):
+            return {"skipped": "位置和标签已符合规则"}
     operation = Command(operation_id=job["payload_json"]["operation_id"], library_epoch=tx.epoch)
     cmd = ApplySelection(
         source_revision=str(a["source_revision"]),

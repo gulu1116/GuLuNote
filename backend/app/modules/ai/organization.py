@@ -130,7 +130,7 @@ def apply_group(tx, items):
 
 def _apply(tx, cmd, a, n, operation_id, existing_tags=None, *, automatic=False):
     if existing_tags is None:
-        existing_tags = current_tags(tx, [n["id"]])[n["id"]]
+        existing_tags = current_tags(tx, [n["id"]])[n["id"]] if cmd.tag_names or cmd.tag_ids else set()
     tag_ids = [*cmd.tag_ids, *(editing.tag_id(tx, name) for name in cmd.tag_names)]
     target, created_folders = _target(tx, a, cmd)
     added = set(tag_ids) - existing_tags
