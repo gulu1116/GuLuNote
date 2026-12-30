@@ -199,6 +199,39 @@ def _check_startup_cleanup(monkeypatch, start):
     assert pools[0].checkedout() == pools[0].checkedin() == 0
 
 
+def test_writes_and_replays_keep_each_locked_head_and_receipt_scope(db):
+    from app.infrastructure.schema import receipts
+
+    other, op, seq = uid(), uid(), 2**63
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        lid, epoch = lib["id"], lib["epoch"]
+        conn.execute(heads.update().values(write_seq=seq, first_write_seq=None))
+        conn.execute(heads.insert(), dict(library_id=other, tree_revision=6, last_change_seq=5, search_revision=4))
+        foreign = select(heads).where(heads.c.library_id == other)
+        untouched = conn.execute(foreign).one()
+        conn.execute(receipts.insert(), [
+            dict(library_id=library, epoch=generation, operation_id=op, request_hash="0"*64, route="probe",
+                 local_only=False, http_status=200, response_json={"other": True})
+            for library, generation in ((other, epoch), (lid, uid()))
+        ])
+
+    def action(tx):
+        tx.bump_tree()
+        return {"ok": True}
+
+    cmd = Empty(operation_id=op, library_epoch=epoch)
+    first = transact(db, cmd, "probe", action, status=201)
+    replay = transact(db, cmd, "probe", action)
+    assert not first.replayed and replay.replayed
+    assert first.status == replay.status == 201 and first.data == replay.data == {"ok": True}
+    with db.engine.connect() as conn:
+        assert conn.execute(foreign).one() == untouched
+        row = conn.execute(select(heads).where(heads.c.library_id == lid)).one()
+        assert row.write_seq == row.first_write_seq == seq + 1
+        assert conn.scalar(select(func.count()).select_from(receipts).where(receipts.c.operation_id == op)) == 3
+
+
 def test_atomic_replay_and_epoch(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]

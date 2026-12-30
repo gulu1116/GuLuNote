@@ -2,12 +2,18 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 
 from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure import uow
 from app.infrastructure.schema import receipts
+
+
+_RECEIPT = select(*(c for c in receipts.c if not c.primary_key)).where(
+    receipts.c.library_id == bindparam("lid"), receipts.c.epoch == bindparam("epoch"),
+    receipts.c.operation_id == bindparam("op"),
+)
 
 
 def _parts(route):
@@ -67,10 +73,8 @@ def _readable(tx, route, parts, data):
 
 
 def lookup(tx, operation_id):
-    row = tx.conn.execute(select(receipts).where(
-        receipts.c.library_id == tx.lid, receipts.c.epoch == tx.epoch,
-        receipts.c.operation_id == operation_id,
-    )).mappings().first()
+    key = {"lid": tx.lid, "epoch": tx.epoch, "op": operation_id}
+    row = tx.conn.execute(_RECEIPT, key).mappings().first()
     if not row:
         return None
     session = uow.access.get()
@@ -150,16 +154,9 @@ def transact(db, command, route, action, *, status=200, read_guard=None):
             )
         result = action(tx, guarded) if read_guard else action(tx)
         tx.flush_head()
-        tx.conn.execute(
-            receipts.insert().values(
-                library_id=tx.lid,
-                epoch=tx.epoch,
-                operation_id=tx.operation_id,
-                request_hash=request_hash,
-                route=actual,
-                local_only=bool(session and session[4]),
-                http_status=status,
-                response_json=result,
-            )
-        )
+        tx.conn.execute(receipts.insert(), dict(
+            library_id=tx.lid, epoch=tx.epoch, operation_id=tx.operation_id,
+            request_hash=request_hash, route=actual, local_only=bool(session and session[4]),
+            http_status=status, response_json=result,
+        ))
         return Ack(result, tx.epoch, status)

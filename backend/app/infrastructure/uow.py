@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timezone
 from zoneinfo import ZoneInfo
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, bindparam, select, update
 from app.core.errors import require
 from app.core.types import now, uid
 from . import lan_scope
@@ -13,15 +13,14 @@ from .schema import heads, changes, events
 
 # 中间件在签名会话验证后绑定真实入口，客户端不能指定管理权限。
 access = ContextVar("access", default=None)
+_OWN_HEAD = heads.c.library_id == bindparam("lid")
+_LOCK = select(heads).where(_OWN_HEAD).with_for_update()
+_FLUSH = update(heads).where(_OWN_HEAD)
 
 
 def locked_tx(db, conn):
     lib = db.identity(conn)
-    head = (
-        conn.execute(select(heads).where(heads.c.library_id == lib["id"]).with_for_update())
-        .mappings()
-        .one()
-    )
+    head = conn.execute(_LOCK, {"lid": lib["id"]}).mappings().one()
     current = db.identity(conn)
     require(lib == current, "LIBRARY_EPOCH_CHANGED", "Refresh the library")
     if scope := lan_scope.opening.get():
@@ -154,18 +153,11 @@ class Tx(SignedSnapshot):
 
     def flush_head(self):
         seq = self.head["write_seq"] + 1
-        self.conn.execute(
-            update(heads)
-            .where(heads.c.library_id == self.lid)
-            .values(
-                write_seq=seq,
-                first_write_seq=self.head["first_write_seq"] or seq,
-                authorization_version=self.head["authorization_version"],
-                **{
-                    k: self.head[k] for k in ["last_change_seq", "tree_revision", "search_revision"]
-                },
-            )
-        )
+        counters = ("authorization_version", "last_change_seq", "tree_revision", "search_revision")
+        self.conn.execute(_FLUSH, dict(
+            lid=self.lid, write_seq=seq, first_write_seq=self.head["first_write_seq"] or seq,
+            **{key: self.head[key] for key in counters},
+        ))
 
 
 @contextmanager

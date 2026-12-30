@@ -9,6 +9,8 @@ from .schema import heads, libraries, row_dicts
 from .runtime_gate import RuntimeGate
 
 
+_LIBRARY = select(libraries)
+_IDENTITY = select(libraries.c.id, libraries.c.epoch)
 READ_HEAD = select(
     heads.c.library_id, heads.c.tree_revision, heads.c.authorization_version,
     heads.c.last_change_seq, heads.c.search_revision,
@@ -118,7 +120,7 @@ class Database:
     def initialize(self):
         # Installer holds the instance lock; normal API startup never creates tables.
         with self.engine.begin() as conn:
-            lib = conn.execute(select(libraries)).mappings().first()
+            lib = conn.execute(_LIBRARY).mappings().first()
             if not lib:
                 lid, epoch = uid(), uid()
                 conn.execute(
@@ -134,8 +136,7 @@ class Database:
 
     def identity(self, conn, *, identity_only=False):
         # 离线维护读取的旧库可能还没有新版业务列。
-        query = select(libraries.c.id, libraries.c.epoch) if identity_only else select(libraries)
-        lib = conn.execute(query).mappings().one()
+        lib = conn.execute(_IDENTITY if identity_only else _LIBRARY).mappings().one()
         self.verify_identity(conn, lib)
         return lib
 
