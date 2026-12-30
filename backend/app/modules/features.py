@@ -8,6 +8,7 @@ from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import settings
 from app.modules.ai.configuration import test_statuses
+from app.modules.ai.request_jobs import job_metadata
 from app.infrastructure.uow import locked_library
 from app.modules.ai.schema import providers, rules
 
@@ -28,6 +29,7 @@ DEFAULTS = {
     "automation_enabled": False,
 }
 SCOPES = ("ai_enabled", "automation_enabled")
+JOB_PERMISSIONS = job_metadata("$.context_summary", "$.selection", "$.apply_origin")
 requested_version = ContextVar("feature_version", default=None)
 
 
@@ -182,9 +184,9 @@ def outbound(kind):
 
 def job_access(tx, row, state=None):
     """Reuse permissions only within this lock. None denies, local jobs need no settings."""
-    data = row["payload_json"]
     if not outbound(row["type"]):
         return {}
+    data = row["payload_json"]
     state = state or read(tx.conn, tx.library)[1]
     if not state["ai"] or data.get("feature_version") != state["version"]:
         return None

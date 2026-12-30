@@ -1,6 +1,6 @@
 """AI 请求和后台作业必须双向对应。只允许当前资料库、当前世代的对应作业写入。"""
 
-from sqlalchemy import and_, bindparam, select, update
+from sqlalchemy import and_, bindparam, func, select, update
 from app.core.errors import require
 from app.infrastructure.schema import jobs, readable_epoch
 from app.worker import ACTIVE_JOBS
@@ -9,6 +9,13 @@ from .schema import requests, sessions
 
 
 ACTIVE_PAIR = requests.c.state.in_(ACTIVE_REQUESTS) & jobs.c.state.in_(ACTIVE_JOBS)
+
+
+def job_metadata(*exclude):
+    """Only the dispatch worker needs frozen reviews and the handoff log."""
+    return func.json_remove(
+        jobs.c.payload_json, "$.frozen", "$.dispatch_log", *exclude, type_=jobs.c.payload_json.type
+    ).label("payload_json")
 
 
 def foreign_session(library):

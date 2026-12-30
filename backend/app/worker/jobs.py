@@ -1,6 +1,6 @@
 """Transactional job writes for business services, independent of the dispatcher."""
 
-from sqlalchemy import case, select, update
+from sqlalchemy import and_, bindparam, case, select, update
 
 from app.core.errors import require
 from app.core.types import now, uid
@@ -74,19 +74,33 @@ def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None, debounc
     return [ids[key] for key in keys]
 
 
-def lease_conditions(tx, job):
-    c = jobs.c
-    return (
-        job["library_id"] == tx.lid and bool(job["lease_token"]),
-        c.library_id == tx.lid, c.epoch == tx.epoch, c.id == job["id"], c.type == job["type"],
-        c.attempt == job["attempt"], c.lease_token == job["lease_token"],
-        c.state == "running", c.cancel_requested.is_(False),
-    )
+_CLAIM = ("library_id", "epoch", "id", "type", "attempt", "lease_token")
+LEASE = and_(
+    *(jobs.c[k] == bindparam("held_" + k) for k in _CLAIM),
+    jobs.c.state == "running", jobs.c.cancel_requested.is_(False),
+)
+_LOCK = select(
+    jobs.c.id, jobs.c.type, jobs.c.attempt, jobs.c.max_attempts, jobs.c.lease_until,
+).where(LEASE).with_for_update()
+_FULL = _LOCK.add_columns(jobs.c.library_id, jobs.c.epoch, jobs.c.payload_json)
+_ACCESS = _LOCK.add_columns(features.JOB_PERMISSIONS)
 
 
-def fenced(tx, job):
-    query = select(jobs).where(*lease_conditions(tx, job)).with_for_update()
-    j = tx.conn.execute(query).mappings().first()
+def lease_values(tx, job):
+    if job["epoch"] != tx.epoch or job["library_id"] != tx.lid or not job["lease_token"]:
+        return None
+    return {"held_" + k: job[k] for k in _CLAIM}
+
+
+def fenced(tx, job, *, with_payload=False):
+    """Only handoff and export settlement need the stored payload beyond its permissions."""
+    query = _LOCK
+    if with_payload:
+        query = _FULL
+    elif features.outbound(job["type"]):
+        query = _ACCESS
+    values = lease_values(tx, job)
+    j = tx.conn.execute(query, values).mappings().first() if values else None
     # The lease may expire while waiting for the lock.
     require(
         j and j["lease_until"] and j["lease_until"] > now(),

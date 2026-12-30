@@ -361,6 +361,20 @@ def test_worker_rejects_a_reassigned_or_removed_lease(db, change):
         assert conn.execute(select(jobs).where(condition)).first() == original
 
 
+def test_renew_keeps_the_lease_and_local_checks_omit_payloads(db, monkeypatch):
+    from app.infrastructure.uow import internal
+    from app.worker.jobs import fenced
+    from app.worker.queue import renew
+
+    job = _claim_probe(db)
+    stamp = job["heartbeat_at"] + timedelta(seconds=1)
+    monkeypatch.setattr("app.worker.queue.now", lambda: stamp)
+    assert renew(db, job)
+    row, state = internal(db, job["epoch"], lambda tx: fenced(tx, job))
+    assert state == {} and row["lease_until"] == stamp + timedelta(seconds=60)
+    assert "payload_json" not in row and "result_json" not in row
+
+
 def test_publish_rechecks_expiry_after_waiting_for_the_lease_row(db, monkeypatch):
     from threading import Event
     from sqlalchemy import event

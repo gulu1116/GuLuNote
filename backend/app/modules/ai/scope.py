@@ -264,7 +264,7 @@ def permit(db, job, p, messages, step, split):
 
     def record(tx, handoff=False, content=None):
         # Each boundary locks and authorizes the current row, including its exact payload.
-        current, state = fenced(tx, job)
+        current, state = fenced(tx, job, with_payload=True)
         payload = _bound_payload(tx, current)
         reviewed = _review_sources(tx, db, current["id"], payload, state, split)
         r = reviewed.request

@@ -252,6 +252,22 @@ def test_changed_scope(client, db):
     assert claim(db) is None
 
 
+def test_job_check_leaves_dispatch_content_in_storage_until_handoff(client, db):
+    from app.infrastructure.uow import internal
+    from app.worker.jobs import fenced
+
+    _, params = question(client)
+    send(client, "/ai/questions", **params)
+    job = claim(db)
+    payload = job["payload_json"]
+    assert payload["frozen"]
+    brief, rights = internal(db, job["epoch"], lambda tx: fenced(tx, job))
+    full, current = internal(db, job["epoch"], lambda tx: fenced(tx, job, with_payload=True))
+    assert brief["payload_json"]["feature_version"] == payload["feature_version"]
+    assert rights == current and "frozen" not in brief["payload_json"]
+    assert "result_json" not in full and full["payload_json"] == payload
+
+
 def test_preparation_checks_both_the_claimed_job_and_the_locked_job(client, db):
     from app.core.errors import Problem
     from app.modules.ai import service

@@ -14,16 +14,13 @@ from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import validate_scope
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .commands import BATCH_LIMIT
-from .request_jobs import ACTIVE_PAIR, foreign_session, owns_request
+from .request_jobs import ACTIVE_PAIR, foreign_session, job_metadata, owns_request
 from .schema import (
     analyses, batches, citations, knowledge_cards, operations, organization_drafts, providers, requests,
 )
 
 
-# Review plans and handoff logs are used by the worker, never by list or snapshot reads.
-job_summary = func.json_remove(
-    jobs.c.payload_json, "$.frozen", "$.dispatch_log", type_=jobs.c.payload_json.type
-).label("payload_json")
+job_summary = job_metadata()
 
 
 def _request_scope(library):

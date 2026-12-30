@@ -8,7 +8,7 @@ from app.modules import features
 from app.infrastructure.uow import internal, locked_library
 
 from . import TERMINAL_JOBS
-from .jobs import fenced, lease_conditions
+from .jobs import LEASE, fenced, lease_values
 
 
 def _job(conn, library, job_id, *columns):
@@ -117,12 +117,14 @@ def claim(db):
 
 def renew(db, job):
     with locked_library(db) as tx:
-        if tx.epoch != job["epoch"]:
+        values = lease_values(tx, job)
+        if not values:
             return False
         changed = tx.conn.execute(
             update(jobs)
-            .where(*lease_conditions(tx, job), jobs.c.lease_until > now())
-            .values(heartbeat_at=now(), lease_until=now() + timedelta(seconds=60))
+            .where(LEASE, jobs.c.lease_until > now())
+            .values(heartbeat_at=now(), lease_until=now() + timedelta(seconds=60)),
+            values,
         ).rowcount
         if changed:
             tx.flush_head()
@@ -131,7 +133,7 @@ def renew(db, job):
 
 def fail(db, job, code):
     def command(tx):
-        j, _ = fenced(tx, job)
+        j, _ = fenced(tx, job, with_payload=job["type"] == "export")
         _end_attempt(tx, j, failure_state(j), phase="error", last_error=code, lease_token=None,
                      run_after=now() + timedelta(seconds=2 if j["attempt"] == 1 else 10))
 
