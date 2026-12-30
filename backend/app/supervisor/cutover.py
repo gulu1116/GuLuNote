@@ -219,7 +219,9 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             if program:
                 record.update(source_build=program.identity,
                               trial_readback=program.compare(engine, protected, directory))
-            expected_hits = collection_hits_for_source(engine, protected)
+            at = now()
+            with engine.connect() as conn:
+                expected_hits = collection_hits(conn, protected[1], at)
         selected = read_package(staged) if staged else protected
         del protected
         if resume:
@@ -239,10 +241,10 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
             target["asset_root"] = "stores/" + target["generation"] + "/attachments"
             record.update(phase="building", new=target)
             atomic_json(directory / "journal.json", record)
-        baseline, hits = build(db, selected, target, directory, at=expected_hits[0], resume=resume)
+        baseline, hits = build(db, selected, target, directory, at=at, resume=resume)
         valid(target["server_uuid"] == bound["server_uuid"], "Unexpected candidate server")
         if not staged:
-            valid(hits == expected_hits[1], "Saved collection membership changed")
+            valid(hits == expected_hits, "Saved collection membership changed")
         atomic_json(directory / "baseline.json", baseline)
         atomic_json(
             directory / "transformations.json", difference(inventory(*selected[1:]), baseline)
@@ -341,12 +343,6 @@ def finish_rollback(db, record, directory):
         actual = readback(conn, db.config.root / target["asset_root"])
         valid(digest(actual) == record["baseline"], "Candidate changed")
     return switch(db, record, directory)
-
-
-def collection_hits_for_source(engine, snapshot):
-    at = now()
-    with engine.connect() as conn:
-        return at, collection_hits(conn, snapshot[1], at)
 
 
 def release(db, preview_id):

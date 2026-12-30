@@ -58,6 +58,45 @@ def test_maintenance_verifies_the_captured_library_once(db, mode):
     assert len([s for s in calls if "FROM libraries" in s]) == 1
 
 
+def test_collection_membership_reuses_only_identical_filters_in_one_read(client, db):
+    from datetime import timedelta
+    from sqlalchemy import event, update
+    from api_client import post
+    from app.core.types import now
+    from app.modules.notes.schema import notes
+    from app.supervisor.candidate import collection_hits
+
+    a, b = [post(client, "/notes", title=title).json()["data"] for title in ("A", "B")]
+    lid, at = a["library_id"], now()
+
+    def entry(**filters):
+        return dict(id=uid(), library_id=lid, filters_json=filters)
+
+    recent, repeated, all_notes, foreign = rows = [
+        entry(days=1, pending_task=False), entry(pending_task=False, days=1), entry(), entry(),
+    ]
+    foreign["library_id"] = uid()
+    data = {"knowledge_collections": rows}
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == a["id"]).values(updated_at=at - timedelta(days=1)))
+        sql = []
+        event.listen(conn, "before_cursor_execute", lambda c, cur, q, *args: sql.append(q))
+        first = collection_hits(conn, data, at)
+        assert len(sql) == 3
+        assert list(first) == [r["id"] for r in rows]
+        assert first[recent["id"]] == first[repeated["id"]] == [b["id"], a["id"]]
+        assert first[foreign["id"]] == []
+        later = collection_hits(conn, data, at + timedelta(microseconds=1))
+        assert later[recent["id"]] == [b["id"]]
+        assert later[all_notes["id"]] == [b["id"], a["id"]]
+        conn.execute(update(notes).where(notes.c.id == b["id"]).values(state="trashed"))
+        assert collection_hits(conn, data, at)[repeated["id"]] == [a["id"]]
+        assert first[repeated["id"]] == [b["id"], a["id"]]
+        rows.append(entry(folder_id=uid()))
+        with pytest.raises(Problem, match="目录不存在"):
+            collection_hits(conn, data, at)
+
+
 def test_snapshot_rows_preserve_order_types_and_release_unfinished_reads(db, monkeypatch):
     from sqlalchemy import select
     from app.core.types import now

@@ -94,10 +94,15 @@ def quarantine(source, epoch):
 def collection_hits(conn, data, at):
     from app.modules.ai.collections import member_ids
 
-    return {
-        r["id"]: list(member_ids(conn, r["library_id"], r["filters_json"], at=at))
-        for r in data["knowledge_collections"]
-    }
+    # Membership is read-only and the relative-day boundary is fixed for this one snapshot.
+    by_filter, hits = {}, {}
+    for row in data["knowledge_collections"]:
+        lid, filters = row["library_id"], row["filters_json"]
+        key = lid, canonical(filters)
+        if key not in by_filter:
+            by_filter[key] = list(member_ids(conn, lid, filters, at=at))
+        hits[row["id"]] = by_filter[key]
+    return hits
 
 
 def primary_key(table, row):
