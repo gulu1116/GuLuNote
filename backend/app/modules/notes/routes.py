@@ -13,7 +13,7 @@ from .commands import Metadata, NoteDraft
 from . import dashboard, service, read, editing, lifecycle
 from .schema import notes
 from app.modules.catalog.queries import descendants, list_tags, tag_names
-from app.modules.catalog.schema import folders, closure, note_tags
+from app.modules.catalog.schema import folders, closure
 
 
 class New(NoteDraft, Command):
@@ -149,16 +149,10 @@ def register(app):
                 require(whole_library, "INVALID_INPUT", "Use home scope", 422)
                 return response(request, dashboard.home(c, library, tree))
 
-            q = dashboard.listing(lid, include_archived=include_archived, archived_only=archived_only)
-            if folder_id:
-                q = q.where(notes.c.folder_id == folder_id)
-            if section_id:
-                q = q.where(folders.c.section_id == section_id)
-            if favorite:
-                q = q.where(notes.c.is_favorite.is_(True))
-            if tag_id:
-                q = q.where(notes.c.id.in_(select(note_tags.c.note_id).where(
-                    note_tags.c.library_id == lid, note_tags.c.tag_id == tag_id)))
+            q = dashboard.listing(
+                lid, include_archived=include_archived, archived=archived_only,
+                folder_id=folder_id, section_id=section_id, favorite=favorite, tag_id=tag_id,
+            )
             if under:
                 q = q.where(notes.c.folder_id.in_(descendants(lid, under)))
             if ids:

@@ -146,6 +146,11 @@ def tag_links(lid, ids, *columns):
     ).where(note_tags.c.note_id.in_(ids)).order_by(note_tags.c.tag_id)
 
 
+def tagged_notes(tid, *, link_library=None):
+    query = select(note_tags.c.note_id).where(note_tags.c.tag_id == tid)
+    return query if link_library is None else query.where(note_tags.c.library_id == link_library)
+
+
 def linked_tags(ids, *columns):
     return select(note_tags.c.note_id, *columns).join(
         tags, tags.c.id == note_tags.c.tag_id

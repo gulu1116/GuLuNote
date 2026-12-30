@@ -6,6 +6,7 @@ from sqlalchemy import delete, literal, select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Expected, digest, name_parts, uid
+from app.modules.catalog.queries import tagged_notes
 from app.modules.catalog.schema import tags, note_tags
 from .schema import notes
 
@@ -106,7 +107,7 @@ def delete_tag(tx, tid, cmd):
     tag = _tag(tx, tid)
     require(tag, "NOT_FOUND", "标签不存在", 404)
     require(tag.revision == int(cmd.expected_revision), "REVISION_CONFLICT", "标签已变化")
-    ids = select(note_tags.c.note_id).where(note_tags.c.tag_id == tid)
+    ids = tagged_notes(tid)
     tx.conn.execute(update(notes).where(notes.c.id.in_(ids)).values(revision=notes.c.revision + 1))
     _remove(tx, tid)
     tx.head["search_revision"] += 1

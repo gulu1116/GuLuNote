@@ -2,21 +2,15 @@
 from sqlalchemy import bindparam, func, select
 from app.modules.catalog.queries import blocked_descendants, tag_names
 from app.modules.catalog.schema import folders, closure, sections
+from .scope import in_folders
 from .schema import notes
 from . import read
 
 
-def listing(lid, *, include_archived=False, archived_only=False):
-    query = select(notes.c.id, folders.c.section_id).join(
-        folders, folders.c.id == notes.c.folder_id
-    ).where(
-        notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
-        folders.c.state == "active", notes.c.folder_id.not_in(
-            blocked_descendants().where(folders.c.library_id == lid))
-    )
-    if archived_only:
-        return query.where(notes.c.archived_at.is_not(None))
-    return query if include_archived else query.where(notes.c.archived_at.is_(None))
+def listing(lid, **filters):
+    blocked = blocked_descendants().where(folders.c.library_id == lid)
+    return in_folders(lid, notes.c.id, folders.c.section_id, **filters).where(
+        folders.c.library_id == lid, notes.c.folder_id.not_in(blocked))
 
 
 _COLUMNS = (*read.HEADER_COLUMNS, func.substring(notes.c.markdown, 1, 320).label("excerpt"))

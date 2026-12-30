@@ -5,8 +5,8 @@ from app.core.errors import require
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.scope import scope_query
-from app.modules.catalog.queries import folder, paths_for, tag_names
-from app.modules.catalog.schema import note_tags, tags, sections
+from app.modules.catalog.queries import folder, paths_for, tag_names, tagged_notes
+from app.modules.catalog.schema import tags, sections
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets
 from .indexing import norm
@@ -45,7 +45,7 @@ def search(
             tags.c.library_id == lid, tags.c.id.in_(tag_ids))))
         require(found == set(tag_ids), "INVALID_INPUT", "标签已变化，请重新选择", 422)
     for tid in tag_ids:
-        q = q.where(nt.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == tid)))
+        q = q.where(nt.c.id.in_(tagged_notes(tid)))
     if not title_only:
         indexed = q.outerjoin(documents, documents.c.note_id == nt.c.id)
         missing = indexed.where(or_(documents.c.note_id.is_(None),

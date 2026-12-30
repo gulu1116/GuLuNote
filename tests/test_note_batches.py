@@ -332,6 +332,58 @@ def test_matching_never_changes_a_note_hidden_by_the_tag_link_owner(client, db):
     assert selected["revisions"] == {a: "2"} and result == {a: "success"}
 
 
+def test_batch_filters_move_and_archive_only_the_frozen_members(client, db):
+    boot = client.get("/api/v1/bootstrap").json()["data"]
+    work = next(s for s in boot["sections"] if s["code"] == "work")
+    inbox = next(s["root_folder_id"] for s in boot["sections"] if s["code"] == "inbox")
+    lid, root = boot["library_id"], work["root_folder_id"]
+
+    def preview(action, **args):
+        return post(client, "/notes/batch-preview", library_id=lid, action=action, **args).json()["data"]
+
+    def confirm(plan, expected):
+        for _ in range(2):
+            response = post(client, "/notes/batch", library_id=lid,
+                            batch_id=plan["batch_id"], note_ids=plan["ready"])
+            assert response.json()["data"]["items"] == expected
+
+    def listed(**filters):
+        data = client.get("/api/v1/notes", params=dict(filters, count=True)).json()["data"]
+        assert data["total"] == len(data["items"])
+        return {r["id"]: r["revision"] for r in data["items"]}
+
+    a, b, c = [post(client, "/notes", folder_id=root, markdown=x).json()["data"]["id"] for x in "abc"]
+    confirm(preview("favorite", selected={a: "1", b: "1"}, value=True), {a: "success", b: "success"})
+    confirm(preview("add", selected={a: "2", c: "1"}, target="X"), {a: "success", c: "success"})
+    tag, = client.get("/api/v1/notes/" + a).json()["data"]["tag_ids"]
+    scope = dict(section_id=work["id"], folder_id=root, favorite=True, tag_id=tag)
+    assert listed(**scope) == {a: "3"}
+    plan = preview("archive", value=True, matching=scope)
+    assert plan["revisions"] == {a: "3"}
+    confirm(preview("favorite", selected={c: "2"}, value=True), {c: "success"})
+    confirm(plan, {a: "success"})
+    assert listed(**scope) == {c: "3"}
+    assert listed(**scope, include_archived=True) == {a: "4", c: "3"}
+    archived = listed(**scope, archived_only=True, include_archived=True)
+    assert archived == {a: "4"}
+    restore = preview("archive", value=False, matching=dict(scope, archived=True))
+    assert restore["revisions"] == archived
+    confirm(restore, {a: "success"})
+    stale = preview("move", target=inbox, matching=scope)
+    assert stale["revisions"] == listed(**scope) == {a: "5", c: "3"}
+    post(client, "/folders", parent_id=root, name=uid())
+    confirm(stale, {a: "TREE_CHANGED", c: "TREE_CHANGED"})
+    confirm(preview("move", target=inbox, matching=scope), {a: "success", c: "success"})
+    assert listed(folder_id=inbox) == {a: "6", c: "4"}
+    assert listed(favorite=True) == {b: "2"}
+    missing = post(client, "/notes/batch-preview", library_id=lid, action="select", matching={"tag_id": uid()})
+    assert missing.status_code == 422 and missing.json()["error"]["message"] == "标签已变化"
+    with db.engine.connect() as conn:
+        rows = conn.execute(select(notes.c.id, notes.c.markdown, notes.c.archived_at, notes.c.manual_folder))
+        assert {n.id: (n.markdown, n.archived_at, n.manual_folder) for n in rows} == {
+            a: ("a", None, True), b: ("b", None, True), c: ("c", None, True)}
+
+
 def test_fixed_selection(client):
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     folder = post(client, "/folders", parent_id=root, name=uid()).json()["data"]["id"]

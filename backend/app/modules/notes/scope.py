@@ -2,7 +2,7 @@
 
 from sqlalchemy import select
 from app.core.errors import require
-from app.modules.catalog.queries import descendants, folder
+from app.modules.catalog.queries import descendants, folder, tagged_notes
 from app.modules.catalog.schema import folders
 from .schema import notes
 from .read import active_notes, require_notes
@@ -13,6 +13,24 @@ _FIELDS = {
     "folder": {"kind", "folder_id"},
     "selected_notes": {"kind", "note_ids"},
 }
+
+
+def in_folders(lid, *columns, section_id=None, folder_id=None, favorite=False, tag_id=None,
+               archived=False, include_archived=False):
+    """Same filters for listing and selection. Only the list excludes blocked ancestors up front."""
+    q = select(*columns).join(folders, folders.c.id == notes.c.folder_id).where(
+        notes.c.library_id == lid, notes.c.state == "active", folders.c.state == "active")
+    if archived or not include_archived:
+        q = q.where(notes.c.archived_at.is_not(None) if archived else notes.c.archived_at.is_(None))
+    if section_id:
+        q = q.where(folders.c.section_id == section_id)
+    if folder_id:
+        q = q.where(notes.c.folder_id == folder_id)
+    if favorite:
+        q = q.where(notes.c.is_favorite.is_(True))
+    if tag_id:
+        q = q.where(notes.c.id.in_(tagged_notes(tag_id, link_library=lid)))
+    return q
 
 
 def validate_scope(scope):
