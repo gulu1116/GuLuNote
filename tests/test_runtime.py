@@ -315,6 +315,80 @@ def test_debounced_enqueue_refreshes_only_pending_jobs(db, monkeypatch):
             assert rows[key].run_after == timestamp + timedelta(seconds=12 if i < 2 else 15)
 
 
+def _claim_probe(db):
+    with db.engine.connect() as conn:
+        epoch = db.identity(conn)["epoch"]
+    transact(
+        db, Empty(operation_id=uid(), library_epoch=epoch), "job",
+        lambda tx: {"id": enqueue(tx, "probe", {}, uid())},
+    )
+    return claim(db)
+
+
+@pytest.mark.parametrize("change", ["owner", "claim", "attempt", "type", "removed", "no_expiry", "no_token"])
+def test_worker_rejects_a_reassigned_or_removed_lease(db, change):
+    from app.worker.queue import fail, renew
+
+    job = _claim_probe(db)
+    condition = jobs.c.id == job["id"]
+    with db.engine.begin() as conn:
+        if change == "removed":
+            conn.execute(jobs.delete().where(condition))
+        elif change == "claim":
+            job = dict(job, library_id=uid())
+        elif change == "no_token":
+            conn.execute(update(jobs).where(condition).values(lease_token=None))
+            job = dict(job, lease_token=None)
+        else:
+            values = {
+                "owner": {"library_id": uid()},
+                "attempt": {"attempt": job["attempt"] + 1},
+                "type": {"type": "thumbnail"},
+                "no_expiry": {"lease_until": None},
+            }
+            conn.execute(update(jobs).where(condition).values(**values[change]))
+        original = conn.execute(select(jobs).where(condition)).first()
+
+    def stale(tx, *args):
+        pytest.fail("The previous worker must not run the write callback")
+
+    assert not renew(db, job)
+    with pytest.raises(Problem) as stale_lease:
+        publish(db, job, stale)
+    assert stale_lease.value.code == "LEASE_LOST"
+    fail(db, job, "late")
+    with db.engine.connect() as conn:
+        assert conn.execute(select(jobs).where(condition)).first() == original
+
+
+def test_publish_rechecks_expiry_after_waiting_for_the_lease_row(db, monkeypatch):
+    from threading import Event
+    from sqlalchemy import event
+
+    job = _claim_probe(db)
+    stamp = job["lease_until"] - timedelta(seconds=1)
+    monkeypatch.setattr("app.worker.jobs.now", lambda: stamp)
+    waiting = Event()
+
+    def observe(conn, cursor, query, *args):
+        if "jobs.lease_until" in query and "FOR UPDATE" in query:
+            waiting.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        event.listen(db.engine, "before_cursor_execute", observe)
+        try:
+            with db.engine.begin() as blocker:
+                blocker.execute(select(jobs.c.id).where(jobs.c.id == job["id"]).with_for_update())
+                future = pool.submit(publish, db, job, lambda *args: {"late": True})
+                assert waiting.wait(5)
+                stamp = job["lease_until"]
+            with pytest.raises(Problem) as expired:
+                future.result(5)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", observe)
+    assert expired.value.code == "LEASE_LOST"
+
+
 def test_rollback_and_fencing(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]

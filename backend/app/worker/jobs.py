@@ -74,18 +74,22 @@ def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None, debounc
     return [ids[key] for key in keys]
 
 
-def fenced(tx, job):
-    j = (
-        tx.conn.execute(select(jobs).where(jobs.c.id == job["id"]).with_for_update())
-        .mappings()
-        .one()
+def lease_conditions(tx, job):
+    c = jobs.c
+    return (
+        job["library_id"] == tx.lid and bool(job["lease_token"]),
+        c.library_id == tx.lid, c.epoch == tx.epoch, c.id == job["id"], c.type == job["type"],
+        c.attempt == job["attempt"], c.lease_token == job["lease_token"],
+        c.state == "running", c.cancel_requested.is_(False),
     )
+
+
+def fenced(tx, job):
+    query = select(jobs).where(*lease_conditions(tx, job)).with_for_update()
+    j = tx.conn.execute(query).mappings().first()
+    # The lease may expire while waiting for the lock.
     require(
-        j["state"] == "running"
-        and j["lease_token"] == job["lease_token"]
-        and j["lease_until"] > now()
-        and not j["cancel_requested"]
-        and j["epoch"] == tx.epoch,
+        j and j["lease_until"] and j["lease_until"] > now(),
         "LEASE_LOST",
         "任务已取消或被接管，旧执行结果不可发布",
     )

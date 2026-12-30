@@ -8,7 +8,7 @@ from app.modules import features
 from app.infrastructure.uow import internal, locked_library
 
 from . import TERMINAL_JOBS
-from .jobs import fenced
+from .jobs import fenced, lease_conditions
 
 
 def _job(conn, library, job_id, *columns):
@@ -121,15 +121,7 @@ def renew(db, job):
             return False
         changed = tx.conn.execute(
             update(jobs)
-            .where(
-                jobs.c.id == job["id"],
-                jobs.c.library_id == tx.lid,
-                jobs.c.epoch == job["epoch"],
-                jobs.c.state == "running",
-                jobs.c.lease_token == job["lease_token"],
-                jobs.c.lease_until > now(),
-                jobs.c.cancel_requested.is_(False),
-            )
+            .where(*lease_conditions(tx, job), jobs.c.lease_until > now())
             .values(heartbeat_at=now(), lease_until=now() + timedelta(seconds=60))
         ).rowcount
         if changed:
