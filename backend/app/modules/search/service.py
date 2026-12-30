@@ -4,68 +4,14 @@ from sqlalchemy import select, or_, func, case, and_
 from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
-from app.modules.catalog.queries import blocked_folders, tag_names
-from app.modules.catalog.schema import folders, closure, note_tags, tags, sections
+from app.modules.notes.scope import scope_query
+from app.modules.catalog.queries import tag_names
+from app.modules.catalog.schema import note_tags, tags, sections
 from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets
 from .indexing import norm
 from .schema import documents
-
-
-def scope_query(c, lid, scope):
-    require(isinstance(scope, dict), "INVALID_INPUT", "检索范围无效", 422)
-    q = select(nt).where(nt.c.library_id == lid, nt.c.state == "active")
-    kind = scope.get("kind", "all")
-    require(
-        isinstance(kind, str) and kind in {"all", "section", "folder", "selected_notes"},
-        "INVALID_INPUT",
-        "检索范围无效",
-        422,
-    )
-    allowed = {
-        "all": {"kind"},
-        "section": {"kind", "section_id"},
-        "folder": {"kind", "folder_id"},
-        "selected_notes": {"kind", "note_ids"},
-    }[kind]
-    require(
-        set(scope) - {"include_archived"} == allowed, "INVALID_INPUT", "检索范围字段不匹配", 422
-    )
-    require(type(scope.get("include_archived", True)) is bool, "INVALID_INPUT", "归档筛选无效", 422)
-    if not scope.get("include_archived", True):
-        q = q.where(nt.c.archived_at.is_(None))
-    if kind in {"folder", "section"}:
-        require(isinstance(scope.get(kind + "_id"), str), "INVALID_INPUT", "范围身份无效", 422)
-    if kind == "folder":
-        fid = scope.get("folder_id")
-        folder(c, lid, fid)
-        q = q.where(
-            nt.c.folder_id.in_(
-                select(closure.c.descendant_id).where(
-                    closure.c.library_id == lid, closure.c.ancestor_id == fid
-                )
-            )
-        )
-    if kind == "section":
-        q = q.where(
-            nt.c.folder_id.in_(
-                select(folders.c.id).where(
-                    folders.c.library_id == lid, folders.c.section_id == scope.get("section_id")
-                )
-            )
-        )
-    if kind == "selected_notes":
-        ids = scope.get("note_ids", [])
-        require(
-            isinstance(ids, list) and ids and all(isinstance(id, str) for id in ids),
-            "INVALID_INPUT",
-            "请选择有效笔记",
-            422,
-        )
-        notes.require_notes(c, lid, *ids)
-        q = q.where(nt.c.id.in_(ids))
-    return q
 
 
 def search(
@@ -101,8 +47,6 @@ def search(
         require(found == set(tag_ids), "INVALID_INPUT", "标签已变化，请重新选择", 422)
     for tid in tag_ids:
         q = q.where(nt.c.id.in_(select(note_tags.c.note_id).where(note_tags.c.tag_id == tid)))
-    blocked = blocked_folders(lid)
-    q = q.where(nt.c.folder_id.not_in(blocked))
     if not title_only:
         indexed = q.outerjoin(documents, documents.c.note_id == nt.c.id)
         missing = indexed.where(or_(documents.c.note_id.is_(None),
@@ -146,7 +90,7 @@ def search(
     q = q.order_by(nt.c.updated_at.desc(), nt.c.id).limit(limit + 1)
     rows = list(c.execute(q).mappings())
     folder_ids = {n["folder_id"] for n in rows}
-    if len(folder_ids) == 1:
+    if len(folder_ids) == 1 and scope["kind"] != "selected_notes":
         fid = next(iter(folder_ids))
         if fid != scope.get("folder_id"):
             folder(c, lid, fid)

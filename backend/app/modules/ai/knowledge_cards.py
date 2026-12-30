@@ -8,7 +8,7 @@ from app.core.types import uid, now, iso, digest, canonical
 from app.infrastructure.schema import jobs
 from app.modules import features
 from app.modules.notes.schema import notes as note_table
-from app.modules.search.service import scope_query
+from app.modules.notes.scope import scope_query
 from app.modules.captures.calendar import day_key
 from app.modules.tasks.dates import Clock
 from app.modules.tasks.schema import tasks
@@ -53,7 +53,8 @@ def project_context(tx, row, cache):
 
 
 def scope_ids(tx, scope):
-    query = scope_query(tx.conn, tx.lid, sources.note_scope(scope))
+    # Historical card membership includes active rows under a hidden folder.
+    query = scope_query(tx.conn, tx.lid, sources.note_scope(scope), include_blocked=True)
     return tx.conn.scalars(query.with_only_columns(note_table.c.id)).all()
 
 

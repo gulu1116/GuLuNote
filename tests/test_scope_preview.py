@@ -131,6 +131,17 @@ def test_unmatched_notes_require_explicit_selection_or_an_unchanged_citation(cli
     assert [e["note_id"] for e in view["sources"]] == [second["id"]]
 
 
+def test_preview_checks_explicit_notes_and_reads_contents_once(client, sql_calls):
+    _, values = question(client)
+    ids = [post(client, "/notes", title=str(i), markdown="sample").json()["data"]["id"]
+           for i in range(8)]
+    for selection in ("selected_notes", "selected_objects"):
+        sql_calls.clear()
+        _, view = review(client, **dict(values, scope=dict(kind=selection, note_ids=ids[::-1])))
+        assert {s["note_id"] for s in view["sources"]} == set(ids)
+        assert sum("FROM notes " in q and "notes.id IN" in q for q in sql_calls) == 1
+
+
 def test_preview_reads_paths_once_across_folders_and_global_sources(client, sql_calls):
     _, data = question(client)
     root = next(s["root_folder_id"] for s in bootstrap(client)["sections"] if s["code"] == "work")

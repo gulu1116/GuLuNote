@@ -4,7 +4,8 @@ from sqlalchemy import select
 from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import id_key
-from app.modules.search.service import scope_query
+from app.modules.notes.scope import scope_query, validate_scope
+from app.modules.notes.service import get_many
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.read import CURRENT_TASK
@@ -22,11 +23,18 @@ def valid_ids(ids, limit=4):
             and len(set(ids)) == len(ids))
 
 
-def explicit_scope(scope):
-    """An exact set, independent of note links. Empty note_ids means no notes."""
+def note_scope(scope):
+    return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
+
+
+def _selection(scope):
+    if "include_global" in scope:
+        require(scope["include_global"] is True and scope.get("kind") == "all"
+                and set(scope) <= {"kind", "include_global", "include_archived"},
+                "INVALID_INPUT", "全局依据不能与手选范围同时启用", 422)
     if scope.get("kind") != "selected_objects":
         require("project_ids" not in scope, "INVALID_INPUT", "请逐项选择项目", 422)
-        return False
+        return note_scope(scope)
     require(set(scope) <= {"kind", "note_ids", "task_ids", "project_ids",
                            "include_tasks", "include_archived"}
             and type(scope.get("include_archived", False)) is bool,
@@ -38,37 +46,34 @@ def explicit_scope(scope):
                 "INVALID_INPUT", "资料选择无效", 422)
         count += len(ids)
     require(0 < count <= SOURCE_LIMIT, "INVALID_INPUT", "请逐项选择一至八份资料", 422)
-    return True
-
-
-def note_scope(scope):
-    return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
+    # Exact selections never acquire implicit notes through their task links.
+    if not (ids := scope.get("note_ids")):
+        return None
+    return dict(kind="selected_notes", note_ids=ids, include_archived=scope.get("include_archived", False))
 
 
 def eligible(tx, scope):
-    from app.modules.catalog.queries import blocked_folders
-
-    blocked = blocked_folders(tx.lid)
-    if "include_global" in scope:
-        require(scope["include_global"] is True and scope.get("kind") == "all"
-                and set(scope) <= {"kind", "include_global", "include_archived"},
-                "INVALID_INPUT", "全局依据不能与手选范围同时启用", 422)
-    if explicit_scope(scope):
-        ids = scope.get("note_ids", [])
-        if not ids:
-            return select(notes).where(False)
-        scope = dict(kind="selected_notes", note_ids=ids, include_archived=scope.get("include_archived", False))
-    return scope_query(tx.conn, tx.lid, note_scope(scope)).where(notes.c.folder_id.not_in(blocked))
+    selection = _selection(scope)
+    if selection is None:
+        return select(notes).where(False)
+    return scope_query(tx.conn, tx.lid, selection)
 
 
 def question_notes(tx, scope):
     """Freeze every member under the library lock, but stream bodies only if needed."""
-    query = eligible(tx, scope)
-    if scope["kind"] in {"selected_notes", "selected_objects"} and len(scope.get("note_ids", [])) <= SOURCE_LIMIT:
-        # Small selections also cover single-note rewrites, which need an original for editing.
-        members = {n["id"]: n for n in tx.conn.execute(query).mappings()}
+    selection = _selection(scope)
+    if selection is None:
+        return {}, ()
+    ids = selection.get("note_ids")
+    if selection.get("kind") == "selected_notes" and isinstance(ids, list) and len(ids) <= SOURCE_LIMIT:
+        # get_many checks deletions and the entire folder chain while reading the originals.
+        validate_scope(selection)
+        archives = selection.get("include_archived", True)
+        members = {n["id"]: n for n in get_many(tx.conn, tx.lid, ids)
+                   if archives or n["archived_at"] is None}
         return members, members.values()
 
+    query = scope_query(tx.conn, tx.lid, selection)
     c = notes.c
     summary = query.with_only_columns(c.id, c.folder_id, c.revision, c.content_hash, c.title)
     members = {n["id"]: n for n in tx.conn.execute(summary).mappings()}
@@ -233,7 +238,7 @@ def task_evidence(tx, scope, allowed):
     require(type(scope.get("include_tasks", False)) is bool, "INVALID_INPUT", "待办范围无效", 422)
     ids = scope.get("task_ids", [])
     explicit = scope["kind"] == "selected_objects"
-    # explicit_scope already enforces the stricter ID shape and count. task_query
+    # _selection already enforces the stricter ID shape and count. task_query
     # also applies that exact selection instead of deriving it from linked notes.
     require((explicit or valid_ids(ids)) and bool(ids) == scope.get("include_tasks", False),
             "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
