@@ -5,14 +5,12 @@ import time
 from fastapi import Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy import update
 from app.core.types import Command, Empty
 from app.http import read_response, response, write_command
-from app.infrastructure.schema import jobs
-from . import ACTIVE_REQUESTS, organization, organization_routes, scope
+from . import organization, organization_routes, scope
 from .commands import Analysis, ApplySelection, Question
 from .history import analysis_state, event_pending, question_history, snapshots
-from .schema import requests
+from .request_jobs import cancel_requests
 from .submission import persist
 
 
@@ -118,19 +116,7 @@ def register(app):
     @app.post("/api/v1/ai/requests/{id}/cancel")
     def cancel(id: str, cmd: Empty, request: Request):
         def action(tx):
-            r = tx.require_row(
-                requests, id, "请求不存在", requests.c.epoch == tx.epoch,
-                columns=(requests.c.state, requests.c.job_id),
-            )
-            if r["state"] in ACTIVE_REQUESTS:
-                tx.conn.execute(
-                    update(requests).where(requests.c.id == id).values(state="cancelled")
-                )
-                tx.conn.execute(
-                    update(jobs)
-                    .where(jobs.c.id == r["job_id"])
-                    .values(state="cancelled", cancel_requested=True)
-                )
+            cancel_requests(tx, id)
             return {"id": id}
 
         return write_command(request, cmd, action)

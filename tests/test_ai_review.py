@@ -195,6 +195,91 @@ def test_job_title_resolves_provider_ids_only_in_the_current_library(client, db,
                 )
 
 
+@pytest.mark.parametrize("action", ["cancel", "delete", "codex/logout"])
+def test_ai_stop_preserves_finished_attempts_and_only_cancels_its_own_jobs(client, db, monkeypatch, action):
+    from sqlalchemy import select
+    from app.infrastructure.schema import jobs
+    from app.modules.ai import codex
+    from app.modules.ai.schema import requests, sessions
+    from app.worker import queue
+
+    enable(client)
+    monkeypatch.setattr(codex, "call", lambda *args, **kwargs: {"authenticated": False})
+    pid = post(client, "/providers", display_name="本机", kind="codex", model="local").json()["data"]["id"]
+    note = post(client, "/notes", title="归属", markdown="资料").json()["data"]["id"]
+
+    def submit():
+        return confirmed_post(
+            client, "/ai/questions", provider_id=pid, question="归属",
+            scope={"kind": "selected_notes", "note_ids": [note]},
+        ).json()["data"]
+
+    def state(conn):
+        return (
+            dict(conn.execute(select(requests.c.id, requests.c.state)).all()),
+            {k: (s, c) for k, s, c in conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.cancel_requested))},
+        )
+
+    # Failure before dispatch ends the attempt even while the stored request is still queued.
+    finished = submit()
+    queue.fail(db, queue.claim(db), "SOURCES_CHANGED")
+    stalled = "/ai/requests/" + finished["request_id"]
+    assert client.get("/api/v1" + stalled).json()["data"]["state"] == "needs_confirmation"
+    active = submit()
+    invalid = []
+    with db.engine.begin() as conn:
+        def copy(table, key):
+            return dict(conn.execute(select(table).where(table.c.id == key)).mappings().one())
+
+        request = copy(requests, active["request_id"])
+        job = copy(jobs, active["job_id"])
+        # A stale reference must not make another provider's completed answer cancellable.
+        conn.execute(requests.insert().values({**request, "id": uid(), "provider_id": uid(), "state": "completed"}))
+        for case in ("delete", "different_job", "foreign_job", "session", "past", "foreign"):
+            rid, jid = uid(), uid()
+            invalid.append(rid)
+            req = {**request, "id": rid, "job_id": jid}
+            linked = {**job, "id": jid, "dedupe_key": jid, "payload_json": {"request_id": rid}}
+            if case == "delete":
+                linked["type"] = "delete"
+            elif case == "different_job":
+                linked["payload_json"]["request_id"] = uid()
+            elif case == "foreign_job":
+                linked["library_id"] = uid()
+            elif case == "session":
+                req["session_id"] = uid()
+                conn.execute(sessions.insert().values(
+                    id=req["session_id"], library_id=uid(), epoch=req["epoch"],
+                    title="其他", updated_at=req["created_at"],
+                ))
+            else:
+                key = "epoch" if case == "past" else "library_id"
+                req[key] = linked[key] = uid()
+            conn.execute(requests.insert().values(req))
+            conn.execute(jobs.insert().values(linked))
+        expected_requests, expected_jobs = state(conn)
+    expected_requests[active["request_id"]] = "cancelled"
+    expected_jobs[active["job_id"]] = ("cancelled", True)
+    if action == "cancel":
+        assert post(client, stalled + "/cancel").is_success
+        statuses = [post(client, f"/ai/requests/{rid}/cancel").status_code for rid in invalid]
+        assert post(client, f"/ai/requests/{active['request_id']}/cancel").is_success
+    else:
+        assert post(client, f"/providers/{pid}/{action}", expected_revision="1").is_success
+
+    assert client.get("/api/v1" + stalled).json()["data"]["state"] == "needs_confirmation"
+    with db.engine.connect() as conn:
+        if action == "delete":
+            cleanup, payload = conn.execute(
+                select(jobs.c.id, jobs.c.payload_json).where(jobs.c.type == "codex_auth_cleanup")
+            ).one()
+            assert payload["provider_id"] == pid and payload["revision"] == 2
+            expected_jobs[cleanup] = ("pending", False)
+        assert state(conn) == (expected_requests, expected_jobs)
+    if action == "cancel":
+        assert statuses == [404] * len(invalid)
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]

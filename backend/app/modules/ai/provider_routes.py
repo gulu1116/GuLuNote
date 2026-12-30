@@ -13,6 +13,7 @@ from app.modules import features
 from app.worker.jobs import enqueue
 from . import configuration
 from .provider import list_models, normalize_endpoint, validate_endpoint
+from .request_jobs import cancel_requests
 from .schema import providers
 
 
@@ -154,7 +155,7 @@ def register(app):
         def action(tx):
             p = configuration.provider(tx, id)
             configuration.check_revision(p, cmd.expected_revision)
-            configuration.cancel_requests(tx, id)
+            cancel_requests(tx, id, by_provider=True)
             if p["kind"] == "codex":
                 enqueue(
                     tx,

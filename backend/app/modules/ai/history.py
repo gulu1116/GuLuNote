@@ -8,15 +8,15 @@ from app.infrastructure.pagination import offset_page
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
-from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import id_key, jobs, readable_epoch, row_dicts
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import validate_scope
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .commands import BATCH_LIMIT
+from .request_jobs import ACTIVE_PAIR, foreign_session, owns_request
 from .schema import (
-    analyses, batches, citations, knowledge_cards, operations, organization_drafts, providers, requests, sessions,
+    analyses, batches, citations, knowledge_cards, operations, organization_drafts, providers, requests,
 )
 
 
@@ -26,33 +26,19 @@ job_summary = func.json_remove(
 ).label("payload_json")
 
 
-def _foreign_session(library):
-    return select(sessions.c.id).where(
-        sessions.c.id == requests.c.session_id, ~readable_epoch(sessions, library)
-    ).correlate(requests).exists()
-
-
 def _request_scope(library):
-    return readable_epoch(requests, library) & ~_foreign_session(library)
-
-
-def _owns_request(job):
-    # 同名服务、同一会话标题都不是归属依据。只关联原请求的历史作业。
-    return and_(
-        job.c.id == requests.c.job_id, job.c.library_id == requests.c.library_id,
-        job.c.epoch == requests.c.epoch, job.c.payload_json["request_id"].as_string() == requests.c.id,
-    )
+    return readable_epoch(requests, library) & ~foreign_session(library)
 
 
 def readable_requests(library, *fields):
     return (select(*fields).select_from(requests)
-            .join(jobs, _owns_request(jobs)).where(_request_scope(library)))
+            .join(jobs, owns_request(jobs)).where(_request_scope(library)))
 
 
 def readable(table, library):
     if table is requests:
         job = jobs.alias()
-        owner = select(job.c.id).where(_owns_request(job)).correlate(table).exists()
+        owner = select(job.c.id).where(owns_request(job)).correlate(table).exists()
         return _request_scope(library) & owner
     origin = readable_epoch(table, library)
     if table in (knowledge_cards, operations):
@@ -89,7 +75,7 @@ def _job_query():
             p.display_name,
         )
         .select_from(page).outerjoin(jobs, and_(j.id == page.c.id, page.c.position < take))
-        .outerjoin(requests, and_(j.type.in_(_JOB_PREFIXES), _owns_request(jobs), ~_foreign_session(_SCOPE)))
+        .outerjoin(requests, and_(j.type.in_(_JOB_PREFIXES), owns_request(jobs), ~foreign_session(_SCOPE)))
         .outerjoin(providers, and_(
             testing, p.library_id == j.library_id, p.id == j.payload_json["provider_id"].as_string(),
         ))
@@ -336,8 +322,7 @@ def _analysis_queries():
                .where(analyses.c.note_id == bindparam("nid")))
     completed = r.state == "completed"
     latest = visible.where(completed).order_by(*order).limit(1).subquery()
-    active = r.state.in_(ACTIVE_REQUESTS) & jobs.c.state.in_(ACTIVE_JOBS)
-    role = case((active, "active"), (completed, "latest_success"))
+    role = case((ACTIVE_PAIR, "active"), (completed, "latest_success"))
     # Rank keys before loading JSON. The latest request can also be active or successful.
     ranked = visible.add_columns(
         r.created_at, role.label("role"),

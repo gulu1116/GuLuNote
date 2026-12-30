@@ -10,7 +10,8 @@ from app.http import response
 from app.infrastructure.db import library_row
 from . import configuration
 from . import codex
-from .schema import providers, requests
+from .request_jobs import cancel_requests
+from .schema import providers
 
 
 class Login(Expected):
@@ -52,7 +53,7 @@ def register(app):
             p = configuration.provider(tx, id)
             require(p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             configuration.check_revision(p, cmd.expected_revision, "配置已改变，请刷新")
-            configuration.cancel_requests(tx, id, requests.c.library_id == tx.lid)
+            cancel_requests(tx, id, by_provider=True)
             return {"library_id": tx.lid, "revision": configuration.revise(tx, p)}
 
         ack = transact(db, cmd, f"POST /providers/{id}/codex/{action}", reserve)

@@ -4,8 +4,7 @@ from sqlalchemy import String, cast, func, select, tuple_, update
 from app.core.errors import require
 from app.infrastructure.db import library_row
 from app.infrastructure.schema import id_key, jobs
-from . import ACTIVE_REQUESTS
-from .schema import providers, requests
+from .schema import providers
 
 
 def provider(tx, id):
@@ -60,14 +59,3 @@ def revise(tx, provider, **changes):
         revision=revision, **changes
     ))
     return str(revision)
-
-
-def cancel_requests(tx, id, *scope):
-    active = list(tx.conn.scalars(select(requests.c.job_id).where(
-        requests.c.provider_id == id, requests.c.state.in_(ACTIVE_REQUESTS), *scope
-    )))
-    if active:
-        tx.conn.execute(update(requests).where(requests.c.job_id.in_(active)).values(state="cancelled"))
-        tx.conn.execute(update(jobs).where(jobs.c.id.in_(active)).values(
-            state="cancelled", cancel_requested=True
-        ))
