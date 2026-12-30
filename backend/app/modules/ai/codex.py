@@ -1,6 +1,6 @@
 """Application-facing client for the isolated Codex sidecar."""
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor, wait
 import os
 import json
 from pathlib import Path
@@ -92,17 +92,9 @@ def invoke(config, library_id, epoch, provider, request_id, messages, still_vali
             messages=messages,
             library_epoch=epoch,
         )
-        while True:
-            try:
-                return future.result(timeout=0.3)
-            except FutureTimeout:
-                if not still_valid():
-                    call(
-                        config,
-                        library_id,
-                        provider["id"],
-                        "cancel",
-                        request_id=request_id,
-                        library_epoch=epoch,
-                    )
-                    raise Problem("AI_CANCELLED", MESSAGES["AI_CANCELLED"], 409)
+        # A completed call can itself raise TimeoutError. Poll only while it is pending.
+        while not wait([future], timeout=0.3).done:
+            if not still_valid():
+                call(config, library_id, provider["id"], "cancel", request_id=request_id, library_epoch=epoch)
+                raise Problem("AI_CANCELLED", MESSAGES["AI_CANCELLED"], 409)
+        return future.result()

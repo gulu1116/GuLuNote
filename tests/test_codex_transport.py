@@ -62,6 +62,58 @@ def test_large_unicode_context_crosses_the_real_http_frame_without_truncation(tm
         manager.close()
 
 
+def test_completed_bridge_timeout_is_not_a_reason_to_keep_polling(monkeypatch):
+    from app.modules.ai import codex
+
+    calls, polls = [], []
+
+    def interrupted(*args, **kwargs):
+        calls.append(args[3])
+        raise TimeoutError("authorization timed out")
+
+    def valid():
+        polls.append(True)
+        assert len(polls) <= 1, "kept polling a failed request"
+        return True
+
+    monkeypatch.setattr(codex, "call", interrupted)
+    with pytest.raises(TimeoutError, match="authorization timed out"):
+        codex.invoke(None, "library", "epoch", {"id": "p", "model": "m"}, "turn", [], valid)
+    assert calls == ["invoke"] and not polls
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_pending_bridge_is_polled_and_cancelled_only_on_lost_access(monkeypatch, cancel):
+    from app.core.errors import Problem
+    from app.modules.ai import codex
+
+    release, calls = threading.Event(), []
+
+    def bridge(config, library_id, provider_id, action, **values):
+        calls.append((action, library_id, provider_id, values["request_id"], values["library_epoch"]))
+        if action == "cancel":
+            release.set()
+        else:
+            assert release.wait(5)
+            return {"answer": "ok"}
+
+    def valid():
+        if not cancel:
+            release.set()
+        return not cancel
+
+    monkeypatch.setattr(codex, "call", bridge)
+    args = (None, "library", "epoch", {"id": "p", "model": "m"}, "turn", [], valid)
+    if cancel:
+        with pytest.raises(Problem) as exc:
+            codex.invoke(*args)
+        assert exc.value.code == "AI_CANCELLED" and exc.value.status == 409
+    else:
+        assert codex.invoke(*args) == {"answer": "ok"}
+    assert calls == [(action, "library", "p", "turn", "epoch")
+                     for action in (["invoke", "cancel"] if cancel else ["invoke"])]
+
+
 def test_bridge_health_never_creates_an_account_or_reads_authorization(tmp_path):
     def forbidden(path):
         raise AssertionError("A health check must not create an account")
