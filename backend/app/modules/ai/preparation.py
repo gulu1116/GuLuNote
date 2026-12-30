@@ -10,7 +10,7 @@ from app.core.errors import require, Problem
 from app.modules import features
 from app.modules.notes import service as notes
 from app.modules.tasks import dates
-from app.modules.catalog.service import paths_for
+from app.modules.catalog.queries import paths_for
 from .collections import member_ids
 from .analysis_context import directory_context
 from .configuration import provider
@@ -174,7 +174,8 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     folders_needed.extend(n["folder_id"] for n in candidates)
     # Reuse paths checked for PDF owners or prefetched by a batch analysis.
     paths.update(paths_for(
-        tx.conn, tx.lid, (fid for fid in folders_needed if fid not in paths), verify=not selected_notes
+        tx.conn, tx.lid, (fid for fid in folders_needed if fid not in paths),
+        unavailable="keep" if selected_notes else "raise",
     ))
     scope_label = "全局依据" if global_search else "全知识库"
     if scope["kind"] == "folder":

@@ -7,7 +7,7 @@ from fastapi import Request
 from app.http import response
 from app.modules.notes import service
 from app.modules.notes.schema import notes
-from app.modules.catalog.service import paths_for, require_folder
+from app.modules.catalog.queries import paths_for, require_folder
 from . import retrieval
 
 

@@ -2,9 +2,8 @@ from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, Expected, Counter
 from app.http import response, write_command
-from .queries import list_sections
 from .schema import folders
-from . import service
+from . import queries, service
 
 
 class NewFolder(Command):
@@ -27,7 +26,7 @@ def register(app):
     @app.get("/api/v1/sections")
     def roots(request: Request):
         with db.read_library() as (c, lib):
-            data = list_sections(c, lib["id"])
+            data = queries.list_sections(c, lib["id"])
         return response(request, {"items": data})
 
     @app.get("/api/v1/folders/{id}/children")
@@ -35,7 +34,7 @@ def register(app):
         from app.infrastructure.pagination import query_page
 
         with db.read_library(snapshot=True) as (c, lib):
-            status = service.tree_status(c, lib["id"], id)
+            status = queries.tree_status(c, lib["id"], id)
             query = select(folders).where(
                 folders.c.parent_id == id, folders.c.state == "active"
             ).order_by(folders.c.name_key_hash, folders.c.id)
@@ -49,7 +48,7 @@ def register(app):
     @app.get("/api/v1/folders/{id}/impact")
     def impact(id: str, request: Request):
         with db.read_library(snapshot=True) as (c, lib):
-            status = service.tree_status(c, lib["id"], id, impact=True)
+            status = queries.tree_status(c, lib["id"], id, impact=True)
             return response(request, {
                 "tree_revision": str(status.tree_revision),
                 "descendants": status.folders - 1,
@@ -59,7 +58,7 @@ def register(app):
     @app.get("/api/v1/folders/{id}/path")
     def path(id: str, request: Request):
         with db.read_library() as (c, lib):
-            data = service.path(c, lib["id"], id)
+            data = queries.path(c, lib["id"], id)
         return response(request, {"items": data})
 
     @app.post("/api/v1/folders")

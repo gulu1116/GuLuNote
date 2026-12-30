@@ -5,9 +5,8 @@ from app.core.errors import require
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.scope import scope_query
-from app.modules.catalog.queries import tag_names
+from app.modules.catalog.queries import folder, paths_for, tag_names
 from app.modules.catalog.schema import note_tags, tags, sections
-from app.modules.catalog.service import paths_for, folder
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets
 from .indexing import norm

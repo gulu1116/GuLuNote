@@ -6,8 +6,8 @@ from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, id_key, tombstones
 from app.modules import features
 from app.modules.catalog.schema import folders, note_tags
-from app.modules.catalog.queries import blocked_descendants
-from app.modules.catalog.service import NoteDestinations, delete_folders, require_folder
+from app.modules.catalog.queries import blocked_descendants, require_folder
+from app.modules.catalog.service import NoteDestinations, delete_folders
 from app.modules.assets.references import clear_links
 from app.modules.search.indexing import clear_blocks, index
 from app.worker.jobs import publish

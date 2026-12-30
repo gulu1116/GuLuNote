@@ -8,7 +8,7 @@ from app.core.types import uid
 
 
 def test_breadcrumb_checks_keep_first_folder_error_and_reject_deleted_ancestors(client, db):
-    from app.modules.catalog.service import paths_for
+    from app.modules.catalog.queries import paths_for
 
     root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
     parent = post(client, "/folders", parent_id=root, name="parent").json()["data"]["id"]
@@ -16,15 +16,20 @@ def test_breadcrumb_checks_keep_first_folder_error_and_reject_deleted_ancestors(
     missing = uid()
     with db.engine.begin() as conn:
         lid = db.identity(conn)["id"]
-        before = paths_for(conn, lid, [child, root, child], verify=True)
+        before = paths_for(conn, lid, [child, root, child], unavailable="raise")
         assert [f["id"] for f in before[child]] == [root, parent, child]
-        padded = paths_for(conn, lid, iter([child + "  ", root, child]), verify=True)
+        padded = paths_for(conn, lid, iter([child + "  ", root, child]), unavailable="raise")
         assert list(padded) == [child + "  ", root, child]
         assert padded[child] == padded[child + "  "] == before[child]
         conn.execute(update(folders).where(folders.c.id == parent).values(state="trashed"))
+        ordered = [child, root + " ", parent, missing, root, child]
+        filtered = paths_for(conn, lid, iter(ordered), unavailable="skip")
+        assert list(filtered) == [root + " ", root]
+        assert filtered[root + " "] == filtered[root] == before[root]
+        assert paths_for(conn, lid, [child, missing], unavailable="skip") == {}
         for ids, code in [([root, child, missing], "NOTE_DELETED"), ([missing, child], "NOT_FOUND")]:
             with pytest.raises(Problem) as rejected:
-                paths_for(conn, lid, ids, verify=True)
+                paths_for(conn, lid, ids, unavailable="raise")
             assert rejected.value.code == code
     assert client.get(f"/api/v1/folders/{child}/path").status_code == 410
     assert client.get(f"/api/v1/folders/{missing}/path").status_code == 404

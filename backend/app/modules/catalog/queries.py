@@ -1,4 +1,10 @@
-from sqlalchemy import select
+from collections import defaultdict
+from functools import cache
+from typing import Literal
+
+from sqlalchemy import bindparam, func, select
+from app.core.errors import require
+from app.infrastructure.schema import heads, id_key
 from .schema import closure, folders, note_tags, sections, tags
 
 
@@ -23,6 +29,104 @@ def blocked_descendants():
 
 def blocked_folders(lid):
     return blocked_descendants().where(closure.c.library_id == lid)
+
+
+def require_folder(found, blocked):
+    require(found, "NOT_FOUND", "目录不存在", 404)
+    require(not blocked, "NOTE_DELETED", "目录在回收站或正在删除，请先恢复目录", 410)
+
+
+def _folder_query(lid, *columns):
+    return select(*columns, folders.c.id.in_(blocked_descendants()).label("blocked")).where(
+        folders.c.library_id == lid
+    )
+
+
+def _visible(row):
+    require_folder(row, row and row.blocked)
+    return row
+
+
+def folder(c, lid, id, *columns):
+    """With no requested fields, only check visibility."""
+    query = _folder_query(lid, *columns).where(folders.c.id == id)
+    return _visible(c.execute(query).first())._mapping
+
+
+@cache
+def _tree_query(impact: bool):
+    lid, fid = bindparam("lid"), bindparam("fid")
+    query = _folder_query(lid, heads.c.tree_revision).outerjoin(
+        heads, heads.c.library_id == folders.c.library_id
+    ).where(folders.c.id == fid)
+    if not impact:
+        return query
+    from app.modules.notes.schema import notes
+
+    ids = descendants(lid, fid)
+    return query.add_columns(
+        ids.with_only_columns(func.count()).label("folders"),
+        select(func.count()).where(notes.c.folder_id.in_(ids)).label("notes"),
+    )
+
+
+def tree_status(c, lid, id, *, impact=False):
+    return _visible(c.execute(_tree_query(impact), {"lid": lid, "fid": id}).first())
+
+
+def _locations(lid, *fields):
+    return _folder_query(lid, folders.c.id, folders.c.section_id, sections.c.code, *fields).outerjoin(
+        sections, sections.c.id == folders.c.section_id
+    )
+
+
+def location(tx, id, *fields):
+    """Return a verified folder and its section in the same read."""
+    query = _locations(tx.lid, *fields).where(folders.c.id == id)
+    return _visible(tx.conn.execute(query).first())
+
+
+def location_lookup(tx, ids):
+    """Read existing targets once, checking visibility in caller order."""
+    query = _locations(tx.lid).where(folders.c.id.in_(ids))
+    rows = {row.id: row for row in tx.conn.execute(query)} if ids else {}
+
+    return lambda fid: _visible(rows.get(id_key(fid)))
+
+
+_PATH_STATUS = _folder_query(bindparam("lid"), folders.c.id).where(
+    folders.c.id.in_(bindparam("ids", expanding=True))
+)
+_PATH_PARTS = (
+    select(closure.c.descendant_id, folders.c.id, folders.c.name)
+    .join(closure, closure.c.ancestor_id == folders.c.id)
+    .where(closure.c.library_id == bindparam("lid"), closure.c.descendant_id.in_(bindparam("ids", expanding=True)))
+    .order_by(closure.c.depth.desc())
+)
+
+
+def paths_for(c, lid, ids, *, unavailable: Literal["keep", "skip", "raise"] = "keep"):
+    """Default to the caller's snapshot. Otherwise omit hidden folders or fail in caller order."""
+    requested = dict.fromkeys(ids)
+    if requested and unavailable != "keep":
+        blocked = dict(c.execute(_PATH_STATUS, {"lid": lid, "ids": list(requested)}).all())
+        if unavailable == "skip":
+            requested = {fid: None for fid in requested if not blocked.get(id_key(fid), True)}
+        else:
+            for fid in requested:
+                key = id_key(fid)
+                require_folder(key in blocked, blocked.get(key))
+    if requested:
+        paths = defaultdict(list)
+        for fid, id, name in c.execute(_PATH_PARTS, {"lid": lid, "ids": list(requested)}):
+            paths[fid].append(dict(id=id, name=name))
+        for fid in requested:
+            requested[fid] = paths[id_key(fid)]
+    return requested
+
+
+def path(c, lid, id):
+    return paths_for(c, lid, [id], unavailable="raise")[id]
 
 
 def tag_links(lid, ids, *columns):

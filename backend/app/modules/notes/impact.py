@@ -9,7 +9,7 @@ from app.core.types import digest
 from app.modules.ai.schema import rules
 from app.modules.assets.schema import assets, links, refs, uploads
 from app.modules.captures.schema import capture_entries, period_bindings
-from app.modules.catalog import service as catalog
+from app.modules.catalog import queries as catalog
 from app.modules.catalog.schema import closure, folders
 from app.modules.tasks.schema import task_links, tasks
 from . import service

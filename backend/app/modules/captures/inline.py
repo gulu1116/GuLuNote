@@ -11,8 +11,7 @@ from app.core.errors import require
 from app.core.types import uid
 from app.infrastructure.uow import locked_library
 from app.http import response
-from app.modules.catalog.queries import blocked_folders
-from app.modules.catalog.service import paths_for
+from app.modules.catalog.queries import blocked_folders, paths_for
 from app.modules.notes.document_parser import BOX, TEMPLATES, checkboxes
 from app.modules.notes.schema import notes
 

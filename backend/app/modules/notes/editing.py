@@ -8,7 +8,7 @@ from app.core.types import content_hash, digest, iso, now
 from app.infrastructure.edit import check
 from app.modules.assets.schema import assets
 from app.modules.assets.references import write_links
-from app.modules.catalog.service import location
+from app.modules.catalog.queries import location
 from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
 from . import service, tag_changes

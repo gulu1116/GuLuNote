@@ -9,7 +9,7 @@ from app.http import response, write_command
 from app.infrastructure.uow import SignedSnapshot
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
-from app.modules.catalog.service import folder, location
+from app.modules.catalog.queries import folder, location
 from . import configuration
 from .organization import require_destination
 from .schema import rules

@@ -6,8 +6,7 @@ from sqlalchemy import select, update, delete
 from app.core.errors import require
 from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.http import response, write_command
-from app.modules.catalog.queries import blocked_folders
-from app.modules.catalog.service import location
+from app.modules.catalog.queries import blocked_folders, location
 from app.modules.notes.schema import notes
 from .organization import require_destination
 from .schema import (

@@ -6,7 +6,7 @@ from app.core.types import iso
 from app.http import response
 from app.infrastructure.pagination import encode_cursor
 from app.infrastructure.schema import heads
-from app.modules.catalog.queries import blocked_descendants
+from app.modules.catalog.queries import blocked_descendants, folder
 from app.modules.catalog.schema import folders, closure, tags
 from app.modules.assets.queries import public_assets
 from app.modules.assets.schema import assets
@@ -28,7 +28,6 @@ def register(app, secret):
             opened = []
             if partial:
                 if path_id:
-                    from app.modules.catalog.service import folder
                     folder(conn, lid, path_id)
                     opened = list(conn.scalars(select(closure.c.ancestor_id).where(
                         closure.c.library_id == lid, closure.c.descendant_id == path_id)))

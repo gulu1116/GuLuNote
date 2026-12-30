@@ -2,9 +2,8 @@
 
 from sqlalchemy import select
 from app.core.errors import require
-from app.modules.catalog.queries import blocked_folders, descendants
+from app.modules.catalog.queries import blocked_folders, descendants, folder
 from app.modules.catalog.schema import folders
-from app.modules.catalog.service import folder
 from .schema import notes
 from .service import require_notes
 

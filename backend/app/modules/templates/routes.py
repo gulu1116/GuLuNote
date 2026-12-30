@@ -11,9 +11,8 @@ from app.infrastructure.edit import check, library_proof
 from app.modules.notes.proofs import note_proof
 from app.http import response, write_command
 from app.modules import features
-from app.modules.catalog.queries import blocked_folders
+from app.modules.catalog.queries import blocked_folders, folder
 from app.modules.catalog.schema import folders, closure
-from app.modules.catalog.service import folder
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects import service as projects

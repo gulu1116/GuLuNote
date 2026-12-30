@@ -17,6 +17,7 @@ from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog import service as catalog
+from app.modules.catalog.queries import folder
 from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets
 from .schema import transfers
@@ -76,7 +77,7 @@ def prepare(db, tx, cmd):
         422,
     )
     if cmd.target_folder_id:
-        catalog.folder(tx.conn, tx.lid, cmd.target_folder_id)
+        folder(tx.conn, tx.lid, cmd.target_folder_id)
     plan = []
     paths = set()
     for n in entries:

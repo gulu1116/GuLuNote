@@ -10,7 +10,7 @@ from app.core.errors import Problem
 from app.modules.assets.schema import assets
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
-from app.modules.catalog.service import paths_for
+from app.modules.catalog.queries import paths_for
 from . import global_extras, materials, retrieval, sources, task_history
 from .history import grouped_citations, readable_requests
 from .schema import requests, citations

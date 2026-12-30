@@ -35,7 +35,7 @@ def _restored(tx, parts):
 
             find(tx.conn, tx.lid, id)
         case ["trash", "folder", id, "restore"]:
-            from app.modules.catalog.service import folder
+            from app.modules.catalog.queries import folder
 
             folder(tx.conn, tx.lid, id)
 

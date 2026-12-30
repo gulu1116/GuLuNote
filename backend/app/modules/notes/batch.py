@@ -12,8 +12,7 @@ from sqlalchemy import select, update
 
 from app.core.errors import Problem, require
 from app.core.types import Command, Counter, Input, uid, now, iso, name_parts
-from app.modules.catalog.queries import blocked_descendants, tag_details
-from app.modules.catalog.service import location, require_folder
+from app.modules.catalog.queries import blocked_descendants, location, require_folder, tag_details
 from app.http import write_command
 from app.modules.catalog.schema import folders, note_tags, sections, tags
 from . import editing, impact, lifecycle, tag_changes

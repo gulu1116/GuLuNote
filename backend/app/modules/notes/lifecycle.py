@@ -7,6 +7,7 @@ from sqlalchemy import case, select, update
 from app.core.errors import require
 from app.core.types import iso, now
 from app.modules.catalog import service as catalog
+from app.modules.catalog.queries import location
 from app.modules.catalog.schema import folders
 from app.modules.tasks.service import set_note_availability
 from app.worker.jobs import enqueue
@@ -153,7 +154,7 @@ def restore(tx, id, kind, cmd):
     parent = root[parent_id]
     destination = cmd.target_folder_id or parent
     # While this group is still trashed, visibility also rules out a move into its own subtree.
-    target = catalog.location(tx, destination)
+    target = location(tx, destination)
     members = {
         current: dict(tx.conn.execute(select(current.c.id, current.c.revision).where(
             current.c.library_id == tx.lid, current.c.trash_group_id == id, current.c.state == "trashed",

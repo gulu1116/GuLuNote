@@ -1,12 +1,12 @@
-from collections import Counter, defaultdict
-from functools import cache, cached_property
+from collections import Counter
+from functools import cached_property
 
-from sqlalchemy import bindparam, delete, func, literal, select, true, update
+from sqlalchemy import delete, func, literal, select, true, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
-from app.infrastructure.schema import heads, id_key
+from app.infrastructure.schema import id_key
 from app.infrastructure.uow import internal
-from .queries import blocked_descendants, descendants
+from .queries import folder, location
 from .schema import sections, folders, closure
 
 
@@ -47,49 +47,6 @@ def initialize(db):
     internal(db, epoch, action)
 
 
-def require_folder(found, blocked):
-    require(found, "NOT_FOUND", "目录不存在", 404)
-    require(not blocked, "NOTE_DELETED", "目录在回收站或正在删除，请先恢复目录", 410)
-
-
-def _folder_query(lid, *columns):
-    return select(*columns, folders.c.id.in_(blocked_descendants()).label("blocked")).where(
-        folders.c.library_id == lid
-    )
-
-
-def _visible(row):
-    require_folder(row, row and row.blocked)
-    return row
-
-
-def folder(c, lid, id, *columns):
-    """With no requested fields, only check visibility."""
-    query = _folder_query(lid, *columns).where(folders.c.id == id)
-    return _visible(c.execute(query).first())._mapping
-
-
-@cache
-def _tree_query(impact: bool):
-    lid, fid = bindparam("lid"), bindparam("fid")
-    query = _folder_query(lid, heads.c.tree_revision).outerjoin(
-        heads, heads.c.library_id == folders.c.library_id
-    ).where(folders.c.id == fid)
-    if not impact:
-        return query
-    from app.modules.notes.schema import notes
-
-    ids = descendants(lid, fid)
-    return query.add_columns(
-        ids.with_only_columns(func.count()).label("folders"),
-        select(func.count()).where(notes.c.folder_id.in_(ids)).label("notes"),
-    )
-
-
-def tree_status(c, lid, id, *, impact=False):
-    return _visible(c.execute(_tree_query(impact), {"lid": lid, "fid": id}).first())
-
-
 class NoteDestinations:
     """Cache folder paths for one creation, import or suggestion under the library lock."""
 
@@ -127,62 +84,6 @@ class NoteDestinations:
                     self.children[key] = child
             parent = self.children[key]
         return parent
-
-
-def _locations(lid, *fields):
-    return _folder_query(lid, folders.c.id, folders.c.section_id, sections.c.code, *fields).outerjoin(
-        sections, sections.c.id == folders.c.section_id
-    )
-
-
-def location(tx, id, *fields):
-    """Return a verified folder and its section in the same read."""
-    query = _locations(tx.lid, *fields).where(folders.c.id == id)
-    return _visible(tx.conn.execute(query).first())
-
-
-def location_lookup(tx, ids):
-    """Read existing targets once, checking visibility in caller order."""
-    query = _locations(tx.lid).where(folders.c.id.in_(ids))
-    rows = {row.id: row for row in tx.conn.execute(query)} if ids else {}
-
-    return lambda fid: _visible(rows.get(id_key(fid)))
-
-
-def _blocked(c, lid, ids):
-    query = _folder_query(lid, folders.c.id).where(folders.c.id.in_(ids))
-    return dict(c.execute(query).all())
-
-
-def visible_paths(c, lid, ids):
-    """Return paths for just the requested, accessible folders in this snapshot."""
-    requested = dict.fromkeys(ids)
-    blocked = _blocked(c, lid, requested) if requested else {}
-    return paths_for(c, lid, (fid for fid in requested if not blocked.get(id_key(fid), True)))
-
-
-def paths_for(c, lid, ids, *, verify=False):
-    """Verify in caller order when the folders were not checked in this snapshot."""
-    requested = dict.fromkeys(ids)
-    paths = defaultdict(list)
-    if requested:
-        if verify:
-            blocked = _blocked(c, lid, requested)
-            for fid in requested:
-                key = id_key(fid)
-                require_folder(key in blocked, blocked.get(key))
-        for fid, id, name in c.execute(
-            select(closure.c.descendant_id, folders.c.id, folders.c.name)
-            .join(closure, closure.c.ancestor_id == folders.c.id)
-            .where(closure.c.library_id == lid, closure.c.descendant_id.in_(requested))
-            .order_by(closure.c.depth.desc())
-        ):
-            paths[fid].append(dict(id=id, name=name))
-    return {fid: paths[id_key(fid)] for fid in requested}
-
-
-def path(c, lid, id):
-    return paths_for(c, lid, [id], verify=True)[id]
 
 
 def _child(tx, parent, name_hash, *, exclude=None):
