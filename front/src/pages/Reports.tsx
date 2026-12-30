@@ -11,7 +11,7 @@ import { reportBuckets } from "../lib/report-periods";
 import { planDate } from "../lib/plan-date";
 import { Icon, type Tone } from "../components/Primitives";
 import {
-  BarChart,
+  BarInsight,
   Donut,
   HBars,
   Insight,
@@ -347,48 +347,43 @@ function Trend({
   const lineName = (s: number) => period + " · " + lines[s].name;
   const chosen = lines.findIndex((_, s) => current?.name === lineName(s));
   return (
-    <Insight
+    <BarInsight
       title={title}
       note={"按" + unitName + " · " + period}
-      icon="chart"
       tone={overview[kind]?.tone ?? "blue"}
       span={span}
       index={index}
-    >
-      <BarChart
-        label={title}
-        bins={bins}
-        series={lines}
-        onSelect={(i, s) =>
-          select({
-            kind: lines[s].kind ?? kind,
-            name: binName(i, s),
-            items: [...series[s].bins.get(list[i].key)!],
-          })
-        }
-        isSelected={(i, s) => current?.name === binName(i, s)}
-        legend={
-          lines.length > 1 && (
-            <Legend
-              items={lines.map((line, s) => ({
-                key: String(s),
-                name: line.name,
-                tone: line.tone,
-                value: series[s].items.length,
-              }))}
-              selected={chosen < 0 ? undefined : String(chosen)}
-              onSelect={(key) =>
-                select({
-                  kind: lines[+key].kind ?? kind,
-                  name: lineName(+key),
-                  items: series[+key].items,
-                })
-              }
-            />
-          )
-        }
-      />
-    </Insight>
+      bins={bins}
+      series={lines}
+      onSelect={(i, s) =>
+        select({
+          kind: lines[s].kind ?? kind,
+          name: binName(i, s),
+          items: [...series[s].bins.get(list[i].key)!],
+        })
+      }
+      isSelected={(i, s) => current?.name === binName(i, s)}
+      legend={
+        lines.length > 1 && (
+          <Legend
+            items={lines.map((line, s) => ({
+              key: String(s),
+              name: line.name,
+              tone: line.tone,
+              value: series[s].items.length,
+            }))}
+            selected={chosen < 0 ? undefined : String(chosen)}
+            onSelect={(key) =>
+              select({
+                kind: lines[+key].kind ?? kind,
+                name: lineName(+key),
+                items: series[+key].items,
+              })
+            }
+          />
+        )
+      }
+    />
   );
 }
 

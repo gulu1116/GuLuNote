@@ -7,7 +7,7 @@ import { DAY_MS, mondayIndex, planDate } from "../lib/plan-date";
 import { reportBuckets, spanDays } from "../lib/report-periods";
 import { Icon, Modal, type Tone } from "../components/Primitives";
 import {
-  BarChart,
+  BarInsight,
   CalendarInsight,
   HBars,
   HourlyInsight,
@@ -85,6 +85,14 @@ function metric<T extends number | string>(
   hint?: string,
 ) {
   return { label, value, tone, icon, hint };
+}
+
+function toolLink(tool: string, title: string) {
+  return (
+    <Link to={"/tools/" + tool}>
+      {title + " "}<Icon name="arrow" />
+    </Link>
+  );
 }
 
 function dateMetrics(dates: NonNullable<TimeData["dates"]>) {
@@ -392,26 +400,15 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                   ]}
                 />
                 <div className="insights">
-                  <Insight
+                  <BarInsight
                     title="专注趋势"
                     note={"分钟 · 按" + trend.unit}
-                    icon="chart"
-                    tone="blue"
-                    span={2}
-                    action={
-                      <Link to="/tools/focus">
-                        打开专注计时 <Icon name="arrow" />
-                      </Link>
-                    }
-                  >
-                    <BarChart
-                      label="专注趋势"
-                      bins={trend.bins}
-                      series={[{ name: "专注", tone: "blue" }]}
-                      unit=" 分钟"
-                      empty="本期没有专注记录"
-                    />
-                  </Insight>
+                    action={toolLink("focus", "打开专注计时")}
+                    bins={trend.bins}
+                    series={[{ name: "专注", tone: "blue" }]}
+                    unit=" 分钟"
+                    empty="本期没有专注记录"
+                  />
                   <Insight
                     title="投入分布"
                     note="按关联对象"
@@ -483,27 +480,17 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                   ]}
                 />
                 <div className="insights">
-                  <Insight
+                  <BarInsight
                     title="每日打卡"
                     note={"次数 · 按" + trend.unit}
-                    icon="chart"
-                    tone="teal"
-                    span={2}
-                    action={
-                      <Link to="/tools/habits">
-                        打开打卡周历 <Icon name="arrow" />
-                      </Link>
-                    }
-                  >
-                    <BarChart
-                      label="打卡次数"
-                      bins={trend.bins}
-                      series={counts}
-                      unit=" 次"
-                      empty="本期没有打卡记录"
-                      legend={<Legend items={counts} />}
-                    />
-                  </Insight>
+                    action={toolLink("habits", "打开打卡周历")}
+                    label="打卡次数"
+                    bins={trend.bins}
+                    series={counts}
+                    unit=" 次"
+                    empty="本期没有打卡记录"
+                    legend={<Legend items={counts} />}
+                  />
                   <Insight
                     title="各项习惯"
                     icon="tasks"
@@ -565,11 +552,7 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                 icon="calendar"
                 tone="rose"
                 span={3}
-                action={
-                  <Link to="/tools/dates">
-                    管理纪念日 <Icon name="arrow" />
-                  </Link>
-                }
+                action={toolLink("dates", "管理纪念日")}
               >
                 {dates.length ? (
                   <ul className="date-rows">
@@ -643,21 +626,15 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                   ]}
                 />
                 <div className="insights">
-                  <Insight
+                  <BarInsight
                     title="字数变化"
                     note={"净增 · 按" + trend.unit}
-                    icon="chart"
-                    tone="violet"
                     span={wide || !calendar ? 3 : 2}
-                  >
-                    <BarChart
-                      label="字数变化"
-                      bins={trend.bins}
-                      series={[{ name: "净增", tone: "violet" }]}
-                      unit=" 字"
-                      empty="本期暂无变化"
-                    />
-                  </Insight>
+                    bins={trend.bins}
+                    series={[{ name: "净增", tone: "violet" }]}
+                    unit=" 字"
+                    empty="本期暂无变化"
+                  />
                   {calendar && (
                     <CalendarInsight
                       note="橙色表示净减少"
@@ -726,23 +703,17 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                     unit=" 分钟"
                     tone="amber"
                   />
-                  <Insight
+                  <BarInsight
                     title="星期分布"
                     note="分钟"
-                    icon="chart"
-                    tone="amber"
                     span={calendar ? 1 : 3}
                     index={1}
-                  >
-                    <BarChart
-                      label="星期分布"
-                      bins={weekdays}
-                      series={[{ name: "活跃", tone: "amber" }]}
-                      unit=" 分钟"
-                      empty="本期暂无变化"
-                      height={120}
-                    />
-                  </Insight>
+                    bins={weekdays}
+                    series={[{ name: "活跃", tone: "amber" }]}
+                    unit=" 分钟"
+                    empty="本期暂无变化"
+                    height={120}
+                  />
                   {calendar && (
                     <CalendarInsight
                       title="活跃日历"

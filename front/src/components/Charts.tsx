@@ -1,6 +1,7 @@
 import {
   useLayoutEffect,
   useRef,
+  type ComponentProps,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -372,6 +373,27 @@ export function BarChart({
         {peak === 0 && <p className="chart-empty">{empty}</p>}
       </div>
     </div>
+  );
+}
+
+type BarPanel = Pick<ComponentProps<typeof Insight>, "note" | "action" | "tone" | "span" | "index"> &
+  Omit<ComponentProps<typeof BarChart>, "label"> & { title: string; label?: string };
+
+export function BarInsight({
+  title, label = title, note, action, tone, span = 2, index, ...bars
+}: BarPanel) {
+  return (
+    <Insight
+      title={title}
+      note={note}
+      icon="chart"
+      tone={tone ?? bars.series[0]?.tone}
+      span={span}
+      index={index}
+      action={action}
+    >
+      <BarChart label={label} {...bars} />
+    </Insight>
   );
 }
 
