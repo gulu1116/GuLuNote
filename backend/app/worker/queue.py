@@ -1,7 +1,7 @@
 from datetime import timedelta
-from sqlalchemy import case, select, update
+from sqlalchemy import case, select, text, update
 from app.core.errors import Problem, require
-from app.core.types import uid, now
+from app.core.types import canonical, uid, now
 from app.infrastructure.schema import jobs
 from app.modules import features
 from app.infrastructure.uow import internal, locked_library
@@ -54,50 +54,37 @@ def failure_state(job):
     return "failed" if job["attempt"] >= job["max_attempts"] else "retry_wait"
 
 
+# Drive the update from the locked IDs. A scan through skipped leases can block other workers.
+_RECOVER = text("""
+    UPDATE JSON_TABLE(:entries, '$[*]' COLUMNS (
+        job_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PATH '$[0]',
+        new_state VARCHAR(32) PATH '$[1]',
+        due DATETIME(6) PATH '$[2]' ERROR ON ERROR
+    )) AS e STRAIGHT_JOIN jobs AS j ON j.id = e.job_id
+    SET j.state = e.new_state, j.run_after = e.due,
+        j.lease_token = NULL, j.last_error = 'LEASE_EXPIRED'
+""")
+
+
 def claim(db):
     with locked_library(db) as tx:
-        # Expired AI requests are not silently re-dispatched.
-        expired = (
-            tx.conn.execute(
-                select(jobs.c.id, jobs.c.type, jobs.c.attempt, jobs.c.max_attempts)
-                .where(
-                    jobs.c.library_id == tx.lid,
-                    jobs.c.epoch == tx.epoch,
-                    jobs.c.state == "running",
-                    jobs.c.lease_until < now(),
-                )
-                .with_for_update(skip_locked=True)
-            )
-            .mappings()
-            .all()
-        )
-        for j in expired:
-            tx.conn.execute(
-                update(jobs)
-                .where(jobs.c.id == j["id"])
-                .values(
-                    state=failure_state(j), lease_token=None, last_error="LEASE_EXPIRED", run_after=now()
-                )
-            )
-        j = (
-            tx.conn.execute(
-                select(jobs)
-                .where(
-                    jobs.c.library_id == tx.lid,
-                    jobs.c.epoch == tx.epoch,
-                    jobs.c.state.in_(["pending", "retry_wait"]),
-                    jobs.c.run_after <= now(),
-                    jobs.c.cancel_requested.is_(False),
-                )
-                .order_by(jobs.c.run_after, jobs.c.id)
-                .limit(1)
-                .with_for_update(skip_locked=True)
-            )
-            .mappings()
-            .first()
-        )
+        scope = (jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch)
+        expired = select(jobs.c.id, jobs.c.type, jobs.c.attempt, jobs.c.max_attempts).where(
+            *scope, jobs.c.state == "running", jobs.c.lease_until < now()
+        ).with_for_update(skip_locked=True)
+        recovered = False
+        for batch in tx.conn.execute(expired).mappings().partitions(256):
+            # Expired AI requests are not silently re-dispatched. Keep individual retry times.
+            entries = [(job["id"], failure_state(job), now().isoformat(" ")) for job in batch]
+            tx.conn.execute(_RECOVER, {"entries": canonical(entries)})
+            recovered = True
+        ready = select(jobs).where(
+            *scope, jobs.c.state.in_(["pending", "retry_wait"]),
+            jobs.c.run_after <= now(), jobs.c.cancel_requested.is_(False),
+        ).order_by(jobs.c.run_after, jobs.c.id).limit(1).with_for_update(skip_locked=True)
+        j = tx.conn.execute(ready).mappings().first()
         if not j:
-            if expired:
+            if recovered:
                 tx.flush_head()
             return None
         reason = None

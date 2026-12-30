@@ -250,6 +250,49 @@ def test_rollback_and_fencing(db):
     publish(db, new, lambda tx, _: {"done": True})
 
 
+def test_expired_claims_keep_per_job_times_retries_and_lock_boundaries(db, monkeypatch):
+    from sqlalchemy import event
+    from app.infrastructure.uow import locked_tx
+    from app.worker import queue
+
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        *expired, held, live, old = enqueue_many(tx, "probe", [({}, uid()) for _ in range(263)])
+        stamp, token = now(), uid()
+        conn.execute(update(jobs).values(
+            state="running", attempt=1, lease_token=token, lease_until=stamp - timedelta(seconds=1)
+        ))
+        conn.execute(update(jobs).where(jobs.c.id.in_(expired[::3])).values(type="ai_analysis"))
+        conn.execute(update(jobs).where(jobs.c.id.in_(expired[1::3])).values(attempt=3))
+        conn.execute(update(jobs).where(jobs.c.id == live).values(lease_until=stamp + timedelta(seconds=9)))
+        conn.execute(update(jobs).where(jobs.c.id == old).values(epoch=uid()))
+
+    writes, tick = [], iter(range(1000))
+    monkeypatch.setattr(queue, "now", lambda: stamp + timedelta(microseconds=next(tick)))
+    event.listen(db.engine, "before_cursor_execute", lambda c, cur, q, *a: writes.append(q))
+    with db.engine.connect() as other:
+        other.execute(select(jobs.c.id).where(jobs.c.id == held).with_for_update()).one()
+        claimed = claim(db)
+    with db.engine.connect() as conn:
+        rows = {r.id: r for r in conn.execute(select(jobs))}
+    for jid in (held, live, old):
+        assert rows[jid].state == "running" and rows[jid].lease_token == token
+    retry = expired[2::3]
+    first = min(retry, key=lambda jid: rows[jid].run_after)
+    assert claimed["id"] == first and claimed["attempt"] == 2 and claimed["lease_token"] != token
+    assert sorted(rows[jid].run_after for jid in expired) == [
+        stamp + timedelta(microseconds=i) for i in range(1, len(expired) + 1)
+    ]
+    for i, jid in enumerate(expired):
+        row = rows[jid]
+        assert row.last_error == "LEASE_EXPIRED"
+        if jid != first:
+            assert row.lease_token is None
+            assert row.state == ("needs_confirmation", "failed", "retry_wait")[i % 3]
+    updates = [q for q in writes if q.lstrip().startswith("UPDATE ") and "jobs" in q]
+    assert 2 <= len(updates) <= 3
+
+
 def test_expired_ai_jobs_need_confirmation_even_with_attempts_left(db):
     from app.infrastructure.uow import locked_tx
 
