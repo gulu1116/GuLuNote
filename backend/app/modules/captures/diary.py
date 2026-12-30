@@ -7,10 +7,10 @@ import re
 
 from sqlalchemy import delete, select, update
 from app.core.errors import require
-from app.core.types import uid
+from app.core.types import digest, uid
 from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
-from app.modules.notes.document_parser import matching_links, parser, replace_ranges
+from app.modules.notes.document_parser import heading_at, matching_links, parser, replace_ranges
 from app.modules.notes.schema import notes as nt
 from . import access
 from .schema import captures as c, capture_entries as e, period_bindings as p
@@ -138,6 +138,37 @@ def save_body(tx, note, body):
     """仅供已在同一库头锁内校验的受管差量与转化命令调用。"""
     _, receipt = notes.save(tx, note, body, client_seq=str(note["revision"] + 1))
     return receipt
+
+
+def summary_line(kind, title):
+    # 标题里的链接、待办和 Markdown 命令均作为普通文字写入。
+    text = re.sub(r"([^\w\s])", r"\\\1", " ".join(title.split()))
+    return f"- {kind} · {text}"
+
+
+def summary_block(title, lines, empty):
+    return title + "\n\n" + ("\n".join(lines) or empty) + "\n\n---"
+
+
+def intact_summary(body, title, previous_hash):
+    """Only an unchanged, unique section outside code is safe to replace."""
+    if body.count(title) != 1:
+        return None
+    match = re.search(rf"^{re.escape(title)}\n\n.*?\n\n---$", body, re.M | re.S)
+    if match and digest(match[0]) == previous_hash:
+        if not match.start() or heading_at(body, match.start()):
+            return match
+
+
+def write_summary(tx, note, text, match):
+    body = note["markdown"]
+    if match:
+        if match[0] == text:
+            return
+        body = body[:match.start()] + text + body[match.end():]
+    else:
+        body += "\n\n" + text + "\n"
+    save_body(tx, {col.name: note[col.name] for col in nt.c}, body)
 
 
 def heading(block):

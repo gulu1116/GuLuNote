@@ -96,30 +96,19 @@ def facts(conn, lib, start, end, flags):
     return result
 
 
+SUMMARY = "## 周期汇总"
+
+
 def block_text(rows):
-    # 绝不把标题当成 Markdown 命令、链接或待办执行。
-    lines = []
-    for kind, _, title in rows:
-        title = re.sub(r"([^\w\s])", r"\\\1", " ".join(title.split()))
-        lines.append(f"- {kind} · {title}")
-    text = "\n".join(lines) or "暂无记录"
-    return f"## 周期汇总\n\n{text}\n\n---"
+    lines = (diary.summary_line(kind, title) for kind, _, title in rows)
+    return diary.summary_block(SUMMARY, lines, "暂无记录")
 
 
 def locate(body, previous_hash):
-    # 只覆盖独立、唯一、未经手改的 Markdown 段落，散列不混入可编辑正文。
-    if not re.search(r"^## 周期汇总$", body, re.M):
+    if not re.search(rf"^{re.escape(SUMMARY)}$", body, re.M):
         return "missing", None
-    match = re.search(r"^## 周期汇总\n\n.*?\n\n---$", body, re.M | re.S)
-    if not match or body.count("## 周期汇总") != 1 or digest(match[0]) != previous_hash:
-        return "edited", None
-    # The exact first-line ATX heading cannot be inside a fenced block.
-    if match.start():
-        from app.modules.notes.document_parser import heading_at
-
-        if not heading_at(body, match.start()):
-            return "edited", None
-    return "intact", match
+    match = diary.intact_summary(body, SUMMARY, previous_hash)
+    return ("intact", match) if match else ("edited", None)
 
 
 def _flags(conn, lib):
@@ -206,16 +195,12 @@ def change(db, tx, cmd, kind, day):
             tx.conn.execute(delete(bindings).where(key))
         else:
             service.require_available(n)
-            body = n["markdown"]
             if cmd.action == "insert":
                 require(info["state"] == "missing", "CHECK_SOURCE", "请先核对汇总位置")
                 text = block_text(info["items"])
-                body += "\n\n" + text + "\n"
             else:
                 require(match, "CHECK_SOURCE", "汇总已删除或改写，请先核对")
-                body = body[: match.start()] + text + body[match.end() :]
-            if body != n["markdown"]:
-                diary.save_body(tx, {c.name: n[c.name] for c in notes.c}, body)
+            diary.write_summary(tx, n, text, match)
             tx.conn.execute(update(bindings).where(key).values(revision=rev))
     tx.change("period", block, rev)
     tx.event(

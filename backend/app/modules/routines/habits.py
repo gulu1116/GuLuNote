@@ -3,7 +3,6 @@
 from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, timedelta
-import re
 from typing import Literal
 from pydantic import Field
 from sqlalchemy import case, delete, func, null, select, update
@@ -440,37 +439,21 @@ def journal(tx, cmd, clock, flags):
     checks = records(tx.conn, tx.lid, c.c.day == day)
     for row in goals:
         if planned(row, day):
-            title = re.sub(r"([^\w\s])", r"\\\1", " ".join(row["title"].split()))
             status = "已完成" if row["id"] in checks else "待完成"
-            lines[row["id"]] = f"- {status} · {title}"
+            lines[row["id"]] = diary.summary_line(status, row["title"])
     title = "## 今日打卡"
-    match = re.search(r"^## 今日打卡\n\n.*?\n\n---$", body, re.M | re.S)
+    match = None
     if old:
-        # 手工改写、移动入代码块、同名重复时不触碰原文。
-        from app.modules.notes.document_parser import heading_at
-
-        require(
-            match
-            and body.count(title) == 1
-            and old["note"] == note["id"]
-            and digest(match[0]) == old["hash"]
-            and heading_at(body, match.start()),
-            "CHECK_SOURCE",
-            "日记中的打卡块已修改，已保留原文。",
-        )
+        if old["note"] == note["id"]:
+            match = diary.intact_summary(body, title, old["hash"])
+        require(match, "CHECK_SOURCE", "日记中的打卡块已修改，已保留原文。")
         existing = {r["id"] for r in goals}
         for hid, line in zip(old["ids"], match[0].splitlines()[2:-2]):
             if hid not in existing:
                 lines[hid] = line
     else:
         require(title not in body, "CHECK_SOURCE", "已有同名段落，已保留原文。")
-    block = title + "\n\n" + ("\n".join(lines.values()) or "无计划") + "\n\n---"
-    text = (
-        body[: match.start()] + block + body[match.end() :]
-        if match
-        else body + "\n\n" + block + "\n"
-    )
-    if text != body:
-        diary.save_body(tx, note, text)
+    block = diary.summary_block(title, lines.values(), "无计划")
+    diary.write_summary(tx, note, block, match)
     store(tx, key, dict(note=note["id"], hash=digest(block), ids=list(lines)))
     return {"id": note["id"]}
