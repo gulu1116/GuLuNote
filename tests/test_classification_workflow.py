@@ -240,6 +240,38 @@ def test_drafts_survive_reload_and_reject_concurrent_overwrite(client, db, monke
     assert client.get("/api/v1" + endpoint).json()["data"]["selection"] == selection
 
 
+def test_selection_checks_owner_then_shape_then_revision_and_reuses_stale_key(
+    client, db, monkeypatch, sql_calls,
+):
+    from app.modules.ai.schema import organization_drafts as drafts
+
+    _, _, request = analysis(client, db, monkeypatch)
+    rid = request["id"]
+    path = f"/api/v1/ai/analyses/{rid}/selection"
+
+    def save(selection, version="0", url=path):
+        body = dict(operation_id=uid(), library_epoch=client.epoch,
+                    expected_revision=version, selection=selection)
+        return client.put(url, json=body)
+
+    assert save({"tags": None}, "7", path.replace(rid, uid())).status_code == 404
+    for bad in ({"x": 0}, {"tags": ""}, {"folder": True}, {"folder": "a" * 4097},
+                {"tags": [0]}, {"tags": ["a"] * 31}, {"tags": ["a" * 129]}):
+        assert save(bad, "7").status_code == 422
+    selection = {"folder": "a" * 4096, "tags": ["签" * 128] * 30}
+    assert save(selection).json()["data"] == {"revision": "1"}
+    with db.engine.begin() as conn:
+        conn.execute(drafts.update().where(drafts.c.id == rid).values(epoch=uid(), revision=7))
+    sql_calls.clear()
+    assert client.get(path).json()["data"] == {"selection": None, "revision": "0"}
+    assert save({}, "7").status_code == 409
+    assert save({}).json()["data"] == {"revision": "1"}
+    assert client.get(path).json()["data"] == {"selection": {}, "revision": "1"}
+    reads = [q for q in sql_calls if q.startswith("SELECT") and "ai_organization_drafts" in q]
+    assert len(reads) == 4 and all("ai_requests" in q for q in reads)
+    assert all("selection_json" not in q for q in reads[1:3])
+
+
 def test_preferences_are_explicit_and_removable(client, db):
     root = next(
         r["root_folder_id"]

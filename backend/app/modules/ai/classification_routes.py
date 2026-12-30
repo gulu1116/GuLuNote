@@ -43,62 +43,46 @@ def preference(tx, id, expected_revision):
     return row
 
 
+def draft_state(conn, lib, id, selection=None):
+    r, d = requests.c, drafts.c
+    content = (d.selection_json,) if selection is None else ()
+    row = conn.execute(
+        select(r.id, d.library_id, d.epoch, d.revision, *content)
+        .select_from(requests.outerjoin(drafts, d.id == r.id))
+        .where(r.id == id, r.library_id == lib["id"], r.epoch == lib["epoch"])
+    ).first()
+    require(row and row.id, "NOT_FOUND", "分析不存在", 404)
+    if selection is not None:
+        folder, tags = selection.get("folder", ""), selection.get("tags", [])
+        require(
+            selection.keys() <= {"folder", "tags"}
+            and isinstance(folder, str) and len(folder) <= 4096
+            and isinstance(tags, list) and len(tags) <= 30
+            and all(isinstance(t, str) and len(t) <= 128 for t in tags),
+            "INVALID_INPUT",
+            "选择格式不正确",
+            422,
+        )
+    require(row.library_id in (None, lib["id"]), "NOT_FOUND", "分析不存在", 404)
+    # An earlier epoch still occupies the key, but starts with an empty selection.
+    if row.epoch != lib["epoch"]:
+        return row.library_id is not None, 0, None
+    return True, row.revision, row.selection_json if content else None
+
+
 def register(app):
     db = app.state.db
-
-    def owned(conn, lib, id):
-        require(
-            conn.scalar(
-                select(requests.c.id).where(
-                    requests.c.id == id,
-                    requests.c.library_id == lib["id"],
-                    requests.c.epoch == lib["epoch"],
-                )
-            ),
-            "NOT_FOUND",
-            "分析不存在",
-            404,
-        )
-
-    def draft_row(conn, lib, id):
-        row = conn.execute(select(drafts).where(drafts.c.id == id)).mappings().first()
-        require(not row or row["library_id"] == lib["id"], "NOT_FOUND", "分析不存在", 404)
-        return row
 
     @app.get("/api/v1/ai/analyses/{id}/selection")
     def draft(id: str, request: Request):
         with db.read_library() as (conn, lib):
-            owned(conn, lib, id)
-            row = draft_row(conn, lib, id)
-            if row and row["epoch"] != lib["epoch"]:
-                row = None
-            return response(
-                request,
-                {
-                    "selection": row["selection_json"] if row else None,
-                    "revision": str(row["revision"] if row else 0),
-                },
-            )
+            _, revision, selection = draft_state(conn, lib, id)
+            return response(request, {"selection": selection, "revision": str(revision)})
 
     @app.put("/api/v1/ai/analyses/{id}/selection")
     def save(id: str, cmd: Draft, request: Request):
         def action(tx):
-            owned(tx.conn, tx.library, id)
-            require(
-                set(cmd.selection) <= {"folder", "tags"}
-                and isinstance(cmd.selection.get("folder", ""), str)
-                and len(cmd.selection.get("folder", "")) <= 4096
-                and isinstance(cmd.selection.get("tags", []), list)
-                and len(cmd.selection.get("tags", [])) <= 30
-                and all(
-                    isinstance(t, str) and len(t) <= 128 for t in cmd.selection.get("tags", [])
-                ),
-                "INVALID_INPUT",
-                "选择格式不正确",
-                422,
-            )
-            row = draft_row(tx.conn, tx.library, id)
-            revision = row["revision"] if row and row["epoch"] == tx.epoch else 0
+            exists, revision, _ = draft_state(tx.conn, tx.library, id, cmd.selection)
             require(
                 revision == int(cmd.expected_revision),
                 "REVISION_CONFLICT",
@@ -112,7 +96,7 @@ def register(app):
             )
             tx.conn.execute(
                 update(drafts).where(drafts.c.id == id).values(**values)
-                if row
+                if exists
                 else drafts.insert().values(id=id, **values)
             )
             return {"revision": str(revision + 1)}
