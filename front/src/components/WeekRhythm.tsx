@@ -1,4 +1,4 @@
-import { observeAfter } from "../lib/observe";
+import { observeAfter, watchRefresh } from "../lib/observe";
 import { textButton } from "./buttons";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -53,12 +53,7 @@ export function WeekRhythm() {
       if (!document.hidden && Date.now() - read.current > 60000)
         retry((n) => n + 1);
     };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
+    return watchRefresh(refresh, ["focus", "visibilitychange"]);
   }, []);
   const days = weekDates(report?.start ?? day);
   const monday = days[0];

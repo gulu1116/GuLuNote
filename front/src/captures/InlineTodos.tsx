@@ -1,3 +1,4 @@
+import { useRefreshOn } from "../hooks/refresh";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -212,16 +213,6 @@ export function keepGroupOrder(groups: Group[], previous: Group[] = []) {
   );
 }
 
-function useRefresh() {
-  const [revision, bump] = useState(0);
-  useEffect(() => {
-    const refresh = () => bump((v) => v + 1);
-    window.addEventListener("gulunote:captures", refresh);
-    return () => window.removeEventListener("gulunote:captures", refresh);
-  }, []);
-  return revision;
-}
-
 export function InlineTodos({ compact = false }: { compact?: boolean }) {
   const key = "inline." + libraryScope();
   const [step, setStep] = useState(Number(localStorage.getItem(key)) || 10);
@@ -235,7 +226,7 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
     pending: number;
   }>();
   const [error, setError] = useState("");
-  const revision = useRefresh();
+  const [revision] = useRefreshOn("gulunote:captures");
   const active = flags().inline_todos_enabled;
   useEffect(() => {
     if (!active) return;
@@ -352,7 +343,7 @@ export function EditorActions(editor: Editor) {
   const [items, setItems] = useState<Capture[]>([]);
   const [group, setGroup] = useState<Group>();
   const [error, setError] = useState("");
-  const revision = useRefresh();
+  const [revision] = useRefreshOn("gulunote:captures");
   const active = flags().inline_todos_enabled;
   const day = note.body.includes("#day-") || note.body.includes("#capture-");
   useEffect(() => {

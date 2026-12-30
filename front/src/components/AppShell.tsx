@@ -1,3 +1,4 @@
+import { useRefreshOn } from "../hooks/refresh";
 import { formSubmit } from "./options";
 import { secondaryButton, textButton } from "./buttons";
 import { useLazyRef } from "../hooks/latest";
@@ -71,7 +72,6 @@ export function AppShell() {
     280,
     440,
   );
-  const [, redraw] = useState(0);
   const local = workspace();
   const folded = collapsed || viewport <= 1100;
   const docked =
@@ -120,15 +120,7 @@ export function AppShell() {
       工具
     </button>
   );
-  useEffect(() => {
-    const refresh = () => redraw((n) => n + 1);
-    window.addEventListener("gulunote:layout", refresh);
-    window.addEventListener("storage", refresh);
-    return () => {
-      window.removeEventListener("gulunote:layout", refresh);
-      window.removeEventListener("storage", refresh);
-    };
-  }, []);
+  useRefreshOn("gulunote:layout", "storage");
   const scroll = useLazyRef(() => new Map<string, WorkspacePosition>());
   const position = useMemo<WorkspacePosition>(
     () => scroll.current.get(location.key) ?? { top: 0 },

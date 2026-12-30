@@ -1,3 +1,4 @@
+import { watchRefresh } from "../lib/observe";
 import { textButton } from "../components/buttons";
 import type { TaskCommand } from "./tasks";
 import { discardDraft } from "./edit-session";
@@ -150,14 +151,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       }
     };
     void sync();
-    const timer = setInterval(() => void sync(), 5000);
-    window.addEventListener("online", sync);
-    window.addEventListener("focus", sync);
+    const stop = watchRefresh(sync, ["online", "focus"], 5000);
     return () => {
       active = false;
-      clearInterval(timer);
-      window.removeEventListener("online", sync);
-      window.removeEventListener("focus", sync);
+      stop();
     };
   }, [acceptSync]);
   const disconnected = isNetworkError(problem) || isNetworkError(syncError);

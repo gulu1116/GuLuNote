@@ -1,3 +1,4 @@
+import { useRefreshOn } from "../hooks/refresh";
 import { formSubmit, bindValue } from "./options";
 import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
@@ -61,7 +62,7 @@ export function Conversations({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [next, setNext] = useState<number | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  const [revision, refresh] = useRefreshOn("focus");
   const generation = useRef(0);
   const load = async (offset: number, run = generation.current) => {
     setLoading(true);
@@ -97,19 +98,13 @@ export function Conversations({
       clearTimeout(timer);
       generation.current++;
     };
-  }, [query, purpose, account, version, current, refresh]);
+  }, [query, purpose, account, version, current, revision]);
   useEffect(() => {
-    const stop = observeResult(
+    return observeResult(
       api<{ items: Provider[] }>("/providers"),
       (r) => setProviders(r.items),
       () => {},
     );
-    const focus = () => setRefresh((v) => v + 1);
-    window.addEventListener("focus", focus);
-    return () => {
-      stop();
-      window.removeEventListener("focus", focus);
-    };
   }, []);
   const zone = data!.preferences.timezone || "Asia/Shanghai";
   const day = items.length ? today(zone) : "";
@@ -158,7 +153,7 @@ export function Conversations({
           </select>
         </div>
       </details>
-      <ErrorMessage message={error} retry={() => setRefresh((v) => v + 1)} />
+      <ErrorMessage message={error} retry={refresh} />
       <nav
         className="conversation-list"
         aria-label="历史对话"
@@ -235,7 +230,7 @@ export function Conversations({
                 .then(() => {
                   onRename(editing.id, title);
                   setEditing(undefined);
-                  setRefresh((v) => v + 1);
+                  refresh();
                 })
                 .catch((e) => setError(e.message))
                 .finally(() => setSaving(false));

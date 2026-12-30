@@ -1,3 +1,4 @@
+import { watchRefresh } from "./observe";
 export type Provider = {
   id: string;
   revision: string;
@@ -29,12 +30,10 @@ export function watchProviders(
   generation: { current: number },
 ) {
   refresh();
-  window.addEventListener(providerEvent, refresh);
-  window.addEventListener("focus", refresh);
+  const stop = watchRefresh(refresh, [providerEvent, "focus"]);
   return () => {
     generation.current++;
-    window.removeEventListener(providerEvent, refresh);
-    window.removeEventListener("focus", refresh);
+    stop();
   };
 }
 

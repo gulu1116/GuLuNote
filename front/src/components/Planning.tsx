@@ -1,3 +1,4 @@
+import { watchRefresh } from "../lib/observe";
 import { formSubmit } from "./options";
 import { primaryButton, textButton } from "./buttons";
 import { preventComposingEnter } from "../lib/keyboard";
@@ -203,12 +204,10 @@ export function Planning({
     const tick = () => {
       if (!document.hidden && !drag.current) refresh();
     };
-    const timer = setInterval(tick, 60000);
-    document.addEventListener("visibilitychange", tick);
+    const stop = watchRefresh(tick, ["visibilitychange"], 60000);
     return () => {
       clearTimeout(edge.current);
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
+      stop();
     };
   }, []);
   async function go(day: string, grid?: HTMLElement) {

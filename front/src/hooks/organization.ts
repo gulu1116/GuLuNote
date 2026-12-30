@@ -1,3 +1,4 @@
+import { useRefreshOn } from "./refresh";
 import { notesById } from "../lib/domain";
 import { indexById } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
@@ -61,16 +62,11 @@ export function useOrganizationBatches(batchKey: string, submitting: boolean) {
   const [history, setHistory] = useState<BatchHistory>();
   const [groups, setGroups] = useState<Batch[]>([]);
   const [error, setError] = useState("");
-  const [attempt, retry] = useState(0);
-  const refresh = () => retry((n) => n + 1);
+  const [attempt, refresh] = useRefreshOn("gulunote:organization");
   const ids = useMemo(
     () => new Set(batchKey.split(",").filter(Boolean)),
     [batchKey],
   );
-  useEffect(() => {
-    window.addEventListener("gulunote:organization", refresh);
-    return () => window.removeEventListener("gulunote:organization", refresh);
-  }, []);
   useEffect(() => {
     if (submitting) return;
     let active = true;

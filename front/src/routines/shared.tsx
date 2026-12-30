@@ -1,3 +1,4 @@
+import { watchRefresh } from "../lib/observe";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, libraryScope, write } from "../data/session";
 import "./routines.css";
@@ -45,16 +46,10 @@ export function useRoutine<T extends Clock>(
     const visible = () => {
       if (!document.hidden) void reload();
     };
-    const timer = window.setInterval(visible, interval);
-    window.addEventListener("online", visible);
-    window.addEventListener("focus", visible);
-    document.addEventListener("visibilitychange", visible);
+    const stop = watchRefresh(visible, ["online", "focus", "visibilitychange"], interval);
     return () => {
       ++version.current;
-      clearInterval(timer);
-      window.removeEventListener("online", visible);
-      window.removeEventListener("focus", visible);
-      document.removeEventListener("visibilitychange", visible);
+      stop();
     };
   }, [reload, interval]);
   async function submit(fields: object, suffix = "") {

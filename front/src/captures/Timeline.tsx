@@ -1,3 +1,4 @@
+import { useRefreshOn } from "../hooks/refresh";
 import { menuItem, primaryButton, textButton } from "../components/buttons";
 import { bindValue, checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
@@ -50,7 +51,7 @@ function useTimeline({
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [version, refresh] = useState(0);
+  const [version] = useRefreshOn("gulunote:captures");
   const pending = useRef(0);
   const enabled = flags().capture_enabled;
   async function load(before?: string) {
@@ -116,11 +117,6 @@ function useTimeline({
     current,
     disconnected,
   ]);
-  useEffect(() => {
-    const reload = () => refresh((x) => x + 1);
-    window.addEventListener("gulunote:captures", reload);
-    return () => window.removeEventListener("gulunote:captures", reload);
-  }, []);
   return {
     page,
     load,

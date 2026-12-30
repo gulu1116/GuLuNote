@@ -5,7 +5,7 @@ import {
 } from "../components/buttons";
 import { checkbox, selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
-import { observeResult } from "../lib/observe";
+import { observeResult, watchRefresh } from "../lib/observe";
 import { discard } from "../lib/confirm";
 import "../styles/settings.css";
 import { featureValues } from "../data/features";
@@ -130,8 +130,7 @@ function SettingsPanel({ tab }: { tab: string }) {
       setHistory(settingsHistory(key));
     };
     refresh();
-    window.addEventListener("storage", refresh);
-    return () => window.removeEventListener("storage", refresh);
+    return watchRefresh(refresh, ["storage"]);
   }, [key]);
   const [usage, setUsage] = useState<{
     attachment_bytes: number;

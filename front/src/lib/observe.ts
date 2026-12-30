@@ -1,3 +1,27 @@
+export type RefreshEvent =
+  | "online"
+  | "focus"
+  | "visibilitychange"
+  | "storage"
+  | `gulunote:${string}`;
+
+function target(event: RefreshEvent): EventTarget {
+  return event === "visibilitychange" ? document : window;
+}
+
+export function watchRefresh(
+  refresh: () => void,
+  events: readonly RefreshEvent[],
+  interval?: number,
+) {
+  const timer = interval === undefined ? undefined : setInterval(refresh, interval);
+  for (const name of events) target(name).addEventListener(name, refresh);
+  return () => {
+    if (timer !== undefined) clearInterval(timer);
+    for (const name of events) target(name).removeEventListener(name, refresh);
+  };
+}
+
 // For a single request owned by a React effect. Cleanup drops late results,
 // including failures thrown while interpreting a successful response.
 export function observeResult<T>(

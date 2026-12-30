@@ -1,3 +1,4 @@
+import { watchRefresh } from "../lib/observe";
 import { menuItem, textButton } from "./buttons";
 import { AnchoredMenu, CardIcon, Icon } from "./Primitives";
 import { ask } from "../lib/confirm";
@@ -290,12 +291,10 @@ export function Actions({
       );
     };
     tick();
-    window.addEventListener("focus", focus);
-    document.addEventListener("visibilitychange", focus);
+    const stop = watchRefresh(focus, ["focus", "visibilitychange"]);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("focus", focus);
-      document.removeEventListener("visibilitychange", focus);
+      stop();
     };
   }, [compact]);
   const fetchPage = (group?: Group, cursor?: string) =>

@@ -5,7 +5,7 @@ import {
   matchNotes,
   requireCollection,
 } from "../data/collections";
-import { observeResult } from "../lib/observe";
+import { observeResult, watchRefresh } from "../lib/observe";
 import { isEnter } from "../lib/keyboard";
 import { useMediaState } from "../hooks/media";
 import { useLatest } from "../hooks/latest";
@@ -299,12 +299,10 @@ export function Assistant() {
     };
     void load();
     // 本页发起的请求已有进度轮询，切回后先读取一次，结束时再取最终结果。
-    const timer = waiting && !pending ? setInterval(load, 1500) : undefined;
-    window.addEventListener("focus", load);
+    const stop = watchRefresh(load, ["focus"], waiting && !pending ? 1500 : undefined);
     return () => {
       active = false;
-      clearInterval(timer);
-      window.removeEventListener("focus", load);
+      stop();
     };
   }, [access, busy, notesKey, waiting, sessionId, pending]);
   useEffect(() => {

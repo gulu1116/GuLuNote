@@ -1,3 +1,4 @@
+import { watchRefresh } from "../lib/observe";
 import { secondaryButton } from "./buttons";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -35,8 +36,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
   useEffect(() => {
     const update = () => void load().catch((e) => setError(e.message));
     update();
-    window.addEventListener("gulunote:organization", update);
-    return () => window.removeEventListener("gulunote:organization", update);
+    return watchRefresh(update, ["gulunote:organization"]);
   }, [noteId]);
   return (
     <section className="organization-history">

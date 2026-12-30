@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "./buttons";
-import { observeResult } from "../lib/observe";
+import { observeResult, watchRefresh } from "../lib/observe";
 import { editGrant, sameScope, type EditGrant } from "../data/operations";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -362,8 +362,7 @@ export function ReminderPanel() {
       }
     };
     read();
-    window.addEventListener("storage", read);
-    return () => window.removeEventListener("storage", read);
+    return watchRefresh(read, ["storage"]);
   }, [key]);
   const enabled = !!capabilities()?.reminders_enabled && !accessDenied;
   useEffect(() => {

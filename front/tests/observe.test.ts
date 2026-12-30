@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiRunning } from "../src/lib/providers";
-import { observeAfter, observeResult, pollStatus } from "../src/lib/observe";
+import { observeAfter, observeResult, pollStatus, watchRefresh } from "../src/lib/observe";
 
 it.each(["resolve", "reject"] as const)(
   "ignores a previous request which completes with %s after remount",
@@ -122,6 +122,46 @@ describe("status polling", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("uses document visibility, window events and the exact refresh interval until cleanup", () => {
+    const tab = new EventTarget();
+    const page = new EventTarget();
+    vi.stubGlobal("window", tab);
+    vi.stubGlobal("document", page);
+    try {
+      const refresh = vi.fn();
+      const fire = () => {
+        tab.dispatchEvent(new Event("online"));
+        tab.dispatchEvent(new Event("focus"));
+        tab.dispatchEvent(new Event("gulunote:captures"));
+        page.dispatchEvent(new Event("visibilitychange"));
+      };
+      const stop = watchRefresh(
+        refresh,
+        ["online", "focus", "gulunote:captures", "visibilitychange"],
+        5000,
+      );
+      vi.advanceTimersByTime(4999);
+      tab.dispatchEvent(new Event("visibilitychange"));
+      page.dispatchEvent(new Event("focus"));
+      expect(refresh).not.toHaveBeenCalled();
+      fire();
+      expect(refresh).toHaveBeenCalledTimes(4);
+      vi.advanceTimersByTime(1);
+      expect(refresh).toHaveBeenCalledTimes(5);
+      stop();
+      const close = watchRefresh(refresh, ["focus"]);
+      fire();
+      expect(refresh).toHaveBeenCalledTimes(6);
+      close();
+      fire();
+      vi.advanceTimersByTime(10000);
+      expect(refresh).toHaveBeenCalledTimes(6);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([0, 150, 170, 800])("cancels delayed reads before and after %i ms", async (delay) => {
