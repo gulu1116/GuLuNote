@@ -9,6 +9,7 @@ import { Icon, Modal } from "../components/Primitives";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import { libraryScope } from "../data/session";
+import { scopeKey } from "../data/operations";
 import { isNetworkError } from "../lib/network-errors";
 import { copyText } from "../lib/clipboard";
 import {
@@ -34,11 +35,11 @@ const defaults = {
   confirmTrash: false,
   hotkey: "J",
 };
-export const preferences = (): typeof defaults => {
+export const preferences = (scope = libraryScope()): typeof defaults => {
   try {
     return {
       ...defaults,
-      ...JSON.parse(localStorage.getItem("captures." + libraryScope()) || "{}"),
+      ...JSON.parse(localStorage.getItem("captures." + scope) || "{}"),
     };
   } catch {
     return defaults;
@@ -86,16 +87,31 @@ export function useCaptureSync() {
   }, [key, notify]);
 }
 
-export function Composer({
+type ComposerProps = { sourceId?: string; modal?: boolean };
+
+export function Composer(props: ComposerProps) {
+  const context = useLibrary();
+  const owner = context.data?.taskScope;
+  const scope = owner ? scopeKey(owner) : libraryScope();
+  const slot = scope + "." + (props.sourceId || "quick");
+  // Text, files and late completions belong to one draft, even on same-route Back.
+  return (
+    <CaptureDraft key={slot} {...props} context={context} scope={scope} slot={slot} />
+  );
+}
+
+function CaptureDraft({
   sourceId,
   modal = false,
-}: {
-  sourceId?: string;
-  modal?: boolean;
+  context: { data, disconnected },
+  scope,
+  slot: key,
+}: ComposerProps & {
+  context: ReturnType<typeof useLibrary>;
+  scope: string;
+  slot: string;
 }) {
-  const { data, disconnected } = useLibrary();
   const zone = data?.preferences.timezone;
-  const key = libraryScope() + "." + (sourceId || "quick");
   const field = useRef<HTMLTextAreaElement>(null);
   const [input, setInput] = useState<Input>({
     markdown: "",
@@ -103,7 +119,7 @@ export function Composer({
     source: sourceId,
   });
   const [ready, setReady] = useState(false);
-  const [prefs, setPrefs] = useState(preferences);
+  const [prefs, setPrefs] = useState(() => preferences(scope));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [rows, setRows] = useState<Pending[]>([]);
@@ -175,6 +191,7 @@ export function Composer({
     setBusy(true);
     try {
       if (!zone) throw Error("缺少库时区，输入已保留");
+      if (scope !== libraryScope()) throw Error("请先连接笔记库");
       const row = freeze(input, zone, alone || !flags().period_enabled);
       await finishDraft(key, input, row);
       setInput({ markdown: "", files: [], source: sourceId });
@@ -190,7 +207,7 @@ export function Composer({
     }
   }
   function prefer(next: typeof defaults) {
-    localStorage.setItem("captures." + libraryScope(), JSON.stringify(next));
+    localStorage.setItem("captures." + scope, JSON.stringify(next));
     setPrefs(next);
   }
   function insert() {

@@ -109,12 +109,41 @@ try:
         page.set_viewport_size({"width": 390, "height": 844})
         page.reload()
         expect(preview).to_contain_text("离线草稿必须保留")
+        # A quick window can revisit different sources without leaving the route.
+        # Exercise actual same-document Back and Forward entries with separate drafts.
+        page.goto("http://127.0.0.1:8000/captures?quick=1&source=" + nid)
+        box = page.locator(".capture-compose")
+        field = box.get_by_role("textbox", name="速记内容")
+        expect(field).to_be_enabled()
+        page.evaluate("""() => {
+            const current = location.href, state = history.state;
+            history.replaceState({ ...state, key: "quick" }, "", "/captures?quick=1");
+            history.pushState({ ...state, idx: state.idx + 1 }, "", current);
+        }""")
+        field.fill("来自原笔记的草稿")
+        box.get_by_label("添加附件").set_input_files(
+            dict(name="仅属于原笔记.txt", mimeType="text/plain", buffer=b"original")
+        )
+        attachment = box.get_by_role("button", name="仅属于原笔记.txt ×")
+        expect(attachment).to_be_visible()
+        page.go_back()
+        expect(field).to_be_enabled()
+        expect(field).to_have_value("")
+        expect(attachment).to_have_count(0)
+        field.fill("无来源的速记")
+        page.go_forward()
+        expect(field).to_have_value("来自原笔记的草稿")
+        expect(attachment).to_be_visible()
+        page.go_back()
+        expect(field).to_have_value("无来源的速记")
+        expect(attachment).to_have_count(0)
         assert not errors, errors
         result = {
             "pdf_real_render": "passed",
             "desktop_real_save": "passed",
             "offline_reload_reconnect": "passed",
             "mobile_viewport": "passed",
+            "capture_history_draft_isolation": "passed",
             "real_phone": "not_verified",
             "browser": browser.version,
             "console_errors": errors,
