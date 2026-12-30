@@ -254,7 +254,7 @@ def deleted(tx, ids):
         require(nid not in busy, "ASSET_IN_USE", "Check pending original cleanup")
         require(nid not in blocked, "ASSET_IN_USE",
                 "Resolve unknown references, pending drafts or exports before permanent deletion")
-    tx.conn.execute(delete(links).where(links.c.source_id.in_(ids)))
+    tx.conn.execute(delete(links).where(links.c.library_id == tx.lid, links.c.source_id.in_(ids)))
     if ready:
         tx.conn.execute(update(assets).where(assets.c.id.in_(ready)).values(state="delete_pending"))
         tx.conn.execute(delete(refs).where(refs.c.asset_id.in_(ready), refs.c.ref_kind != "export"))

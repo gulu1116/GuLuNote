@@ -44,3 +44,33 @@ def test_manual_snapshot_compares_only_the_latest_in_this_library(client, db, lo
     assert client.get(path + "/versions/" + visible["id"]).json()["data"]["markdown"] == "B"
     with db.engine.connect() as conn:
         assert conn.execute(select(versions).where(versions.c.id == foreign["id"])).mappings().one() == foreign
+
+
+@pytest.mark.parametrize("kind", ["version", "tag", "link"])
+def test_permanent_delete_leaves_unowned_rows_intact(client, db, kind):
+    from app.modules.assets.schema import links
+    from app.modules.catalog.schema import note_tags
+    from app.worker.main import run_once
+
+    note = post(client, "/notes", title="原文", markdown="A").json()["data"]
+    nid, lid, foreign = note["id"], note["library_id"], uid()
+    if kind == "version":
+        table = versions
+        owned, other = _version(nid, lid, "正文"), _version(nid, foreign, "其他")
+    elif kind == "tag":
+        table = note_tags
+        owned, other = [dict(note_id=nid, tag_id=uid(), library_id=key) for key in (lid, foreign)]
+    else:
+        table = links
+        owned, other = [dict(source_id=nid, target_id=uid(), library_id=key) for key in (lid, foreign)]
+    with db.engine.begin() as conn:
+        conn.execute(table.insert(), [owned, other])
+    preview = post(client, "/deletion-previews", target_type="note", target_id=nid).json()["data"]
+    operation = dict(operation_id=uid(), preview_token=preview["preview_token"])
+    result = post(client, "/deletions", **operation)
+    assert result.status_code == 200
+    assert post(client, "/deletions", **operation).headers["x-operation-replayed"] == "true"
+    assert run_once(db)
+    assert client.get("/api/v1/notes/" + nid).status_code == 410
+    with db.engine.connect() as conn:
+        assert conn.execute(select(table)).mappings().all() == [other]

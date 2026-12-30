@@ -210,7 +210,7 @@ def cleanup(db, job):
                 tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id.in_(ids)))
             _clear_todos(tx, ids)
             for table in (versions, note_tags):
-                tx.conn.execute(delete(table).where(table.c.note_id.in_(ids)))
+                tx.conn.execute(delete(table).where(table.c.library_id == tx.lid, table.c.note_id.in_(ids)))
             tx.conn.execute(delete(notes).where(notes.c.id.in_(ids)))
             tx.conn.execute(tombstones.insert(), [
                 dict(library_id=tx.lid, epoch=tx.epoch, entity_type="note", entity_id=nid,
