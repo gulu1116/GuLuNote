@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { menuItem, primaryButton, textButton } from "./buttons";
 import { folderRoute, sectionRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
@@ -595,8 +596,7 @@ export function FolderTree({
         className="form-input tree-search"
         aria-label="筛选目录和笔记"
         placeholder="筛选目录和笔记"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        {...bindValue(query, setQuery)}
       />
       <button
         className={`tree-row ${dropTarget === "root" ? "drop-target" : ""} ${selectedFolderId === "root" && !currentNoteId ? "active" : ""}`}

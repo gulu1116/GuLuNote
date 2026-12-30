@@ -4,7 +4,7 @@ import {
   secondaryButton,
   textButton,
 } from "./buttons";
-import { checkbox, selectOption } from "./options";
+import { bindValue, checkbox, selectOption } from "./options";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { waitForJob } from "../data/jobs";
@@ -664,8 +664,7 @@ function APIModel({
               className="form-input"
               placeholder="输入模型名称"
               disabled={disabled || loading}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
+              {...bindValue(value, setValue)}
             />
           )}
         </label>

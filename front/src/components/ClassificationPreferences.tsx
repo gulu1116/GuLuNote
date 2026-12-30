@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { secondaryButton, textButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { confirmDanger } from "../lib/confirm";
@@ -128,8 +129,7 @@ export function ClassificationPreferences() {
         <select
           className="form-input"
           aria-label="优先建议的目录"
-          value={folder}
-          onChange={(e) => setFolder(e.target.value)}
+          {...bindValue(folder, setFolder)}
         >
           <option value="">选择具体文件夹</option>
           {folderOptions(data!.folders, targets)}

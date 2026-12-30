@@ -1,4 +1,4 @@
-import { entryOption, selectOption } from "./options";
+import { bindValue, entryOption, selectOption } from "./options";
 import { openBranch } from "../data/listing";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
@@ -53,8 +53,7 @@ export function FolderSelect({
         data-transient
         aria-label="查找目标文件夹"
         placeholder="查找目标文件夹"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        {...bindValue(query, setQuery)}
       />
       <div className="folder-options" role="group" aria-label="目标目录">
         <button

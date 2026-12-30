@@ -1,4 +1,14 @@
-import type { ReactNode, SelectHTMLAttributes } from "react";
+import type { ChangeEvent, ReactNode, SelectHTMLAttributes } from "react";
+
+type ValueField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+// Plain string bindings only. Fields with validation or custom event handling stay explicit.
+export function bindValue(value: string, change: (next: string) => void) {
+  return {
+    value,
+    onChange: (e: ChangeEvent<ValueField>) => change(e.target.value),
+  };
+}
 
 export function selectOption(value: string | number, label: ReactNode) {
   return (

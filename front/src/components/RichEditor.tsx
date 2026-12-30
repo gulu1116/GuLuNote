@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { primaryButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
 import type { ChainedCommands } from "@tiptap/core";
@@ -45,8 +46,7 @@ function RawBlock({ node, updateAttributes }: NodeViewProps) {
           <textarea
             className="form-input rich-raw-input"
             aria-label="特殊内容源码"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
+            {...bindValue(source, setSource)}
           />
           {primaryButton("应用修改", () => {
             updateAttributes({ source });
@@ -373,8 +373,7 @@ export function RichEditor(props: {
                 className="form-input"
                 autoFocus
                 aria-label="链接地址"
-                value={link}
-                onChange={(e) => setLink(e.target.value)}
+                {...bindValue(link, setLink)}
                 placeholder="https:// 或 note:…"
               />
             </label>

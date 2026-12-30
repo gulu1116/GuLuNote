@@ -1,5 +1,5 @@
 import { textButton } from "../components/buttons";
-import { selectOption } from "../components/options";
+import { bindValue, selectOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -897,8 +897,7 @@ export default function Reports() {
               type="date"
               min="1000-01-01"
               max={now}
-              value={from}
-              onChange={(e) => changeFrom(e.target.value)}
+              {...bindValue(from, changeFrom)}
             />
           </label>
           <label>
@@ -908,8 +907,7 @@ export default function Reports() {
               type="date"
               min={from}
               max={now}
-              value={until}
-              onChange={(e) => changeUntil(e.target.value)}
+              {...bindValue(until, changeUntil)}
             />
           </label>
           <button

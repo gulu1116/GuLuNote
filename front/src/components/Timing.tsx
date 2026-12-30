@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "./buttons";
-import { fixedSelect } from "./options";
+import { bindValue, fixedSelect } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { ReminderEditor, previewReminders } from "./Reminders";
 import { useState } from "react";
@@ -113,11 +113,7 @@ function Boundary({
         </button>
       )}
       {options.length > 1 && (
-        <select
-          aria-label={label + "时区偏移"}
-          value={value}
-          onChange={(e) => change(e.target.value)}
-        >
+        <select aria-label={label + "时区偏移"} {...bindValue(value, change)}>
           {options.map((v) => (
             <option key={v} value={v}>
               UTC{v.slice(16)}

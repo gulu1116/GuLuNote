@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "../components/buttons";
-import { checkbox } from "../components/options";
+import { bindValue, checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
@@ -61,8 +61,7 @@ function Selection({
             type="search"
             aria-label="筛选已选笔记"
             placeholder="搜索笔记标题"
-            value={search}
-            onChange={(e) => filter(e.target.value)}
+            {...bindValue(search, filter)}
           />
           <button
             className="text-button"

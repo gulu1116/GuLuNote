@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "../components/buttons";
-import { checkbox, toggleOption } from "../components/options";
+import { bindValue, checkbox, toggleOption } from "../components/options";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
@@ -378,7 +378,7 @@ function ConversionDialog({
           )}
           <label>
             标题
-            <input value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input {...bindValue(title, setTitle)} />
           </label>
           {title.length > 512 && (
             <small>标题最多 512 字，请缩短标题，全文仍保留</small>
@@ -407,11 +407,7 @@ function ConversionDialog({
               </label>
               <label>
                 截止日期
-                <input
-                  type="date"
-                  value={end}
-                  onChange={(e) => setEnd(e.target.value)}
-                />
+                <input type="date" {...bindValue(end, setEnd)} />
               </label>
               <small>
                 {!start && !end && !plan ? "未安排 · " : ""}本次不提醒
@@ -443,10 +439,7 @@ function ConversionDialog({
               </label>
               <label>
                 目录
-                <select
-                  value={folder}
-                  onChange={(e) => setFolder(e.target.value)}
-                >
+                <select {...bindValue(folder, setFolder)}>
                   <option value="">分区根目录</option>
                   {folderOptions(
                     folders,
@@ -456,10 +449,7 @@ function ConversionDialog({
               </label>
               <label>
                 笔记类型
-                <select
-                  value={noteType}
-                  onChange={(e) => setType(e.target.value)}
-                >
+                <select {...bindValue(noteType, setType)}>
                   <option value="">无</option>
                   {["Log", "Ask", "Exp", "How", "Idea", "Ref"].map((t) => (
                     <option key={t}>{t}</option>

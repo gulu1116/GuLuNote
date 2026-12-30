@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { groupBy, withoutExisting } from "../lib/group-by";
@@ -129,8 +130,7 @@ export function Conversations({
         <input
           aria-label="查找对话"
           placeholder="搜索对话名称"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          {...bindValue(query, setQuery)}
         />
       </label>
       <details className="conversation-filter-panel">
@@ -140,11 +140,7 @@ export function Conversations({
             " · " + [purpose, account].filter(Boolean).length}
         </summary>
         <div className="conversation-filters">
-          <select
-            aria-label="对话用途筛选"
-            value={purpose}
-            onChange={(e) => setPurpose(e.target.value)}
-          >
+          <select aria-label="对话用途筛选" {...bindValue(purpose, setPurpose)}>
             <option value="">所有用途</option>
             {Object.entries(conversationPurposes).map(([key, label]) => (
               <option value={key} key={key}>
@@ -152,11 +148,7 @@ export function Conversations({
               </option>
             ))}
           </select>
-          <select
-            aria-label="对话账号筛选"
-            value={account}
-            onChange={(e) => setAccount(e.target.value)}
-          >
+          <select aria-label="对话账号筛选" {...bindValue(account, setAccount)}>
             <option value="">所有账号</option>
             {providers.map((p) => (
               <option value={p.id} key={p.id}>

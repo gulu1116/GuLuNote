@@ -3,7 +3,7 @@ import {
   secondaryButton,
   textButton,
 } from "../components/buttons";
-import { checkbox, titleOption } from "../components/options";
+import { bindValue, checkbox, titleOption } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Primitives";
 import { Link } from "react-router-dom";
@@ -261,8 +261,7 @@ export default function Handoff() {
             type="search"
             aria-label="查找来源笔记"
             placeholder="搜索笔记标题 · 最近 30 条"
-            value={query}
-            onChange={(e) => search(e.target.value)}
+            {...bindValue(query, search)}
           />
           {searching ? (
             <p className="oc-muted" role="status">

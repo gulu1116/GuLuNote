@@ -1,5 +1,5 @@
 import { textButton } from "./buttons";
-import { fixedSelect } from "./options";
+import { bindValue, fixedSelect } from "./options";
 import { previewText } from "../lib/domain";
 import { useEffect, useState } from "react";
 import { api, recoveryScope } from "../data/session";
@@ -131,8 +131,7 @@ export function MaterialPicker({
           aria-label="搜索问答资料"
           placeholder="搜索标题、正文或说明"
           maxLength={120}
-          value={term}
-          onChange={(e) => setTerm(e.target.value)}
+          {...bindValue(term, setTerm)}
         />
         {fixedSelect(
           { all: "全部", note: "笔记", task: "任务", project: "项目" },

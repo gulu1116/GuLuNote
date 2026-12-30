@@ -3,7 +3,7 @@ import {
   primaryButton,
   secondaryButton,
 } from "../components/buttons";
-import { selectOption } from "../components/options";
+import { bindValue, selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
 import { receiptPath, validCounter } from "../data/operations";
 import { CaptureTrash } from "../captures";
@@ -139,8 +139,7 @@ export function Trash() {
           type="search"
           aria-label="搜索回收站"
           placeholder="搜索回收站"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          {...bindValue(query, setQuery)}
         />
       </div>
       {retention.value > 0 && (
@@ -307,8 +306,7 @@ function RestoreDialog({
         className="form-input"
         disabled={busy}
         aria-label="恢复位置"
-        value={destination}
-        onChange={(e) => setDestination(e.target.value)}
+        {...bindValue(destination, setDestination)}
       >
         <option value="">原位置</option>
         {rootOptions().map((r) => selectOption(r.id, sectionNames[r.code]))}
@@ -320,8 +318,7 @@ function RestoreDialog({
           disabled={busy}
           placeholder="遇到同名目录时输入新名称"
           maxLength={255}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
+          {...bindValue(name, setName)}
         />
       )}
       {primaryButton(

@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { selectOption } from "../components/options";
+import { bindValue, selectOption } from "../components/options";
 import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -287,8 +287,7 @@ export function WritingPanel({
                   aria-label="草稿名称"
                   maxLength={128}
                   placeholder="草稿名称"
-                  value={name}
-                  onChange={(e) => title(e.target.value)}
+                  {...bindValue(name, title)}
                 />
               )}
               <textarea

@@ -1,5 +1,11 @@
 import { primaryButton } from "./buttons";
-import { checkbox, toggleOption, entryOption, selectOption } from "./options";
+import {
+  bindValue,
+  checkbox,
+  toggleOption,
+  entryOption,
+  selectOption,
+} from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
@@ -121,16 +127,11 @@ export function NoteBatch({
             className="form-input"
             maxLength={128}
             placeholder="标签名称"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
+            {...bindValue(target, setTarget)}
           />
         )}
         {(action === "remove" || action === "move") && (
-          <select
-            className="form-input"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-          >
+          <select className="form-input" {...bindValue(target, setTarget)}>
             <option value="">请选择</option>
             {action === "move"
               ? folderOptions(data!.folders)

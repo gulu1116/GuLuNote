@@ -1,5 +1,5 @@
 import { primaryButton } from "./buttons";
-import { fixedSelect } from "./options";
+import { bindValue, fixedSelect } from "./options";
 import { useLazyRef } from "../hooks/latest";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -392,8 +392,7 @@ export function NoteTasks({
             data-transient
             aria-label="搜索事项"
             placeholder="搜索已加载事项"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            {...bindValue(query, setQuery)}
           />
           {fixedSelect(
             {

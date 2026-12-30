@@ -1,5 +1,5 @@
 import { primaryButton, textButton } from "../components/buttons";
-import { fixedSelect, titleOption } from "../components/options";
+import { bindValue, fixedSelect, titleOption } from "../components/options";
 import { discard } from "../lib/confirm";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -143,8 +143,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                   {kind === "parent" && !pick && (
                     <input
                       required
-                      value={title}
-                      onChange={(e) => rename(e.target.value)}
+                      {...bindValue(title, rename)}
                       placeholder="子任务名称"
                     />
                   )}
@@ -157,8 +156,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
             {blocked && t.status !== "Done" && (
               <input
                 placeholder="仍要完成？请说明原因"
-                value={reason}
-                onChange={(e) => explain(e.target.value)}
+                {...bindValue(reason, explain)}
               />
             )}
             {primaryButton(t.status === "Done" ? "重开任务" : "完成任务", () =>

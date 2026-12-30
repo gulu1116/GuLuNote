@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { fixedSelect, titleOption } from "../components/options";
+import { bindValue, fixedSelect, titleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -290,8 +290,7 @@ export default function Templates() {
               type="search"
               aria-label="搜索模板"
               placeholder="搜索模板名称或类型"
-              value={term}
-              onChange={(e) => search(e.target.value)}
+              {...bindValue(term, search)}
             />
           </div>
           {!templates.length && (
@@ -472,12 +471,7 @@ export default function Templates() {
                 <div className="pj-row">
                   <label>
                     基准日
-                    <input
-                      type="date"
-                      required
-                      value={start}
-                      onChange={(e) => base(e.target.value)}
-                    />
+                    <input type="date" required {...bindValue(start, base)} />
                   </label>
                   {t.kind === "project" && (
                     <label>
@@ -485,8 +479,7 @@ export default function Templates() {
                       <input
                         type="date"
                         min={start}
-                        value={end}
-                        onChange={(e) => deadline(e.target.value)}
+                        {...bindValue(end, deadline)}
                       />
                     </label>
                   )}

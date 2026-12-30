@@ -1,5 +1,10 @@
 import { textButton } from "../components/buttons";
-import { fixedSelect, checkbox, entryOption } from "../components/options";
+import {
+  bindValue,
+  fixedSelect,
+  checkbox,
+  entryOption,
+} from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
@@ -484,8 +489,7 @@ export function Planner() {
             <select
               aria-label="切换清单"
               className={`secondary ${shortcuts.includes(view) ? "" : "chosen"}`}
-              value={shortcuts.includes(view) ? "" : view}
-              onChange={(e) => changeView(e.target.value)}
+              {...bindValue(shortcuts.includes(view) ? "" : view, changeView)}
             >
               <option disabled value="">
                 更多清单
@@ -625,8 +629,7 @@ export function Planner() {
                   aria-label="新任务安排日期"
                   disabled={busy}
                   required
-                  value={plannedDate}
-                  onChange={(e) => setQuickDate(e.target.value)}
+                  {...bindValue(plannedDate, setQuickDate)}
                 />
               )}
               <button

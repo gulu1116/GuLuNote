@@ -1,3 +1,4 @@
+import { bindValue } from "../components/options";
 import { menuItem, secondaryButton, textButton } from "../components/buttons";
 import { noteFolderRoute } from "../lib/routes";
 import { isEnter } from "../lib/keyboard";
@@ -1328,8 +1329,7 @@ function NoteEditor({
               <textarea
                 rows={12}
                 aria-label="核对并编辑合并正文"
-                value={mergeText}
-                onChange={(e) => setMergeText(e.target.value)}
+                {...bindValue(mergeText, setMergeText)}
               />
             )}
             {sameScope && (

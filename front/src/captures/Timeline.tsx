@@ -1,5 +1,5 @@
 import { menuItem, primaryButton, textButton } from "../components/buttons";
-import { checkbox } from "../components/options";
+import { bindValue, checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
 import { groupBy } from "../lib/group-by";
@@ -778,8 +778,7 @@ export function CapturePage() {
                 autoFocus
                 aria-label="搜索速记"
                 placeholder="搜索速记"
-                value={q}
-                onChange={(e) => query(e.target.value)}
+                {...bindValue(q, query)}
               />
               <label>
                 {checkbox(unprocessed, filter)}

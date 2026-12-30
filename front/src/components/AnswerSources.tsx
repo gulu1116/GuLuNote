@@ -1,4 +1,4 @@
-import { selectOption } from "./options";
+import { bindValue, selectOption } from "./options";
 import { useState } from "react";
 import type { Answer, Evidence } from "../data/types";
 import { globalCoverage, materialNames } from "../lib/question-materials";
@@ -62,15 +62,13 @@ function SourceList({ answer, global, onSelect }: Props) {
             className="form-input"
             aria-label="搜索来源"
             placeholder="搜索标题或路径"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            {...bindValue(query, setQuery)}
           />
           {kinds.length > 1 && (
             <select
               className="form-input"
               aria-label="来源类型"
-              value={kind}
-              onChange={(e) => setKind(e.target.value)}
+              {...bindValue(kind, setKind)}
             >
               <option value="">全部类型</option>
               {kinds.map((k) => selectOption(k, materialNames[k]))}

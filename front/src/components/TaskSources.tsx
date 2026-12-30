@@ -1,6 +1,6 @@
 import { textButton } from "./buttons";
 import { findNote } from "../lib/domain";
-import { fixedSelect, entryOption } from "./options";
+import { bindValue, fixedSelect, entryOption } from "./options";
 import { idSet } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
@@ -156,15 +156,13 @@ export function TaskSources({
           className="form-input"
           aria-label="查找笔记"
           placeholder="搜索标题"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          {...bindValue(query, setQuery)}
         />
         <div className="field-pair">
           <select
             className="form-input"
             aria-label="分区"
-            value={section}
-            onChange={(e) => setSection(e.target.value)}
+            {...bindValue(section, setSection)}
           >
             <option value="">全部分区</option>
             {Object.entries(sectionNames).map(entryOption)}

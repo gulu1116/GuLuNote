@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { menuItem } from "./buttons";
 import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
@@ -219,8 +220,7 @@ export function RenameNote({
           autoFocus
           maxLength={512}
           required
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          {...bindValue(title, setTitle)}
         />
         <ErrorMessage message={error} />
         <button className="primary" disabled={busy || !title.trim()}>

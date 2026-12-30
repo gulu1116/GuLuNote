@@ -1,5 +1,5 @@
 import { primaryButton } from "../components/buttons";
-import { entryOption, titleOption } from "../components/options";
+import { bindValue, entryOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal, Empty } from "../components/Primitives";
@@ -106,7 +106,7 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
             </label>
             <label>
               交付方式
-              <select value={kind} onChange={(e) => choose(e.target.value)}>
+              <select {...bindValue(kind, choose)}>
                 {Object.entries(formats).map(entryOption)}
               </select>
             </label>
@@ -230,8 +230,7 @@ export function Files({ data }: { data: Snapshot }) {
           type="search"
           aria-label="筛选文件"
           placeholder="搜索附件名称"
-          value={q}
-          onChange={(e) => set(e.target.value)}
+          {...bindValue(q, set)}
         />
         <button
           className="secondary"

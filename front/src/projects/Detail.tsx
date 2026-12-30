@@ -4,7 +4,7 @@ import {
   secondaryButton,
   textButton,
 } from "../components/buttons";
-import { checkbox } from "../components/options";
+import { bindValue, checkbox } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -506,11 +506,7 @@ export function Detail({
             >
               <summary>关联已有{labels[kind]}</summary>
               <div className="pj-row">
-                <select
-                  value={target}
-                  onChange={(e) => pick(e.target.value)}
-                  aria-label="关联已有"
-                >
+                <select {...bindValue(target, pick)} aria-label="关联已有">
                   <option value="">选已有{labels[kind]}</option>
                   {available.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -581,11 +577,7 @@ export function Detail({
       ) : (
         <>
           {(data.size > 8 || query) && (
-            <input
-              placeholder="搜索关联内容"
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
+            <input placeholder="搜索关联内容" {...bindValue(query, search)} />
           )}
           {!selected.length && (
             <p className="pj-empty">

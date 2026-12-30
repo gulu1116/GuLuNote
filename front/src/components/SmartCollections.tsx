@@ -1,6 +1,6 @@
 import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { observeResult } from "../lib/observe";
-import { fixedSelect, entryOption } from "./options";
+import { bindValue, fixedSelect, entryOption } from "./options";
 import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
 import { confirmDanger } from "../lib/confirm";
@@ -222,8 +222,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
             <textarea
               className="form-input"
               aria-label="合集条件描述"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              {...bindValue(query, setQuery)}
               placeholder="最近两周工作区中有未完成待办的笔记"
             />
             <WorkflowRunner

@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { useEffect, useId, useState } from "react";
@@ -239,8 +240,7 @@ export function AnalysisActions({
                 <input
                   className="form-input"
                   maxLength={512}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  {...bindValue(title, setTitle)}
                 />
               </label>
               <label>
@@ -248,8 +248,7 @@ export function AnalysisActions({
                 <textarea
                   className="form-input"
                   rows={7}
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
+                  {...bindValue(body, setBody)}
                 />
               </label>
               <details>

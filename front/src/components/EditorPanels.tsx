@@ -4,7 +4,7 @@ import {
   secondaryButton,
   textButton,
 } from "./buttons";
-import { checkbox } from "./options";
+import { bindValue, checkbox } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { authorization } from "../data/operations";
@@ -463,11 +463,7 @@ export function References({
     <Modal side title="内部引用与反向引用" onClose={onClose}>
       <label>
         引用笔记
-        <select
-          className="form-input"
-          value={id}
-          onChange={(e) => setId(e.target.value)}
-        >
+        <select className="form-input" {...bindValue(id, setId)}>
           <option value="">请选择笔记</option>
           {data!.notes
             .filter((n) => n.id !== note.id)

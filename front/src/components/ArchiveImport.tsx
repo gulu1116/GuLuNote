@@ -1,4 +1,4 @@
-import { fixedSelect } from "./options";
+import { bindValue, fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { useLibrary } from "../data/context";
@@ -84,8 +84,7 @@ export function ArchiveImport({
                 <select
                   className="form-input"
                   disabled={busy}
-                  value={projectMode}
-                  onChange={(e) => setMode(e.target.value)}
+                  {...bindValue(projectMode, setMode)}
                 >
                   <option value="notes">仅导入笔记</option>
                   <option value="copy">

@@ -1,3 +1,4 @@
+import { bindValue } from "./options";
 import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -277,8 +278,7 @@ export function OrganizationReview({
               className="form-input"
               placeholder="搜索笔记标题"
               aria-label="搜索整理结果"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              {...bindValue(search, setSearch)}
             />
             {textButton(
               allChecked ? "取消选择当前建议" : "选择当前可用建议",

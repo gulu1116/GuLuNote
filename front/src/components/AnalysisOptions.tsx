@@ -1,5 +1,5 @@
 import { secondaryButton, textButton } from "./buttons";
-import { checkbox, toggleOption } from "./options";
+import { bindValue, checkbox, toggleOption } from "./options";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { rootOptions } from "../data/listing";
@@ -213,8 +213,7 @@ export function AnalysisOptions({
             <input
               className="form-input"
               aria-label="新目录路径"
-              value={segments}
-              onChange={(e) => setSegments(e.target.value)}
+              {...bindValue(segments, setSegments)}
               maxLength={765}
             />
           </label>

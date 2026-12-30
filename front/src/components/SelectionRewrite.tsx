@@ -1,5 +1,5 @@
 import { primaryButton, secondaryButton } from "./buttons";
-import { checkbox } from "./options";
+import { bindValue, checkbox } from "./options";
 import { codePointLength } from "../lib/unicode";
 import { useSubmission } from "../hooks/submission";
 import { copyText } from "../lib/clipboard";
@@ -50,8 +50,7 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
         <textarea
           className="form-input rewrite-draft"
           aria-label="选段建议稿"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          {...bindValue(draft, setDraft)}
         />
       </label>
       <p>{job.result_json?.answer}</p>

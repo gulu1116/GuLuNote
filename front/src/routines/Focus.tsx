@@ -1,5 +1,5 @@
 import { primaryButton, secondaryButton } from "../components/buttons";
-import { checkbox } from "../components/options";
+import { bindValue, checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, libraryScope } from "../data/session";
@@ -525,8 +525,7 @@ export default function Focus() {
               aria-label="查看日期"
               type="date"
               max={today}
-              value={day || today}
-              onChange={(e) => setDay(e.target.value)}
+              {...bindValue(day || today, setDay)}
             />
           </header>
           {!details.items.length && <small>当天暂无已结束的专注记录。</small>}

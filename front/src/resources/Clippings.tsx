@@ -1,6 +1,11 @@
 import { textButton } from "../components/buttons";
 import { findById } from "../lib/group-by";
-import { fixedSelect, selectOption, titleOption } from "../components/options";
+import {
+  bindValue,
+  fixedSelect,
+  selectOption,
+  titleOption,
+} from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icon, Modal, Empty } from "../components/Primitives";
@@ -412,8 +417,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
             <select
               aria-label="阅读状态"
               title="未读包含待读和在读"
-              value={filter}
-              onChange={(e) => set(e.target.value)}
+              {...bindValue(filter, set)}
             >
               {["未读", "待读", "在读", "已读", "已归档", "全部"].map((x) => (
                 <option key={x}>{x}</option>
@@ -425,8 +429,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
               aria-label="搜索剪藏"
               placeholder="搜索剪藏"
               title="搜索标题、作者、标签或网址"
-              value={q}
-              onChange={(e) => search(e.target.value)}
+              {...bindValue(q, search)}
             />
             <button
               className="text-button"
@@ -440,11 +443,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
           </div>
           {advanced && (
             <div className="resource-filters" id="clip-filters">
-              <select
-                aria-label="载体"
-                value={type}
-                onChange={(e) => choose(e.target.value)}
-              >
+              <select aria-label="载体" {...bindValue(type, choose)}>
                 <option value="">全部载体</option>
                 {media
                   .filter((m) => clips.some((x) => x.media === m))

@@ -1,4 +1,4 @@
-import { checkbox, toggleOption } from "./options";
+import { bindValue, checkbox, toggleOption } from "./options";
 import { useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Section } from "../data/types";
@@ -107,8 +107,7 @@ export function ScopePicker({
         className="form-input"
         aria-label="查找问答资料"
         placeholder="按笔记名称或完整路径查找"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        {...bindValue(query, setQuery)}
       />
       <div className="action-row scope-modes">
         <button
