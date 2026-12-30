@@ -326,6 +326,26 @@ def test_task_summary_counts_beyond_cutoff_and_breaks_ties_by_id(client, db):
         assert [r["source_id"] for r in page["sources"]] == selected[:80]
 
 
+def test_named_project_matches_across_task_fields_after_whole_string_normalization(client):
+    args = dict(setup(client), question="轨道X、数据块、CaféLab 项目进度总结")
+    for title in ("轨道X", "数据块", "CaféLab"):
+        send(client, "create", title=title)
+    expected = set()
+    for title, description in [
+        ("轨道", "x" + "z" * 512),
+        ("数据", "　块"),
+        ("cafe", "\u0301lab"),
+        ("临时", "ASCII CAFÉLAB"),
+    ]:
+        item = post(client, "/tasks", title=title, description=description).json()["data"]
+        expected.add(item["id"])
+    post(client, "/tasks", title="轨道", description=" x")
+    post(client, "/tasks", title="未关联", description="旁支")
+    _, preview = review(client, scope=GLOBAL, **args)
+    assert preview["context"]["tasks_available"] == len(expected)
+    assert {e["source_id"] for e in preview["sources"] if e["source_kind"] == "task"} == expected
+
+
 def test_named_project_ranking_keeps_family_count_and_evidence_order(client, db):
     from app.core.types import uid
     from app.modules.projects.schema import projects

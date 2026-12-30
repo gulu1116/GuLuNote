@@ -131,7 +131,10 @@ def collect(tx, cmd, note_query, terms):
                     continue
                 linked = t["linked"]
                 if owners and not linked:
-                    text = retrieval.norm(t["title"] + t["description"])
+                    title, body = t["title"], t["description"]
+                    # An ASCII suffix cannot form a new combining sequence or close a Han gap.
+                    text = (retrieval.norm(title) + body.casefold() if body.isascii()
+                            else retrieval.norm(title + body))
                     if not any(name in text for name in names):
                         continue
                 score = retrieval.rank(t, terms, t["description"])
