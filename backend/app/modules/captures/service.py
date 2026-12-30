@@ -13,7 +13,7 @@ from app.infrastructure.edit import check
 from app.infrastructure.schema import events
 from app.modules.assets.jobs import enqueue_assets
 from app.modules.assets.schema import assets, refs, uploads
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.document_parser import Markdown
 from app.modules.writing.progress import record
 

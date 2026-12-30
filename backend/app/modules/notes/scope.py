@@ -5,7 +5,7 @@ from app.core.errors import require
 from app.modules.catalog.queries import blocked_folders, descendants, folder
 from app.modules.catalog.schema import folders
 from .schema import notes
-from .service import require_notes
+from .read import require_notes
 
 _FIELDS = {
     "all": {"kind"},

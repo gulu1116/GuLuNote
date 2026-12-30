@@ -16,7 +16,7 @@ from app.modules.ai.history import grouped_citations, readable
 from app.modules.ai.schema import requests, citations
 from app.modules.captures import inline, conversion
 from app.modules.notes.document_parser import TEMPLATES, checkboxes
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.catalog.queries import blocked_folders
 from app.modules.projects import relations

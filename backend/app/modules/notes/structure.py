@@ -10,7 +10,7 @@ from app.infrastructure.schema import events
 from app.http import response
 from app.modules.properties import NOTE_FIELDS
 from .commands import Metadata
-from . import editing, lifecycle, service
+from . import editing, lifecycle, read
 
 
 class Undo(Expected):
@@ -108,7 +108,7 @@ def register(app, write):
     def listing(id: str, request: Request):
         with db.read_library(snapshot=True) as (conn, library):
             tx = SignedSnapshot(db, conn, library)
-            row, _ = editing.describe(tx, service.get(conn, tx.lid, id, body=False))
+            row, _ = editing.describe(tx, read.get(conn, tx.lid, id, body=False))
             return response(request, dict(items=[item for item, _ in history(tx, row)],
                                          revision=row["revision"], library_epoch=tx.epoch,
                                          tree_revision=row["tree_revision"], library_id=tx.lid))

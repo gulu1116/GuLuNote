@@ -13,7 +13,7 @@ from app.http import response, write_command
 from app.modules import features
 from app.modules.catalog.queries import blocked_folders, folder
 from app.modules.catalog.schema import folders, closure
-from app.modules.notes import service as notes
+from app.modules.notes import service as notes, read as note_read
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects import service as projects
 from app.modules.projects.commands import ProjectChange
@@ -90,10 +90,10 @@ def apply(tx, cmd):
             return notes.create(
                 tx, NoteDraft(title=title, markdown=cmd.body, folder_id=cmd.folder_id)
             )
-        row = notes.get(tx.conn, tx.lid, cmd.note_id)
+        row = note_read.get(tx.conn, tx.lid, cmd.note_id)
         check(
             cmd.model_copy(update={"edit_token": cmd.note_token}),
-            note_proof(tx, notes.public(row)),
+            note_proof(tx, note_read.public(row)),
             cmd.note_revision,
         )
         text = (

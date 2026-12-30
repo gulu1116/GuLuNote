@@ -6,7 +6,7 @@ from app.infrastructure import lan_scope
 from app.infrastructure.pagination import query_page
 from app.infrastructure.schema import events, heads, readable_epoch
 from app.http import response
-from app.modules.notes.service import checked_revisions
+from app.modules.notes.read import checked_revisions
 from app.modules.tasks.read import find
 from app.modules.tasks.schema import tasks as task_rows
 

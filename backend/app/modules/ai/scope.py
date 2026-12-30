@@ -15,7 +15,7 @@ from app.infrastructure.schema import id_key, jobs
 from app.infrastructure.uow import internal, access
 from app.modules import features
 from app.modules.catalog.queries import paths_for
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.proofs import note_proofs
 from app.worker.jobs import fenced
 from .commands import Analysis, BatchSelection, Question

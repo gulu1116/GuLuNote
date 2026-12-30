@@ -11,7 +11,7 @@ from app.modules.assets.references import write_links
 from app.modules.catalog.queries import location
 from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
-from . import service, tag_changes
+from . import service, read, tag_changes
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
 from .proofs import edit_view, note_signer
@@ -21,7 +21,7 @@ from .schema import notes
 def describe(tx, note):
     """Reuse this view for a new revision only while its tag links stay unchanged."""
     view = edit_view(tx, note["id"])
-    return view(service.public(note)), view
+    return view(read.public(note)), view
 
 
 def _with_event(tx, row):
@@ -30,7 +30,7 @@ def _with_event(tx, row):
 
 
 def detail(tx, nid):
-    row, _ = describe(tx, service.get(tx.conn, tx.lid, nid))
+    row, _ = describe(tx, read.get(tx.conn, tx.lid, nid))
     return _with_event(tx, row)
 
 
@@ -128,9 +128,9 @@ def amend(tx, original, values, add, remove, *, batch_id=None, undo_of=None):
 def recovery(db, tx, note, cmd, confirm=False):
     nid = note["id"]
     sign = edit_view(tx, nid) if confirm else note_signer(tx, [nid])
-    current = sign(service.public(note))
+    current = sign(read.public(note))
     check(cmd, current, cmd.current_revision)
-    version = service.version_rows(tx.conn, tx.lid, nid, cmd.version_id).mappings().first()
+    version = read.version_rows(tx.conn, tx.lid, nid, cmd.version_id).mappings().first()
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
     previous_ids = linked_assets(note["markdown"])
@@ -169,6 +169,6 @@ def recovery(db, tx, note, cmd, confirm=False):
     index(tx, restored)
     event_id = tx.event("note", nid, "restore", note["revision"], restored["revision"],
                         delta={"version_id": version["id"], "snapshot_id": snapshot})
-    row = service.public(restored)
+    row = read.public(restored)
     result = dict(id=nid, revision=row["revision"], snapshot_id=snapshot, event_id=event_id)
     return {**result, **sign(row, event_id)}

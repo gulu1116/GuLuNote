@@ -8,7 +8,7 @@ from app.core.errors import Problem, require
 from app.core.types import iso
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import id_key, jobs, readable_epoch
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 

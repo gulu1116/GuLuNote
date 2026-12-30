@@ -4,7 +4,7 @@ from sqlalchemy import delete, select
 from app.core.errors import require
 from app.core.types import Command, Input, uid
 from app.modules.ai.schema import collections
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.projects.schema import areas, projects
 from .schema import clips, favorite_groups as groups, favorite_members as members, saved_views
 from .service import created, current

@@ -7,10 +7,10 @@ import re
 import posixpath
 import os
 from sqlalchemy import select, update, delete
-from app.core.types import uid, now
+from app.core.types import uid, now, iso
 from app.core.errors import require
 from app.infrastructure.schema import alembic_version, id_key
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog.schema import closure
 from app.modules.catalog.queries import paths_for, folder
@@ -81,7 +81,7 @@ def create_export(tx, cmd, db=None):
         ).mappings()
     ]
     for a in aa:
-        a["created_at"] = notes.iso(a["created_at"])
+        a["created_at"] = iso(a["created_at"])
     add_refs(tx, "export", tid, (a["id"] for a in aa))
     jid = enqueue(tx, "export", {"transfer_id": tid}, "export:" + cmd.operation_id)
     tx.conn.execute(

@@ -8,7 +8,7 @@ import re
 from sqlalchemy import delete, select, update
 from app.core.errors import require
 from app.core.types import digest, uid
-from app.modules.notes import service as notes
+from app.modules.notes import service as notes, read as note_read
 from app.modules.notes.commands import NoteDraft
 from app.modules.notes.document_parser import heading_at, matching_links, parser, replace_ranges
 from app.modules.notes.schema import notes as nt
@@ -72,7 +72,7 @@ def day_notes(lid, condition, *columns):
     query = select(p.c.day_key, p.c.block_id, nt.c.id, nt.c.revision, *columns).select_from(p).where(
         p.c.library_id == lid, p.c.kind == "day", condition
     )
-    return notes.with_folder_status(query, lid, active_for=p.c.note_id)
+    return note_read.with_folder_status(query, lid, active_for=p.c.note_id)
 
 
 def day_header(conn, lid, condition):
@@ -179,7 +179,7 @@ def open_day(tx, day):
     bound = binding(tx.conn, tx.lid, day)
     if not bound:
         return _create_day(tx, day)["note_id"]
-    notes.require_notes(tx.conn, tx.lid, bound["note_id"])
+    note_read.require_notes(tx.conn, tx.lid, bound["note_id"])
     return bound["note_id"]
 
 
@@ -195,7 +195,7 @@ def edit_day(tx, day, *, create=True, replace=False):
     if not bound and not create:
         return None
     bound = bound or _create_day(tx, day)
-    return bound, notes.get(tx.conn, tx.lid, bound["note_id"])
+    return bound, note_read.get(tx.conn, tx.lid, bound["note_id"])
 
 
 def create_binding(tx, kind, day, block, *, title, markdown):
@@ -220,7 +220,7 @@ def remove_link(tx, info, *, broken_only=False):
         require(info["projection_state"] != "attached", "REVISION_CONFLICT", "Entry is still valid")
     else:
         require(info["projection_state"] == "attached", "CHECK_SOURCE", "Check the original entry")
-        note = notes.get(tx.conn, tx.lid, info["note_id"])
+        note = note_read.get(tx.conn, tx.lid, info["note_id"])
         lines = note["markdown"].splitlines(keepends=True)
         anchor = marker(info["block_id"])
         for i, line in enumerate(lines):

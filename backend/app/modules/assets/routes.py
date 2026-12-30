@@ -15,7 +15,7 @@ from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require, Problem
 from app.http import response, write_command
 from app.infrastructure.uow import internal
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from . import service
 from .queries import public_assets
 from .schema import uploads, assets

@@ -513,7 +513,7 @@ def test_draft_release_recovers_missing_current_and_version_links(client, db):
     from app.core.types import content_hash
     from app.infrastructure.uow import locked_tx
     from app.modules.assets.schema import refs
-    from app.modules.notes import service
+    from app.modules.notes import service, read as note_read
     from app.modules.notes.schema import notes
 
     nid = post(client, "/notes", title="originals").json()["data"]["id"]
@@ -521,7 +521,7 @@ def test_draft_release_recovers_missing_current_and_version_links(client, db):
     first, second, other = (upload(client, nid) for _ in range(3))
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
-        note = service.get(conn, tx.lid, nid)
+        note = note_read.get(conn, tx.lid, nid)
         note["markdown"] = f"[file](asset:{second})"
         note["content_hash"] = content_hash(note["title"], note["markdown"])
         service.snapshot_version(tx, note, uid(), "manual")

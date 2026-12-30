@@ -11,7 +11,7 @@ from app.modules.notes.proofs import note_proof, note_signer
 from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
 from .commands import Metadata, NoteDraft
-from . import service, editing, lifecycle
+from . import service, read, editing, lifecycle
 from .schema import notes
 from app.modules.catalog.queries import blocked_descendants, descendants, tag_names
 from app.modules.catalog.schema import folders, closure
@@ -95,7 +95,7 @@ def register(app):
         return write_command(request, cmd, lambda tx: tag_changes.apply(tx, id, cmd))
 
     def write_note(request, cmd, id, action, *, body=True):
-        return write_command(request, cmd, action, read_guard=lambda tx: service.get(tx.conn, tx.lid, id, body=body))
+        return write_command(request, cmd, action, read_guard=lambda tx: read.get(tx.conn, tx.lid, id, body=body))
 
     from . import structure
     structure.register(app, write_note)
@@ -133,7 +133,7 @@ def register(app):
         with db.read_library(snapshot=True) as (c, library):
             lid = library["id"]
             q = select(
-                *service.HEADER_COLUMNS,
+                *read.HEADER_COLUMNS,
                 func.substring(notes.c.markdown, 1, 320).label("excerpt"), folders.c.section_id,
             ).join(folders, folders.c.id == notes.c.folder_id).where(
                 notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
@@ -187,7 +187,7 @@ def register(app):
             )
             if count:
                 result["total"] = c.scalar(q.with_only_columns(func.count(notes.c.id)))
-            rows = [service.public(r, False) for r in result["items"]]
+            rows = [read.public(r, False) for r in result["items"]]
             names = tag_names(c, (r["id"] for r in rows), link_library=lid, by_name=False)
             for row in rows:
                 row["tags"] = names[row["id"]]
@@ -201,7 +201,7 @@ def register(app):
     @app.put("/api/v1/notes/{id}/archive")
     def archive(id: str, cmd: Flag, request: Request):
         def action(tx, note):
-            row = service.public(note)
+            row = read.public(note)
             check(cmd, note_proof(tx, row), cmd.expected_revision)
             return lifecycle.archive(tx, row, cmd.value)
 
@@ -306,7 +306,7 @@ def register(app):
     def save(id: str, cmd: Save, request: Request):
         def action(tx, note):
             sign = note_signer(tx, [note["id"]])
-            original = sign(service.public(note))
+            original = sign(read.public(note))
             check(cmd, original, cmd.base_revision)
             require(cmd.base_content_hash == original["content_hash"], "REVISION_CONFLICT",
                     "Export your input and compare the original content")
@@ -315,14 +315,14 @@ def register(app):
                 save_kind=cmd.save_kind, edited_at=cmd.edited_at, user_edit=True,
             )
             # Receipts echo the URL key, while tag links use the ID returned by MySQL.
-            return {**receipt, "note_id": id, **sign(service.public(updated))}
+            return {**receipt, "note_id": id, **sign(read.public(updated))}
 
         return write_note(request, cmd, id, action)
 
     def read_versions(nid, vid=None):
         with db.read_library(snapshot=True) as (c, lib):
-            service.require_notes(c, lib["id"], nid)
-            rows = service.version_rows(c, lib["id"], nid, vid)
+            read.require_notes(c, lib["id"], nid)
+            rows = read.version_rows(c, lib["id"], nid, vid)
             return response_rows(rows, utc=("created_at",), library_epoch=lib["epoch"])
 
     @app.get("/api/v1/notes/{id}/versions")
@@ -358,7 +358,7 @@ def register(app):
 
     def flag(request, id, cmd, kind, field):
         def action(tx, note):
-            row = service.public(note)
+            row = read.public(note)
             sign = note_signer(tx, [note["id"]])
             original = sign(row)
             check(cmd, original, cmd.expected_revision)

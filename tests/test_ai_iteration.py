@@ -150,7 +150,7 @@ def test_directory_candidates_are_ranked_across_large_tree(client, db):
     from app.infrastructure.uow import internal
     from app.modules.catalog.service import create
     from app.modules.ai.analysis_context import directory_context
-    from app.modules.notes.service import get
+    from app.modules.notes.read import get
 
     note, fields = setup_analysis(client, "MySQL 连接池排查")
     root = next(r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"] if r["code"] == "work")

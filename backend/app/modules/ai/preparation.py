@@ -8,7 +8,7 @@ from app.core.types import now, digest, iso
 from app.infrastructure.schema import id_key
 from app.core.errors import require, Problem
 from app.modules import features
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.tasks import dates
 from app.modules.catalog.queries import paths_for
 from .collections import member_ids

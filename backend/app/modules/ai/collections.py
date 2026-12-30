@@ -10,7 +10,7 @@ from app.core.types import Command, Counter, Input, now
 from app.modules.catalog.schema import folders, sections, tags, note_tags, closure
 from app.modules.catalog.queries import folder
 from app.modules.notes.schema import notes
-from app.modules.notes.service import active_headers
+from app.modules.notes.read import active_headers
 from app.modules.tasks.schema import tasks, task_links
 
 

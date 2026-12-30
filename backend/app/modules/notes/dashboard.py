@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 from app.modules.catalog.queries import tag_names
 from app.modules.catalog.schema import folders, closure, sections
 from .schema import notes
-from . import service
+from . import read
 
 
 def home(conn, query, library, tree):
@@ -21,7 +21,7 @@ def home(conn, query, library, tree):
             totals["inbox"] += count
 
     def six(statement, stamp):
-        return [service.public(row, False) for row in conn.execute(statement.order_by(
+        return [read.public(row, False) for row in conn.execute(statement.order_by(
             stamp.desc(), notes.c.id.desc()).limit(6)).mappings()]
 
     recent = six(query, func.coalesce(notes.c.content_updated_at, notes.c.updated_at))

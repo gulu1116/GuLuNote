@@ -10,7 +10,7 @@ from app.core.errors import require
 from app.core.types import iso, now
 from app.infrastructure.uow import SignedSnapshot
 from app.modules.assets.schema import assets, refs
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.document_parser import checkboxes
 from app.modules.notes.proofs import note_proofs
 from . import access, diary

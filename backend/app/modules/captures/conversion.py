@@ -23,7 +23,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original
 from app.modules.catalog import queries as catalog
 from app.modules.catalog.schema import folders, tags
-from app.modules.notes import editing, impact, lifecycle, service as notes
+from app.modules.notes import editing, impact, lifecycle, service as notes, read as note_read
 from app.modules.notes.document_parser import TEMPLATES, linked_assets
 from app.modules.notes.commands import NoteDraft
 from app.modules.properties import NoteType
@@ -80,7 +80,7 @@ def source(tx, kind, sid):
         access.permit(tx, "capture")
         return queries.source(tx, sid)
     access.permit(tx, "inline_todos")
-    row = notes.get(tx.conn, tx.lid, sid)
+    row = note_read.get(tx.conn, tx.lid, sid)
     require(not row["archived_at"] and not TEMPLATES.intersection(
         inline.path_of(tx.conn, tx.lid, row["folder_id"]).split("/")),
         "NOT_FOUND", "Source unavailable", 404)
@@ -161,7 +161,7 @@ def preview(db, tx, cmd):
     elif cmd.target_type == "task":
         require(not fields.folder_id and not fields.note_type and not fields.tag_ids,
                 "INVALID_INPUT", "Check task fields", 422)
-        dependencies["linked"] = notes.checked_revisions(tx.conn, tx.lid, fields.note_ids)
+        dependencies["linked"] = note_read.checked_revisions(tx.conn, tx.lid, fields.note_ids)
     else:
         require(not fields.note_ids and not fields.start_at and not fields.end_at
                 and not fields.plan_start and fields.plan_kind == "none", "INVALID_INPUT",
@@ -224,7 +224,7 @@ def target_hash(tx, kind, tid):
         v.c.source_type == "note", v.c.source_id == tid, v.c.undone_at.is_(None)).order_by(v.c.id)))
     scope = impact.Scope.note(tid, row["revision"])
     signature, _ = impact.evaluate(tx, [scope])[tid]
-    return digest([note_proof(tx, notes.public(row))["state_hash"],
+    return digest([note_proof(tx, note_read.public(row))["state_hash"],
                    signature, linked, derived])
 
 

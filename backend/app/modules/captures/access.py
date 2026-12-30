@@ -4,7 +4,7 @@ from itertools import batched
 from sqlalchemy import select
 from app.core.errors import require
 from app.modules import features
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.tasks.read import find
 from .schema import capture_entries, captures, conversions
 

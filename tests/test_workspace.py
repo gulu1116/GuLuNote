@@ -284,14 +284,14 @@ def test_old_jobs_and_permissions(client, db):
 
 def test_history_requires_the_reviewed_set(client, db):
     from app.infrastructure.uow import internal
-    from app.modules.notes import service, history_limit
+    from app.modules.notes import service, read as note_read, history_limit
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
 
     nid = post(client, "/notes", title="candidate").json()["data"]["id"]
 
     def snapshot(tx):
-        n = service.get(tx.conn, tx.lid, nid)
+        n = note_read.get(tx.conn, tx.lid, nid)
         return service.snapshot_version(tx, n, uid(), "manual")
 
     ids = [internal(db, client.epoch, snapshot) for _ in range(3)]
@@ -347,12 +347,12 @@ def test_lan_batch_rejected(client, db):
 def test_history_review_preserves_limit_and_rechecks_batches(client, db):
     from app.infrastructure.schema import settings
     from app.infrastructure.uow import internal
-    from app.modules.notes import service
+    from app.modules.notes import service, read as note_read
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
 
     def snapshot(tx, nid, kind="manual"):
-        return service.snapshot_version(tx, service.get(tx.conn, tx.lid, nid), uid(), kind)
+        return service.snapshot_version(tx, note_read.get(tx.conn, tx.lid, nid), uid(), kind)
 
     def remaining():
         with db.engine.connect() as conn:
@@ -401,7 +401,7 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
     from app.core.errors import Problem
     from app.infrastructure.schema import heads, changes, events, receipts, settings
     from app.infrastructure.uow import internal
-    from app.modules.notes import service
+    from app.modules.notes import service, read as note_read
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
 
@@ -417,7 +417,7 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
     nid = post(client, "/notes", title="default").json()["data"]["id"]
     for _ in range(21):
         internal(db, client.epoch, lambda tx: service.snapshot_version(
-            tx, service.get(tx.conn, tx.lid, nid), uid(), "manual"))
+            tx, note_read.get(tx.conn, tx.lid, nid), uid(), "manual"))
     before = snapshot()
     for changeset in ({"version_limit": 20}, {"version_limit": 2, "timezone": "UTC"}):
         cmd = preview(client, changeset)
@@ -448,14 +448,14 @@ def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
     from app.core.types import content_hash
     from app.infrastructure.uow import locked_tx
     from app.modules.assets.schema import refs
-    from app.modules.notes import history_limit, service
+    from app.modules.notes import history_limit, service, read as note_read
     from app.modules.notes.schema import versions
 
     nid = post(client, "/notes", title="history").json()["data"]["id"]
     aid = upload(client, nid)
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
-        note = service.get(conn, tx.lid, nid)
+        note = note_read.get(conn, tx.lid, nid)
         note["markdown"] = f"![原件](asset:{aid})"
         note["content_hash"] = content_hash(note["title"], note["markdown"])
         ids = sorted(service.snapshot_version(tx, note, uid(), "manual") for _ in range(4))

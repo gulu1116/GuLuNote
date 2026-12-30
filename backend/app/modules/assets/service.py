@@ -10,7 +10,7 @@ from app.core.errors import Problem, require
 from app.core.types import uid, now, uuid_v4
 from app.modules.ai.withdrawal import invalidate
 from app.modules import features
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.infrastructure.edit import check_token
 from app.modules.notes.document_parser import locations
 from app.modules.notes.proofs import note_proof

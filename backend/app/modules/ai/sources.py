@@ -5,7 +5,7 @@ from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import id_key
 from app.modules.notes.scope import scope_query, validate_scope
-from app.modules.notes.service import get_many
+from app.modules.notes.read import get_many
 from app.modules.assets.queries import linked_note_asset
 from app.modules.assets.schema import assets, refs
 from app.modules.tasks.read import CURRENT_TASK

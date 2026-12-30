@@ -5,7 +5,7 @@ from sqlalchemy import delete, exists, literal, select, update
 from app.core.errors import require
 from app.core.types import name_parts, now, uid
 from app.infrastructure.schema import id_key
-from app.modules.notes import service as note_service
+from app.modules.notes import service as note_service, read as note_read
 from app.modules.notes.commands import NoteDraft
 from app.modules.tasks import graph, service as task_service
 from app.modules.tasks.commands import TaskDraft
@@ -21,7 +21,7 @@ from .schema import areas, projects, project_links as links, values
 
 def require_target(tx, kind, id, *, with_owner=False):
     if kind == "note":
-        note_service.require_notes(tx.conn, tx.lid, id)
+        note_read.require_notes(tx.conn, tx.lid, id)
     elif kind == "card":
         row = card(tx, id, cards.c.kind)
         require(row["kind"] == "project", "NOT_FOUND", "Not a project card", 404)

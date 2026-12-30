@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, literal, select, update
 from app.core.types import Command, digest
 from app.core.errors import require
 from app.http import response, write_command
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.previews import issue, matches
 from app.modules.notes.proofs import note_proof
 from app.infrastructure.edit import check

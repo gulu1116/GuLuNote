@@ -2,7 +2,7 @@ import shlex
 import re
 from sqlalchemy import select, or_, func, case, and_
 from app.core.errors import require
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.scope import scope_query
 from app.modules.catalog.queries import folder, paths_for, tag_names

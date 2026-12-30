@@ -5,14 +5,14 @@ from heapq import nsmallest
 from sqlalchemy import select
 from fastapi import Request
 from app.http import response
-from app.modules.notes import service
+from app.modules.notes import read as note_read
 from app.modules.notes.schema import notes
 from app.modules.catalog.queries import paths_for, require_folder
 from . import retrieval
 
 
 def related(conn, lid, id, include_archived=False):
-    current = service.get(conn, lid, id)
+    current = note_read.get(conn, lid, id)
     words = retrieval.terms(current["title"])
     # A small explicit vocabulary comes from the current content when the title is generic.
     words += retrieval.terms(current["markdown"][:4000])[:40]
@@ -52,7 +52,7 @@ def related(conn, lid, id, include_archived=False):
         row, duplicate, score, _ = match
         return not duplicate, -score, row["id"]
 
-    with conn.execute(service.with_folder_status(query, lid).execution_options(yield_per=32)) as rows:
+    with conn.execute(note_read.with_folder_status(query, lid).execution_options(yield_per=32)) as rows:
         best = nsmallest(8, matches(rows.mappings()), key=order)
     paths = paths_for(conn, lid, (row["folder"] for row, *_ in best))
     for n, duplicate, _, common in best:

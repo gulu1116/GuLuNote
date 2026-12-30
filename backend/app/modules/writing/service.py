@@ -10,7 +10,7 @@ from app.core.errors import require
 from app.core.types import Counter, Expected, now, uid
 from app.infrastructure.edit import check
 from app.modules import features
-from app.modules.notes import service as notes
+from app.modules.notes import service as notes, read as note_read
 from app.modules.notes.document_parser import Markdown, linked_assets
 from app.modules.notes.proofs import note_proof
 from .progress import achieve, latest, word_count as word_count
@@ -40,13 +40,13 @@ def require_enabled(conn, lib):
 
 def get_note(tx, nid, cmd):
     require_enabled(tx.conn, tx.library)
-    return notes.get(tx.conn, tx.lid, nid, body=cmd.action not in ("add", "edit", "delete"))
+    return note_read.get(tx.conn, tx.lid, nid, body=cmd.action not in ("add", "edit", "delete"))
 
 
 def read(conn, lib, nid):
     require_enabled(conn, lib)
     lid = lib["id"]
-    notes.require_notes(conn, lid, nid)
+    note_read.require_notes(conn, lid, nid)
     goal = latest(conn, lid, nid)
     rows = conn.execute(
         select(drafts)
@@ -58,7 +58,7 @@ def read(conn, lib, nid):
 
 def submit(tx, n, cmd):
     nid = n["id"]
-    proof = note_proof(tx, notes.public(n))
+    proof = note_proof(tx, note_read.public(n))
     check(cmd, proof, cmd.expected_revision)
     action = cmd.action
     remove = action in ("insert", "replace", "delete")

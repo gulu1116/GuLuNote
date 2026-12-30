@@ -15,7 +15,7 @@ from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets
 from app.modules.catalog.queries import path, paths_for
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.worker.jobs import enqueue, fenced, publish
 from .schema import documents
 from . import sources, retrieval

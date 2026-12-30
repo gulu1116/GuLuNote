@@ -7,7 +7,7 @@ from app.modules import features
 from app.modules.ai.schema import collections
 from app.modules.assets.schema import assets, refs
 from app.modules.notes.schema import notes
-from app.modules.notes.service import active_headers
+from app.modules.notes.read import active_headers
 from app.modules.projects.schema import projects, areas, project_links
 from app.modules.tasks.read import AVAILABLE_TASK
 from app.modules.tasks.schema import tasks

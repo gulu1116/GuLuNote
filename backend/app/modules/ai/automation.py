@@ -9,7 +9,7 @@ from .commands import ApplySelection
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.worker.jobs import enqueue_many, publish
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.catalog.queries import descendants, tag_names
 from app.modules.catalog.schema import closure
 from app.modules.tasks.dates import local

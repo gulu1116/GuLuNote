@@ -8,7 +8,7 @@ from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.runtime_gate import atomic_json
 from app.http import response, response_rows, write_command
 from app.modules.notes.schema import notes, versions
-from app.modules.notes.service import public, visible_revisions
+from app.modules.notes.read import public, visible_revisions
 from typing import Literal
 import os
 from pathlib import Path

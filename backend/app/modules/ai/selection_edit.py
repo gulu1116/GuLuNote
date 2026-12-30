@@ -5,7 +5,7 @@ from sqlalchemy import select, update
 from app.core.types import uid, now
 from app.core.errors import require
 from app.infrastructure.schema import jobs
-from app.modules.notes import service as notes
+from app.modules.notes import service as notes, read as note_read
 from . import sources
 from .schema import knowledge_cards as cards
 from .knowledge_cards import get
@@ -28,7 +28,7 @@ def apply(tx, cmd):
     require(
         payload.get("workflow") == "rewrite" and s, "INVALID_INPUT", "不是可应用的选段建议", 422
     )
-    n = notes.get(tx.conn, tx.lid, s["note_id"])
+    n = note_read.get(tx.conn, tx.lid, s["note_id"])
     require(
         str(n["revision"]) == cmd.expected_revision == str(s["source_revision"])
         and n["markdown"][s["start"] : s["end"]] == s["quote"],
@@ -90,7 +90,7 @@ def undo(tx, id, cmd):
         "此选段操作不能撤销",
         422,
     )
-    n = notes.get(tx.conn, tx.lid, row["note_id"])
+    n = note_read.get(tx.conn, tx.lid, row["note_id"])
     require(
         n["content_hash"] == p.get("after_hash") and n["revision"] == p.get("after_revision"),
         "REVISION_CONFLICT",

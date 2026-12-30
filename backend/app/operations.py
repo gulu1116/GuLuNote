@@ -20,7 +20,7 @@ def _parts(route):
 
 
 def _note(tx, id):
-    from app.modules.notes.service import require_notes
+    from app.modules.notes.read import require_notes
 
     require_notes(tx.conn, tx.lid, id)
 

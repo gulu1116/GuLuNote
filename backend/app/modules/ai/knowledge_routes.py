@@ -131,14 +131,14 @@ def register(app):
     def refresh_summary(id: str, cmd: RefreshSummary, request: Request):
         def action(tx):
             from . import knowledge_sources, sources
-            from app.modules.notes import service as notes
+            from app.modules.notes import service as notes, read as note_read
             from sqlalchemy import update
             from app.core.types import now
             from app.infrastructure.schema import jobs
 
             row = service.get(tx, id)
             require(row["kind"] == "summary", "INVALID_INPUT", "不是已保存的资料总结", 422)
-            n = notes.get(tx.conn, tx.lid, row["note_id"])
+            n = note_read.get(tx.conn, tx.lid, row["note_id"])
             require(
                 str(n["revision"]) == cmd.expected_revision,
                 "REVISION_CONFLICT",

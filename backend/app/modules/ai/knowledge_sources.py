@@ -8,7 +8,7 @@ from app.core.types import digest
 from app.infrastructure.schema import id_key
 from app.core.errors import Problem
 from app.modules.assets.schema import assets
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.catalog.queries import paths_for
 from . import global_extras, materials, retrieval, sources, task_history

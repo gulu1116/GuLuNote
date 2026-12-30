@@ -12,7 +12,7 @@ from app.infrastructure.edit import proof_factory, check
 from app.infrastructure.schema import events
 from app.modules.captures import diary
 from app.modules.captures.schema import period_bindings as bindings, captures
-from app.modules.notes import service
+from app.modules.notes import read as note_read
 from app.modules.notes.schema import notes
 from app.modules.tasks import dates
 from app.modules.tasks.schema import tasks
@@ -138,7 +138,7 @@ def _bound(db, conn, lib, kind, b, info, *, head=None):
         query = select(notes.c.id, notes.c.revision, notes.c.state, notes.c.title,
                        notes.c.markdown, previous).where(notes.c.library_id == lib["id"])
     else:
-        query = service.with_folder_status(select(notes, previous), lib["id"])
+        query = note_read.with_folder_status(select(notes, previous), lib["id"])
     query = query.where(notes.c.id == b["note_id"])
     n = conn.execute(query).mappings().one()
     info.update(note_id=n["id"], state="trashed")
@@ -174,9 +174,9 @@ def change(db, tx, cmd, kind, day):
     b = diary.binding(tx.conn, tx.lid, start, kind)
     if cmd.action in ("open", "blank"):
         if b:
-            query = service.with_folder_status(select(notes.c.id, notes.c.state), tx.lid)
+            query = note_read.with_folder_status(select(notes.c.id, notes.c.state), tx.lid)
             n = tx.conn.execute(query.where(notes.c.id == b["note_id"])).mappings().one()
-            service.require_available(n)
+            note_read.require_available(n)
             return dict(note_id=n["id"])
         block = uid()
         text = None if cmd.action == "blank" else block_text(facts(tx.conn, tx.library, start, end, flags))
@@ -194,7 +194,7 @@ def change(db, tx, cmd, kind, day):
         if cmd.action == "unbind":
             tx.conn.execute(delete(bindings).where(key))
         else:
-            service.require_available(n)
+            note_read.require_available(n)
             if cmd.action == "insert":
                 require(info["state"] == "missing", "CHECK_SOURCE", "请先核对汇总位置")
                 text = block_text(info["items"])

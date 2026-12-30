@@ -12,7 +12,7 @@ from app.modules.captures.schema import capture_entries, period_bindings
 from app.modules.catalog import queries as catalog
 from app.modules.catalog.schema import closure, folders
 from app.modules.tasks.schema import task_links, tasks
-from . import service
+from . import read
 from .schema import notes, versions
 
 
@@ -42,7 +42,7 @@ def load(tx, kind, target, *, recycling=False):
     elif directory:
         root = catalog.folder(tx.conn, tx.lid, target, folders.c.id, folders.c.revision, folders.c.is_root)
     else:
-        root = service.get(tx.conn, tx.lid, target, body=False)
+        root = read.get(tx.conn, tx.lid, target, body=False)
     if not directory:
         return Scope.note(target, root["revision"], kind)
 

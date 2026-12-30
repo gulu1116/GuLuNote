@@ -4,7 +4,7 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import uid, now
 from app.infrastructure.schema import id_key
-from app.modules.notes import editing, service as notes, tag_changes
+from app.modules.notes import editing, read as notes, tag_changes
 from app.modules.catalog.queries import location, location_lookup, paths_for, tag_links
 from app.modules.catalog.schema import note_tags
 from app.modules.catalog.service import NoteDestinations, undo_created

@@ -3,7 +3,7 @@
 from sqlalchemy import select
 
 from app.core.types import digest
-from app.modules.notes import service as notes
+from app.modules.notes import read as notes
 from app.modules.notes.document_parser import linked_assets
 from app.modules.notes.schema import versions
 from .schema import refs, uploads

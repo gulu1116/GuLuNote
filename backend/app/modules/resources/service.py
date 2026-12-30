@@ -10,7 +10,7 @@ from app.core.types import Command, Counter, Expected, digest, now, uid
 from app.infrastructure.schema import id_key
 from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets
-from app.modules.notes import service as notes
+from app.modules.notes import service as notes, read as note_read
 from app.modules.notes.document_parser import linked_assets
 from app.modules.notes.commands import NoteDraft
 from app.modules.projects.relations import CLOSED, insert_links
@@ -129,7 +129,7 @@ def source_files(tx, ids, *, checked_note=None):
         require(row and row.owner_note_id, "NOT_FOUND", "Missing file", 404)
         if row.owner_note_id != checked_note:
             # Preserve deleted/hidden owner errors before rejecting a link to another note.
-            notes.require_notes(tx.conn, tx.lid, row.owner_note_id)
+            note_read.require_notes(tx.conn, tx.lid, row.owner_note_id)
             require(checked_note is None, "NOT_FOUND", "Check source file", 404)
         yield row
 
@@ -157,7 +157,7 @@ def create_clip(tx, cmd):
         file, = source_files(tx, [cmd.asset_id])
         title, key = file.original_name, digest(["file", file.sha256])
     elif cmd.note_id:
-        note = notes.get(tx.conn, tx.lid, cmd.note_id, body=False)
+        note = note_read.get(tx.conn, tx.lid, cmd.note_id, body=False)
         title, key = note["title"], digest(["note", note["id"]])
     else:
         title = cmd.excerpt.strip()[:80]
@@ -280,7 +280,7 @@ def deliver(tx, cmd):
     content, ids = "", []
     revision = None
     if cmd.kind in ("fixed", "live"):
-        n = notes.get(tx.conn, tx.lid, cmd.note_id, body=cmd.kind == "fixed")
+        n = note_read.get(tx.conn, tx.lid, cmd.note_id, body=cmd.kind == "fixed")
         revision = n["revision"]
         require(
             str(revision) == cmd.note_revision, "REVISION_CONFLICT", "Reopen the note and confirm"
