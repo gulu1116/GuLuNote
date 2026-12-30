@@ -482,6 +482,28 @@ it("assigns separate writers even when a duplicated tab inherits sessionStorage"
   expect((await second.draftGet(note.id)).body).toBe("第二份未提交草稿");
 });
 
+it.each(["pin", "unpin"] as const)("rolls back both offline keys if %s fails between writes", async (action) => {
+  const { local, updateOfflinePin } = await import("../src/data/note-cache");
+  const db = await local;
+  const pin = { section: "inbox", folderId: "atomic" };
+  if (action === "unpin") await updateOfflinePin(pin, "pin");
+  const snapshot = () => Promise.all([db.getAllKeys("state"), db.getAll("state")]);
+  const before = await snapshot();
+  const put = IDBObjectStore.prototype.put;
+  const failure = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(
+    function (this: IDBObjectStore, value, key) {
+      if (key !== "offline_pins" || action === "unpin") throw Error("write failed");
+      return put.call(this, value, key);
+    },
+  );
+  try {
+    await expect(updateOfflinePin(pin, action)).rejects.toThrow("write failed");
+    expect(await snapshot()).toEqual(before);
+  } finally {
+    failure.mockRestore();
+  }
+});
+
 it("merges simultaneous unpins from independent windows", async () => {
   const { local } = await import("../src/data/note-cache");
   const pins = ["one", "two", "keep"].map((folderId) => ({ section: "inbox", folderId }));

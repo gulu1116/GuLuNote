@@ -55,34 +55,38 @@ export async function updateOfflinePin(
   pin: OfflinePin,
   action: "pin" | "unpin" | { claim: string; success: boolean },
 ) {
-  const tx = (await local).transaction("state", "readwrite");
-  const key = "pin_claim:" + JSON.stringify([pin.section, pin.folderId]);
-  const store = tx.store;
-  const [saved, prior] = await Promise.all([store.get("offline_pins"), store.get(key)]);
-  const pins: OfflinePin[] = saved || [];
-  const same = (p: OfflinePin) => p.section === pin.section && p.folderId === pin.folderId;
-  let claim: { id: string; pending: number } | undefined = prior;
-  const writes: Promise<unknown>[] = [tx.done];
-  let remove = action === "unpin";
-  if (action === "pin") {
-    if (!pins.some(same)) {
-      claim = { id: uid(), pending: 0 };
-      writes.push(store.put([...pins, pin], "offline_pins"));
+  return atomicWrite(await local, ["state"], async (tx) => {
+    const store = tx.objectStore("state");
+    const key = "pin_claim:" + JSON.stringify([pin.section, pin.folderId]);
+    const [saved, prior] = await Promise.all([store.get("offline_pins"), store.get(key)]);
+    const pins: OfflinePin[] = saved || [];
+    const same = (p: OfflinePin) => p.section === pin.section && p.folderId === pin.folderId;
+    let claim: { id: string; pending: number } | undefined = prior;
+    if (action === "pin") {
+      if (!pins.some(same)) {
+        claim = { id: uid(), pending: 0 };
+        await store.put([...pins, pin], "offline_pins");
+      }
+      if (claim) {
+        claim.pending++;
+        await store.put(claim, key);
+      }
+      return claim?.id;
     }
-    if (claim) {
-      claim.pending++;
-      writes.push(store.put(claim, key));
+    if (action !== "unpin") {
+      if (claim?.id !== action.claim) return;
+      if (action.success) {
+        await store.delete(key);
+        return;
+      }
+      if (--claim.pending > 0) {
+        await store.put(claim, key);
+        return;
+      }
     }
-  } else if (action !== "unpin" && claim?.id === action.claim) {
-    if (action.success) writes.push(store.delete(key));
-    else if (--claim.pending > 0) writes.push(store.put(claim, key));
-    else remove = true;
-  }
-  if (remove) {
-    writes.push(store.delete(key), store.put(pins.filter((p) => !same(p)), "offline_pins"));
-  }
-  await Promise.all(writes);
-  return action === "pin" ? claim?.id : undefined;
+    await store.delete(key);
+    await store.put(pins.filter((p) => !same(p)), "offline_pins");
+  });
 }
 
 export const cacheMatches = (
