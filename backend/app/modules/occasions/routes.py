@@ -73,10 +73,7 @@ def signed(sign, row):
 
 def original(tx, id, cmd):
     options = permit(tx.conn, tx.library)
-    old = (
-        tx.conn.execute(select(o).where(o.c.id == id, o.c.library_id == tx.lid)).mappings().first()
-    )
-    require(old, "NOT_FOUND", "Occasion unavailable", 404)
+    old = tx.require_row(o, id, "Occasion unavailable")
     check(cmd, signed(tx.sign, old), cmd.expected_revision)
     return old, options
 

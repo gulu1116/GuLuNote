@@ -7,9 +7,10 @@ from app.core.errors import require
 from app.core.types import Expected
 from app.operations import transact
 from app.http import response
+from app.infrastructure.db import library_row
 from . import configuration
 from . import codex
-from .schema import requests
+from .schema import providers, requests
 
 
 class Login(Expected):
@@ -22,7 +23,7 @@ def register(app):
     def lookup(id):
         require(app.state.management, "LOCAL_ONLY", "请在电脑本机管理 Codex 授权", 403)
         with db.read_library() as (conn, library):
-            p = configuration.find(conn, library["id"], id)
+            p = library_row(conn, library["id"], providers, id)
             require(p and p["kind"] == "codex", "NOT_FOUND", "Codex 配置不存在", 404)
             return library, dict(p)
 

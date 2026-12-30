@@ -11,6 +11,7 @@ from app.modules.catalog.queries import location
 from app.modules.catalog.schema import folders
 from app.modules.tasks.service import set_note_availability
 from app.worker.jobs import enqueue
+from app.infrastructure.db import library_row
 from .schema import notes, previews
 from . import editing, impact, service
 from .previews import issue, matches
@@ -43,9 +44,7 @@ def preview(tx, kind, target, *, recycling=False):
 
 
 def delete_confirm(tx, cmd):
-    p = tx.conn.execute(select(previews).where(
-        previews.c.id == cmd.preview_token, previews.c.library_id == tx.lid, previews.c.epoch == tx.epoch,
-    )).mappings().first()
+    p = library_row(tx.conn, tx.lid, previews, cmd.preview_token, previews.c.epoch == tx.epoch)
     require(p and p["target_type"] in {"note", "folder", "trash_note", "trash_folder"}
             and p["expires_at"] > now(), "TREE_CHANGED", "删除预览已过期")
     scope = impact.load(tx, p["target_type"], p["target_id"])

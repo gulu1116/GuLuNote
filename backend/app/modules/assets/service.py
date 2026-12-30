@@ -33,16 +33,7 @@ def check_owner(conn, lid, asset):
 
 
 def get_upload(tx, id):
-    u = (
-        tx.conn.execute(
-            select(uploads).where(
-                uploads.c.id == id, uploads.c.library_id == tx.lid, uploads.c.epoch == tx.epoch
-            )
-        )
-        .mappings()
-        .first()
-    )
-    require(u, "NOT_FOUND", "上传会话不存在", 404)
+    u = tx.require_row(uploads, id, "上传会话不存在", uploads.c.epoch == tx.epoch)
     if u["capture_id"]:
         from app.modules.captures.access import permit
         from app.modules.captures.schema import captures

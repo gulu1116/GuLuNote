@@ -4,6 +4,7 @@ from typing import NamedTuple
 
 from sqlalchemy import select
 from app.core.types import now, digest, iso
+from app.infrastructure.db import library_row
 from app.infrastructure.schema import id_key
 from app.core.errors import require, Problem
 from app.modules import features
@@ -24,8 +25,7 @@ def validate_collection(tx, scope):
     if "collection_id" not in scope:
         return
     require(isinstance(scope["collection_id"], str), "INVALID_INPUT", "请重新选择合集", 422)
-    row = tx.conn.execute(select(collections).where(
-        collections.c.library_id == tx.lid, collections.c.id == scope["collection_id"])).mappings().first()
+    row = library_row(tx.conn, tx.lid, collections, scope["collection_id"])
     require(row and scope["kind"] == "selected_notes"
             and set(member_ids(tx.conn, tx.lid, row["filters_json"])) == set(scope["note_ids"]),
             "SCOPE_CHANGED", CHANGED)

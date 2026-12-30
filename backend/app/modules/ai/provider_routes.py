@@ -8,7 +8,7 @@ from sqlalchemy import delete
 from app.core.errors import require
 from app.core.types import Command, Counter, Expected, uid
 from app.http import response, write_command
-from app.infrastructure.db import library_rows
+from app.infrastructure.db import library_row, library_rows
 from app.modules import features
 from app.worker.jobs import enqueue
 from . import configuration
@@ -190,7 +190,7 @@ def register(app):
         features.check_probe(db)
         require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
         with db.read_library() as (conn, library):
-            p = configuration.find(conn, library["id"], id)
+            p = library_row(conn, library["id"], providers, id)
             require(p, "NOT_FOUND", "服务配置不存在", 404)
             p = dict(p)
         if p["kind"] == "codex":

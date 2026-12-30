@@ -2,19 +2,14 @@
 
 from sqlalchemy import String, cast, func, select, tuple_, update
 from app.core.errors import require
+from app.infrastructure.db import library_row
 from app.infrastructure.schema import jobs
 from . import ACTIVE_REQUESTS
 from .schema import providers, requests
 
 
-def find(conn, lid, id):
-    return conn.execute(select(providers).where(
-        providers.c.id == id, providers.c.library_id == lid
-    )).mappings().first()
-
-
 def provider(tx, id):
-    row = find(tx.conn, tx.lid, id)
+    row = library_row(tx.conn, tx.lid, providers, id)
     require(row, "PROVIDER_AUTH_REQUIRED", "请先选择模型配置", 422)
     return dict(row)
 

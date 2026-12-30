@@ -7,7 +7,7 @@ from app.core.errors import require
 from app.core.types import now, uid
 from . import lan_scope
 from .edit import proof_factory
-from .db import READ_HEAD
+from .db import READ_HEAD, library_row
 from .schema import heads, changes, events
 
 
@@ -39,6 +39,11 @@ class ReadContext:
     def __init__(self, conn, library):
         self.conn, self.library = conn, dict(library)
         self.lid, self.epoch = library["id"], library["epoch"]
+
+    def require_row(self, table, id, message, *filters):
+        row = library_row(self.conn, self.lid, table, id, *filters)
+        require(row, "NOT_FOUND", message, 404)
+        return row
 
     def current_events(self, kind, entity_id):
         return and_(events.c.library_id == self.lid, events.c.epoch == self.epoch,

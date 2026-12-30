@@ -196,12 +196,7 @@ def create_clip(tx, cmd):
 
 
 def current(tx, table, ident, cmd):
-    row = (
-        tx.conn.execute(select(table).where(table.c.id == ident, table.c.library_id == tx.lid))
-        .mappings()
-        .first()
-    )
-    require(row, "NOT_FOUND", "Entry not found", 404)
+    row = tx.require_row(table, ident, "Entry not found")
     require(
         str(row["revision"]) == cmd.expected_revision, "REVISION_CONFLICT", "Refresh before editing"
     )

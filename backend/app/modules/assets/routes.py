@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require
 from app.http import read_response, response, write_command
+from app.infrastructure.db import library_row
 from app.infrastructure.uow import internal
 from app.modules.notes import read as notes
 from . import originals, service
@@ -203,11 +204,7 @@ def register(app):
     def downloadable(id):
         with db.read_library() as (c, lib):
             lid = lib["id"]
-            a = (
-                c.execute(select(assets).where(assets.c.id == id, assets.c.library_id == lid))
-                .mappings()
-                .first()
-            )
+            a = library_row(c, lid, assets, id)
             require(a and a["state"] == "ready", "ASSET_DELETED", "附件不可用", 410)
             service.check_owner(c, lid, a)
             return dict(a)

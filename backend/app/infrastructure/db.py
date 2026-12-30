@@ -23,6 +23,12 @@ def require_head(head):
         raise NoResultFound("Missing library head")
 
 
+def library_row(conn, lid, table, id, *filters):
+    """Look up a full row by ID, always restricting it to the caller's library."""
+    query = select(table).where(table.c.id == id, table.c.library_id == lid, *filters)
+    return conn.execute(query).mappings().first()
+
+
 def library_rows(conn, lid, table, *filters):
     """Materialize a single library table in database order, keeping native types for callers."""
     rows = conn.execute(select(table).where(table.c.library_id == lid, *filters))

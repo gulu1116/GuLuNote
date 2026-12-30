@@ -37,10 +37,7 @@ class PreferenceEdit(Preference):
 
 
 def preference(tx, id, expected_revision):
-    row = tx.conn.execute(select(preferences).where(
-        preferences.c.id == id, preferences.c.library_id == tx.lid
-    )).mappings().first()
-    require(row, "NOT_FOUND", "分类偏好不存在", 404)
+    row = tx.require_row(preferences, id, "分类偏好不存在")
     require(expected_revision is None or row["revision"] == int(expected_revision),
             "REVISION_CONFLICT", "偏好已变化，请刷新后核对")
     return row

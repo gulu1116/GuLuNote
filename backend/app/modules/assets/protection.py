@@ -83,10 +83,7 @@ class Remove(Review):
 
 
 def review(tx, cmd, confirm=False):
-    asset = tx.conn.execute(select(assets).where(
-        assets.c.id == cmd.asset_id, assets.c.library_id == tx.lid,
-        assets.c.state == "ready")).mappings().first()
-    require(asset, "NOT_FOUND", "File unavailable", 404)
+    asset = tx.require_row(assets, cmd.asset_id, "File unavailable", assets.c.state == "ready")
     reasons, signature = dependencies(tx, asset)
     if not confirm:
         token, _ = issue(tx, "original", cmd.asset_id, signature)

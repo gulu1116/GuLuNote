@@ -6,6 +6,27 @@ from app.main import create_app
 from app.infrastructure.runtime_gate import atomic_json
 
 
+def test_single_row_reads_keep_library_and_entry_filters(client, sql_calls):
+    import pytest
+    from app.core.errors import Problem
+    from app.infrastructure.db import library_row
+    from app.infrastructure.uow import ReadContext
+    from app.modules.catalog.schema import sections
+
+    with client.app.state.db.read_library() as (conn, lib):
+        row = conn.execute(select(sections).limit(1)).mappings().one()
+        ctx = ReadContext(conn, lib)
+        sql_calls.clear()
+        assert ctx.require_row(sections, row["id"], "missing") == row
+        assert library_row(conn, uid(), sections, row["id"]) is None
+        with pytest.raises(Problem) as rejected:
+            ctx.require_row(sections, row["id"], "missing", sections.c.code != row["code"])
+        assert (rejected.value.code, rejected.value.status, str(rejected.value)) == (
+            "NOT_FOUND", 404, "missing",
+        )
+        assert len(sql_calls) == 3
+
+
 def test_locked_signer_has_the_original_scope_and_expires_with_the_transaction(db, sql_calls):
     import pytest
     from app.core.errors import Problem

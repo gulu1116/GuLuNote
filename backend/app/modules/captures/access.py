@@ -58,11 +58,7 @@ def target(tx, kind, tid):
 
 
 def conversion(tx, conversion_id):
-    row = tx.conn.execute(select(conversions).where(
-        conversions.c.library_id == tx.lid, conversions.c.id == conversion_id,
-    )).mappings().first()
-    require(row, "NOT_FOUND", "Conversion unavailable", 404)
-    return row
+    return tx.require_row(conversions, conversion_id, "Conversion unavailable")
 
 
 def check_receipt(tx, parts, data):

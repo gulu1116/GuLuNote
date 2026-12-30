@@ -20,13 +20,7 @@ class Approval(NamedTuple):
 
 
 def get_rule(tx, id):
-    rule = (
-        tx.conn.execute(select(rules).where(rules.c.id == id, rules.c.library_id == tx.lid))
-        .mappings()
-        .first()
-    )
-    require(rule, "NOT_FOUND", "自动整理规则不存在", 404)
-    return dict(rule)
+    return dict(tx.require_row(rules, id, "自动整理规则不存在"))
 
 
 def _folders(rule):

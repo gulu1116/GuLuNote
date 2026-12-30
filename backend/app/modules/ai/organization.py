@@ -238,14 +238,7 @@ def _save_operations(tx, applied):
 
 
 def undo(tx, id):
-    operation = (
-        tx.conn.execute(
-            select(operations).where(operations.c.id == id, operations.c.library_id == tx.lid)
-        )
-        .mappings()
-        .first()
-    )
-    require(operation, "NOT_FOUND", "整理记录不存在", 404)
+    operation = tx.require_row(operations, id, "整理记录不存在")
     require(
         operation["epoch"] == tx.epoch,
         "LIBRARY_EPOCH_CHANGED",

@@ -15,6 +15,7 @@ from app.modules.projects.schema import projects
 from app.modules.tasks.dates import day_range, local, midnight
 from app.modules.tasks.read import OPEN_TASK
 from app.modules.tasks.schema import tasks
+from app.infrastructure.db import library_row
 from .schema import focus_sessions as f
 
 DAY = timedelta(days=1)
@@ -171,15 +172,7 @@ def change(tx, cmd, flags):
 def correct(tx, cmd, stamp):
     from datetime import UTC
 
-    row = (
-        tx.conn.execute(
-            select(f).where(
-                f.c.library_id == tx.lid, f.c.id == cmd.id, f.c.status.in_(("stopped", "completed"))
-            )
-        )
-        .mappings()
-        .first()
-    )
+    row = library_row(tx.conn, tx.lid, f, cmd.id, f.c.status.in_(("stopped", "completed")))
     require(
         row and row["revision"] == cmd.revision, "REVISION_CONFLICT", "记录已更新，请重新核对。"
     )
