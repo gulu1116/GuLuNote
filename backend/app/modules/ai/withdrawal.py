@@ -2,7 +2,7 @@
 
 from sqlalchemy import delete, func, select, update
 
-from app.infrastructure.schema import jobs
+from app.infrastructure.schema import id_key, jobs
 from app.modules.assets.schema import assets
 from .schema import analyses, batches, citations, documents, events, knowledge_cards as cards, operations, requests
 
@@ -75,12 +75,12 @@ def delete_notes(tx, ids):
         documents.c.asset_id.in_(select(assets.c.id).where(assets.c.owner_note_id.in_(ids)))))
     invalidate(tx, "note", ids)
     tx.conn.execute(delete(operations).where(operations.c.note_id.in_(ids)))
-    selected = set(ids)
+    selected = set(map(id_key, ids))
     for bid, items in tx.conn.execute(select(batches.c.id, batches.c.items_json)
                                       .where(batches.c.library_id == tx.lid)):
-        if any(item["note_id"] in selected for item in items):
+        if any(id_key(item["note_id"]) in selected for item in items):
             tx.conn.execute(update(batches).where(batches.c.id == bid).values(items_json=[
-                {**item, "title": "已删除笔记"} if item["note_id"] in selected else item
+                {**item, "title": "已删除笔记"} if id_key(item["note_id"]) in selected else item
                 for item in items
             ]))
     tx.conn.execute(delete(analyses).where(analyses.c.note_id.in_(ids)))

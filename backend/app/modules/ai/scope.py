@@ -130,7 +130,7 @@ def review(db, tx, cmd, preview=False):
     paths = directories = None
     originals_by_id = {}
     if isinstance(cmd, BatchSelection):
-        require(len(set(cmd.note_ids)) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422)
+        require(len(set(map(id_key, cmd.note_ids))) == len(cmd.note_ids), "INVALID_INPUT", "笔记不可重复", 422)
         rows = notes.get_many(tx.conn, tx.lid, cmd.note_ids)
         paths = paths_for(tx.conn, tx.lid, [n["folder_id"] for n in rows])
         directories = directory_index(tx)

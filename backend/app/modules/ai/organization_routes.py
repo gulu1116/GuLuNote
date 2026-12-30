@@ -4,6 +4,7 @@ from fastapi import Request, Query
 from sqlalchemy import select
 from app.core.types import Empty, uid, now, iso
 from app.core.errors import require
+from app.infrastructure.schema import id_key
 from .commands import BATCH_LIMIT, BatchSelection, Confirmed
 from .history import readable, snapshots
 from app.http import response, write_command
@@ -102,9 +103,11 @@ def register(app):
             items = []
             results = snapshots(conn, lib, ids, include_evidence=False)
             for item, result in zip(batch["items_json"], results, strict=True):
+                selected = result["scope_json"].get("note_ids")
                 require(result["epoch"] == batch["epoch"] and result["kind"] == "analysis"
                         and result["provider_id"] == batch["provider_id"]
-                        and result["scope_json"].get("note_ids") == [item["note_id"]],
+                        and isinstance(selected, list) and len(selected) == 1
+                        and id_key(selected[0]) == id_key(item["note_id"]),
                         "NOT_FOUND", "无法核对原批次", 404)
                 items.append({**item, "result": result, "draft": drafts.get(item["request_id"])})
         return response(request, {"id": id, "items": items, "created_at": iso(batch["created_at"])})

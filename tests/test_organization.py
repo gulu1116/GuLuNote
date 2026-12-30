@@ -184,6 +184,63 @@ def test_analysis_preserves_submitted_ids_and_uses_stored_keys_for_evidence(clie
         assert citation["state"] == "active" and citation["excerpt"] == source["markdown"]
 
 
+def test_batch_rejects_two_spellings_of_one_note_before_enqueuing(client, db):
+    from ai_commands import confirmed_post
+    from app.modules.ai.schema import batches, requests
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]["id"]
+    key = post(client, "/notes", title="整理").json()["data"]["id"]
+    response = confirmed_post(client, "/ai/organization/batches", provider_id=provider,
+                              note_ids=[key, key + " "])
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INVALID_INPUT"
+    with db.engine.connect() as conn:
+        assert not conn.scalar(select(batches.c.id))
+        assert not conn.scalar(select(requests.c.id))
+
+
+def test_batch_history_matches_the_same_note_on_reuse_but_rejects_foreign_keys(client, db):
+    from sqlalchemy import update
+    from app.modules.ai.schema import requests
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]["id"]
+    key = post(client, "/notes", title="整理", markdown="正文").json()["data"]["id"]
+    route = "/ai/organization/batches"
+    ids = [send(client, route, note_ids=[value], provider_id=provider)["id"] for value in (key, key + " ")]
+    first, second = ["/api/v1" + route + "/" + bid for bid in ids]
+    item, = client.get(first).json()["data"]["items"]
+    reused = client.get(second)
+    assert reused.status_code == 200
+    row, = reused.json()["data"]["items"]
+    assert row["note_id"] == key + " " and row["request_id"] == item["request_id"]
+    for invalid in ([uid()], [key + "\t"], [key, key], None):
+        with db.engine.begin() as conn:
+            conn.execute(update(requests).where(requests.c.id == row["request_id"]).values(
+                scope_json={"kind": "selected_notes", "note_ids": invalid}
+            ))
+        assert client.get(second).status_code == 404
+
+
+def test_deletion_redacts_batch_titles_even_with_padded_note_ids(client, db):
+    from app.modules.ai.schema import batches
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]["id"]
+    key = post(client, "/notes", title="待删除的私密题目", markdown="正文").json()["data"]["id"]
+    other = post(client, "/notes", title="保留的题目", markdown="正文").json()["data"]["id"]
+    route = "/ai/organization/batches"
+    bid = send(client, route, note_ids=[key + " ", other], provider_id=provider)["id"]
+    preview = post(client, "/deletion-previews", target_type="note", target_id=key).json()["data"]
+    assert post(client, "/deletions", preview_token=preview["preview_token"]).is_success
+    with db.engine.connect() as conn:
+        items = conn.scalar(select(batches.c.items_json).where(batches.c.id == bid))
+    assert [item["title"] for item in items] == ["已删除笔记", "保留的题目"]
+    history = client.get("/api/v1" + route).json()["data"]["items"]
+    assert history[0]["first_title"] == "已删除笔记"
+
+
 def test_batch_is_recoverable_and_each_note_can_fail_independently(client, db):
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
