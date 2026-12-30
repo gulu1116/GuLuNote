@@ -160,7 +160,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
             "SCOPE_CHANGED",
             "范围或模型已改变，请开启新会话",
         )
-        if not global_search and len(candidates) < note_limit:
+        if not global_search and len(candidates) < min(len(scoped), note_limit):
             existing = {n["id"] for n in candidates}
             recalled = []
             for nid, checksum in tx.conn.execute(
@@ -292,16 +292,21 @@ def previous_turns(tx, request, members):
         return history, turns, excluded
     scope = request["scope_json"]
     expected = sources.canonical_scope(scope)
-    citations_by_turn = grouped_citations(tx.conn, [row["id"] for row in prior], check_only=True)
+    matching = {r["id"] for r in prior if sources.canonical_scope(r["scope_json"]) == expected}
+    citations_by_turn = grouped_citations(tx.conn, matching, check_only=True) if matching else {}
+    check = None
     for old in reversed(prior):
-        if sources.canonical_scope(old["scope_json"]) != expected:
+        if old["id"] not in matching:
             excluded.append(dict(id=old["id"], reason="历史范围不一致"))
             continue
         try:
             rule_access.validate_job(tx, old["payload_json"] or {})
-            evidence = citations_by_turn[old["id"]]
-            allowed = sources.source_hashes(tx, scope, evidence, members=members)
-            sources.validate(tx, request, evidence, allowed=allowed)
+            if check is None:
+                refs = [e for items in citations_by_turn.values() for e in items]
+                allowed = sources.source_hashes(tx, scope, refs, members=members)
+                check = sources.validator(tx, request, refs, allowed)
+            for e in citations_by_turn[old["id"]]:
+                check(e)
         except Problem:
             excluded.append(dict(id=old["id"], reason="历史来源无法复核"))
             continue

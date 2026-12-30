@@ -119,6 +119,34 @@ def test_empty_query_terms_keep_explicit_and_recalled_notes_without_a_body_scan(
     assert len(bodies) == 1 and "notes.id IN" in bodies[0]
 
 
+def test_followup_batches_prior_task_checks_but_excludes_only_the_stale_turn(client, db, sql_calls):
+    from app.modules.ai.schema import citations
+
+    note, params = question(client)
+    task = post(client, "/tasks", title="sample", note_ids=[note["id"]]).json()["data"]
+    params["scope"] = dict(kind="selected_objects", note_ids=[note["id"]],
+                           include_tasks=True, task_ids=[task["id"]])
+    ids = []
+    for _ in range(3):
+        result = send(client, "/ai/questions", **params)
+        assert run_once(db)
+        ids.append(result["request_id"])
+        params["session_id"] = result["session_id"]
+    with db.engine.begin() as conn:
+        conn.execute(update(citations).where(
+            citations.c.request_id == ids[1], citations.c.source_kind == "task"
+        ).values(content_hash="x" * 64))
+
+    sql_calls.clear()
+    _, view = review(client, **params)
+    assert view["history_ids"] == [ids[0], ids[2]]
+    assert view["excluded"] == [dict(id=ids[1], reason="历史来源无法复核")]
+    assert len(view["history"]) == 4
+    reads = [sql for sql in sql_calls if "FROM tasks " in sql or "FROM ai_citations " in sql]
+    # Current and historical tasks are distinct reads. All eligible notes were already chosen.
+    assert [sum(f"FROM {table} " in sql for sql in reads) for table in ("tasks", "ai_citations")] == [2, 1]
+
+
 def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client, db):
     first, data = question(client)
     ids = [first["id"]] + [

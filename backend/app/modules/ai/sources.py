@@ -258,8 +258,8 @@ def validator(tx, request, evidence, allowed=None, valid_extra=None):
     return check
 
 
-def validate(tx, request, evidence, *, allowed=None):
-    check = validator(tx, request, evidence, allowed)
+def validate(tx, request, evidence):
+    check = validator(tx, request, evidence)
     for e in evidence:
         check(e)
 
@@ -285,7 +285,7 @@ def task_evidence(tx, scope, allowed):
     require(type(scope.get("include_tasks", False)) is bool, "INVALID_INPUT", "待办范围无效", 422)
     ids = scope.get("task_ids", [])
     explicit = scope["kind"] == "selected_objects"
-    # _selection already enforces the stricter ID shape and count. task_query
+    # note_selection already enforces the stricter ID shape and count. task_query
     # also applies that exact selection instead of deriving it from linked notes.
     require((explicit or valid_ids(ids)) and bool(ids) == scope.get("include_tasks", False),
             "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
