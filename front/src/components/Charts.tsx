@@ -32,6 +32,13 @@ function niceCeiling(value: number, integer: boolean) {
 export const formatNumber = (n: number) =>
   (Number.isInteger(n) ? n : Number(n.toFixed(1))).toLocaleString("zh-CN");
 
+export const percentage = (n: number, d = 1) =>
+  d ? ((100 * n) / d).toFixed(1).replace(/\.0$/, "") + "%" : "—";
+
+export function rate(n: number, total: number) {
+  return { value: percentage(n, total), ring: total ? n / total : null };
+}
+
 export function Insight({
   title,
   icon,

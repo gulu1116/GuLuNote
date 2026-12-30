@@ -18,6 +18,8 @@ import {
   Kpis,
   Legend,
   Meter,
+  percentage,
+  rate,
   type Bin,
   type Segment,
 } from "../components/Charts";
@@ -85,7 +87,7 @@ type Metric = {
   status?: string;
   tone?: Tone;
   icon?: string;
-  ratio?: number | null;
+  ring?: number | null;
 };
 type Action = "create" | "complete" | "save" | "read";
 
@@ -105,9 +107,6 @@ const url = (kind: string, id: string) =>
     area: "/projects/areas/",
     clip: "/resources?clip=",
   })[kind] || "/") + id;
-const ratio = (n: number, d: number) =>
-  d ? Number(((n * 100) / d).toFixed(1)) + "%" : "—";
-const share = (n: number, d: number) => (d ? n / d : null);
 const label = (status: string) => statuses[status]?.label || status;
 
 function statusParts(items: Item[], kind: string, prefix: string): Metric[] {
@@ -176,15 +175,13 @@ function metrics(report: Report, kind: string) {
       icon: "check",
     });
     metric("完成占新增", done, {
-      value: ratio(done.length, created.length),
+      ...rate(done.length, created.length),
       hint: done.length + " / " + created.length,
-      ratio: share(done.length, created.length),
       tone: "violet",
     });
     metric("准时率", dated, {
-      value: ratio(timely, dated.length),
+      ...rate(timely, dated.length),
       hint: dated.length + " 项有截止时间",
-      ratio: share(timely, dated.length),
       tone: "teal",
     });
     metric(
@@ -236,9 +233,8 @@ function metrics(report: Report, kind: string) {
     const total = sized.reduce((s, i) => s + (i.total || 0), 0);
     const done = sized.reduce((s, i) => s + (i.done || 0), 0);
     metric("任务完成度", sized, {
-      value: ratio(done, total),
+      ...rate(done, total),
       hint: done + " / " + total + " 项任务",
-      ratio: share(done, total),
       tone: "teal",
     });
     metric(
@@ -415,12 +411,12 @@ function Composition({
   const center =
     kind === "all" || kind === "task"
       ? {
-          value: ratio(of("Done"), total),
+          value: percentage(of("Done"), total),
           sub: "已完成",
           title: kind === "all" ? "任务构成" : "当前状态",
         }
       : kind === "clip"
-        ? { value: ratio(of("read"), total), sub: "已读", title: "阅读状态" }
+        ? { value: percentage(of("read"), total), sub: "已读", title: "阅读状态" }
         : kind === "note"
           ? { value: String(total), sub: "篇新增", title: "新增类型" }
           : {
@@ -964,7 +960,7 @@ export default function Reports() {
               hint: c.hint,
               icon: c.icon,
               tone: c.tone,
-              ring: c.ratio,
+              ring: c.ring,
             }))}
             selected={current?.name}
             onSelect={(i) => chosen(headline[i])}

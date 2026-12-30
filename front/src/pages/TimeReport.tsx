@@ -15,6 +15,8 @@ import {
   Legend,
   Meter,
   formatNumber,
+  percentage,
+  rate,
   type Bin,
   type Segment,
 } from "../components/Charts";
@@ -63,8 +65,6 @@ export type TimeData = {
   };
   history?: Record<string, string>;
 };
-const pct = (n: number, d = 1) =>
-  d ? ((100 * n) / d).toFixed(1).replace(/\.0$/, "") + "%" : "—";
 /** 秒数按量级显示：不足一分钟显示秒，一小时以上显示小时和分钟。 */
 const duration = (seconds: number) => {
   if (seconds < 60) return Math.round(seconds) + " 秒";
@@ -76,18 +76,22 @@ const duration = (seconds: number) => {
 const dateGroup = (left: number) =>
   !left ? "today" : left > 0 ? "upcoming" : "past";
 
+function metric<T extends number | string>(
+  label: string,
+  value: T,
+  tone: Tone,
+  icon?: string,
+  hint?: string,
+) {
+  return { label, value, tone, icon, hint };
+}
+
 function dateMetrics(dates: NonNullable<TimeData["dates"]>) {
-  const metric = (label: string, icon: string, tone: Tone) => ({
-    label,
-    icon,
-    tone,
-    value: 0,
-  });
   const cards = {
-    today: metric("今天", "spark", "rose"),
-    upcoming: metric("将到", "calendar", "blue"),
-    past: metric("已过", "history", "slate"),
-    repeated: metric("每年重复", "refresh", "violet"),
+    today: metric("今天", 0, "rose", "spark"),
+    upcoming: metric("将到", 0, "blue", "calendar"),
+    past: metric("已过", 0, "slate", "history"),
+    repeated: metric("每年重复", 0, "violet", "refresh"),
   };
   for (const day of dates) {
     cards[dateGroup(day.left)].value++;
@@ -143,34 +147,17 @@ function LifeReport({ profile, today }: { profile: Life; today: string }) {
     <>
       <Kpis
         items={[
-          {
-            label: "年龄",
-            value: b.age + " 岁",
-            icon: "life",
-            tone: "violet",
-          },
-          { label: "目标年限", value: profile.years + " 年", tone: "slate" },
-          {
-            label: "剩余",
-            value: b.over
-              ? "已超过目标"
-              : formatNumber(Math.floor(b.left)) + " 天",
-            tone: "blue",
-          },
-          {
-            label: "清醒时间",
-            value: b.awake.toLocaleString() + " 小时",
-            tone: "teal",
-          },
+          metric("年龄", b.age + " 岁", "violet", "life"),
+          metric("目标年限", profile.years + " 年", "slate"),
+          metric(
+            "剩余",
+            b.over ? "已超过目标" : formatNumber(Math.floor(b.left)) + " 天",
+            "blue",
+          ),
+          metric("清醒时间", b.awake.toLocaleString() + " 小时", "teal"),
           ...(b.retired === undefined
             ? []
-            : [
-                {
-                  label: "距退休",
-                  value: formatNumber(Math.floor(b.retired)) + " 天",
-                  tone: "amber" as Tone,
-                },
-              ]),
+            : [metric("距退休", formatNumber(Math.floor(b.retired)) + " 天", "amber")]),
         ]}
       />
       <div className="insights life-overview">
@@ -180,7 +167,7 @@ function LifeReport({ profile, today }: { profile: Life; today: string }) {
               <div key={name} style={{ "--i": i } as CSSProperties}>
                 <span>{name}</span>
                 <Meter value={value} max={1} tone={tone} />
-                <b>{pct(value)}</b>
+                <b>{percentage(value)}</b>
               </div>
             ))}
           </div>
@@ -203,13 +190,13 @@ function LifeReport({ profile, today }: { profile: Life; today: string }) {
                 key: "calendar",
                 name: "日历进度",
                 tone: "slate",
-                value: pct(b.calendar),
+                value: percentage(b.calendar),
               },
               {
                 key: "felt",
                 name: "感知进度",
                 tone: "violet",
-                value: pct(b.felt),
+                value: percentage(b.felt),
               },
             ]}
           />
@@ -292,6 +279,8 @@ export default function TimeReport(period: Period & { data: TimeData }) {
     : Object.keys(links)[0];
   const length = spanDays(start, end);
   const calendar = length > 14;
+  const dayCount = (label: string, n: number, tone: Tone = "blue") =>
+    metric(label, n, tone, "calendar", "区间共 " + length + " 天");
   const wordDays = view === "words" && words ? Object.entries(words) : [];
   const dateCards = view === "dates" && dates && dateMetrics(dates);
   function select(key: string) {
@@ -376,41 +365,29 @@ export default function TimeReport(period: Period & { data: TimeData }) {
               <>
                 <Kpis
                   items={[
-                    {
-                      label: "有效时长",
-                      value: duration(f.seconds),
-                      icon: "timer",
-                      tone: "blue",
-                      hint: f.active_days
+                    metric(
+                      "有效时长",
+                      duration(f.seconds),
+                      "blue",
+                      "timer",
+                      f.active_days
                         ? "活跃日均 " + duration(f.seconds / f.active_days)
                         : undefined,
-                    },
-                    {
-                      label: "正常完成",
-                      value: f.completed,
-                      icon: "check",
-                      tone: "teal",
-                      hint: "共开始 " + f.starts + " 轮",
-                    },
-                    {
-                      label: "中途终止",
-                      value: f.stopped,
-                      icon: "close",
-                      tone: "rose",
-                    },
+                    ),
+                    metric(
+                      "正常完成",
+                      f.completed,
+                      "teal",
+                      "check",
+                      "共开始 " + f.starts + " 轮",
+                    ),
+                    metric("中途终止", f.stopped, "rose", "close"),
                     {
                       label: "完成率",
-                      value: pct(f.completed, f.starts),
-                      ring: f.starts ? f.completed / f.starts : null,
                       tone: "violet",
+                      ...rate(f.completed, f.starts),
                     },
-                    {
-                      label: "活跃天数",
-                      value: f.active_days,
-                      icon: "calendar",
-                      tone: "amber",
-                      hint: "区间共 " + length + " 天",
-                    },
+                    dayCount("活跃天数", f.active_days, "amber"),
                   ]}
                 />
                 <div className="insights">
@@ -500,18 +477,8 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                       ...item,
                       label: name,
                     })),
-                    {
-                      label: "完成率",
-                      value: pct(h.done, h.due),
-                      ring: h.due ? h.done / h.due : null,
-                      tone: "teal",
-                    },
-                    {
-                      label: "全勤天数",
-                      value: h.full_days,
-                      icon: "spark",
-                      tone: "amber",
-                    },
+                    { label: "完成率", tone: "teal", ...rate(h.done, h.due) },
+                    metric("全勤天数", h.full_days, "amber", "spark"),
                   ]}
                 />
                 <div className="insights">
@@ -664,25 +631,14 @@ export default function TimeReport(period: Period & { data: TimeData }) {
               <>
                 <Kpis
                   items={[
-                    {
-                      label: "净增字数",
-                      value: formatNumber(total),
-                      icon: "edit",
-                      tone: "violet",
-                    },
-                    {
-                      label: "写作天数",
-                      value: wordDays.length,
-                      icon: "calendar",
-                      tone: "blue",
-                      hint: "区间共 " + length + " 天",
-                    },
-                    {
-                      label: "本期首次记录",
-                      value: wordDays[0]?.[0] || "—",
-                      icon: "history",
-                      tone: "slate",
-                    },
+                    metric("净增字数", formatNumber(total), "violet", "edit"),
+                    dayCount("写作天数", wordDays.length),
+                    metric(
+                      "本期首次记录",
+                      wordDays[0]?.[0] || "—",
+                      "slate",
+                      "history",
+                    ),
                   ]}
                 />
                 <div className="insights">
@@ -740,25 +696,14 @@ export default function TimeReport(period: Period & { data: TimeData }) {
               <>
                 <Kpis
                   items={[
-                    {
-                      label: "活跃分钟",
-                      value: formatNumber(a.minutes),
-                      icon: "activity",
-                      tone: "amber",
-                    },
-                    {
-                      label: "活跃天数",
-                      value: days.length,
-                      icon: "calendar",
-                      tone: "blue",
-                      hint: "区间共 " + length + " 天",
-                    },
-                    {
-                      label: "上一等长区间",
-                      value: formatNumber(a.previous) + " 分钟",
-                      icon: "history",
-                      tone: "slate",
-                    },
+                    metric("活跃分钟", formatNumber(a.minutes), "amber", "activity"),
+                    dayCount("活跃天数", days.length),
+                    metric(
+                      "上一等长区间",
+                      formatNumber(a.previous) + " 分钟",
+                      "slate",
+                      "history",
+                    ),
                     {
                       label: "变化",
                       value:
@@ -768,7 +713,7 @@ export default function TimeReport(period: Period & { data: TimeData }) {
                       tone: change >= 0 ? "teal" : "rose",
                       hint: a.previous
                         ? (change >= 0 ? "增加 " : "减少 ") +
-                          pct(Math.abs(change), a.previous)
+                          percentage(Math.abs(change), a.previous)
                         : undefined,
                     },
                   ]}
