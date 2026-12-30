@@ -4,7 +4,7 @@ from heapq import nsmallest
 
 from sqlalchemy import select
 from fastapi import Request
-from app.http import response
+from app.http import read_response
 from app.modules.notes import read as note_read
 from app.modules.notes.schema import notes
 from app.modules.catalog.queries import paths_for, require_folder
@@ -71,6 +71,4 @@ def related(conn, lid, id, include_archived=False):
 def register(app):
     @app.get("/api/v1/notes/{id}/related")
     def listing(id: str, request: Request, include_archived: bool = False):
-        with app.state.db.read_library() as (conn, lib):
-            result = related(conn, lib["id"], id, include_archived)
-        return response(request, result)
+        return read_response(request, lambda c, lib: related(c, lib["id"], id, include_archived))

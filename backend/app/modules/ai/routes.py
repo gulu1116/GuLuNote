@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.types import Command, Empty
 from app.core.errors import require
-from app.http import response, write_command
+from app.http import read_response, response, write_command
 from app.infrastructure.schema import jobs
 from . import ACTIVE_REQUESTS, organization, organization_routes, scope
 from .commands import Analysis, ApplySelection, Question
@@ -101,22 +101,18 @@ def register(app):
 
     @app.get("/api/v1/notes/{note_id}/ai-state")
     def note_ai_state(note_id: str, request: Request):
-        with db.read_library(snapshot=True) as (conn, lib):
-            data = analysis_state(conn, lib, note_id)
-        return response(request, data)
+        return read_response(request, lambda c, lib: analysis_state(c, lib, note_id), snapshot=True)
 
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
-        with db.read_library(snapshot=True) as (conn, lib):
-            data = successful_analysis(conn, lib, note_id)
-        return response(request, data)
+        return read_response(
+            request, lambda c, lib: successful_analysis(c, lib, note_id), snapshot=True,
+        )
 
     @app.get("/api/v1/ai/requests/{id}")
     @app.get("/api/v1/ai/analyses/{id}")
     def get(id: str, request: Request):
-        with db.read_library(snapshot=True) as (conn, lib):
-            data = next(snapshots(conn, lib, [id]))
-        return response(request, data)
+        return read_response(request, lambda c, lib: next(snapshots(c, lib, [id])), snapshot=True)
 
     @app.get("/api/v1/ai/requests/{id}/events")
     def stream(id: str, request: Request):

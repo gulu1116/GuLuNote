@@ -1,7 +1,7 @@
 from fastapi import Request
 from sqlalchemy import select
 from app.core.types import Command, Expected, Counter
-from app.http import response, write_command
+from app.http import read_response, response, write_command
 from app.infrastructure.db import library_rows
 from .schema import folders, sections
 from . import queries, service
@@ -26,9 +26,9 @@ def register(app):
 
     @app.get("/api/v1/sections")
     def roots(request: Request):
-        with db.read_library() as (c, lib):
-            data = library_rows(c, lib["id"], sections)
-        return response(request, {"items": data})
+        return read_response(
+            request, lambda c, lib: {"items": library_rows(c, lib["id"], sections)},
+        )
 
     @app.get("/api/v1/folders/{id}/children")
     def children(id: str, request: Request, cursor: str | None = None, limit: int = 30):
@@ -58,9 +58,7 @@ def register(app):
 
     @app.get("/api/v1/folders/{id}/path")
     def path(id: str, request: Request):
-        with db.read_library() as (c, lib):
-            data = queries.path(c, lib["id"], id)
-        return response(request, {"items": data})
+        return read_response(request, lambda c, lib: {"items": queries.path(c, lib["id"], id)})
 
     @app.post("/api/v1/folders")
     def create(cmd: NewFolder, request: Request):

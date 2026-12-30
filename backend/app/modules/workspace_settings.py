@@ -13,7 +13,7 @@ from app.infrastructure.edit import check, check_preview
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import libraries, jobs
 from app.infrastructure.uow import locked_library
-from app.http import response, write_command
+from app.http import read_response, response, write_command
 from app.modules import features
 from app.modules.ai.schema import rules, requests
 from app.modules.notes.history_limit import plan
@@ -193,8 +193,6 @@ def register(app):
 
 
 def register_legacy(app):
-    db = app.state.db
-
     def refresh(tx):
         raise Problem(
             "REVISION_CONFLICT",
@@ -204,9 +202,7 @@ def register_legacy(app):
 
     @app.get("/api/v1/settings")
     def get_settings(request: Request):
-        with db.read_library() as (c, lib):
-            values, _ = features.read(c, lib)
-        return response(request, values)
+        return read_response(request, lambda c, lib: features.read(c, lib)[0])
 
     @app.put("/api/v1/settings/{key}")
     def put_setting(key: str, cmd: Setting, request: Request):

@@ -13,7 +13,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.types import Command, Empty, Expected, uid
 from app.core.errors import require, Problem
-from app.http import response, write_command
+from app.http import read_response, response, write_command
 from app.infrastructure.uow import internal
 from app.modules.notes import read as notes
 from . import service
@@ -277,6 +277,4 @@ def register(app):
 
     @app.get("/api/v1/notes/{id}/backlinks")
     def backlinks(id: str, request: Request):
-        with db.read_library() as (c, lib):
-            rows = service.backlinks(c, lib["id"], id)
-        return response(request, {"items": rows})
+        return read_response(request, lambda c, lib: {"items": service.backlinks(c, lib["id"], id)})

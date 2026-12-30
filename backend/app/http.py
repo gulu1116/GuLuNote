@@ -48,6 +48,13 @@ def response_rows(rows, *, utc=(), **extra):
     return data
 
 
+def read_response(request, action, *, snapshot=False):
+    """Read under the requested isolation, then release the connection before serialization."""
+    with request.app.state.db.read_library(snapshot=snapshot) as (conn, library):
+        data = action(conn, library)
+    return response(request, data)
+
+
 def read_snapshot(request, action):
     """Serialize the result and its epoch before maintenance may replace the library."""
     db = request.app.state.db

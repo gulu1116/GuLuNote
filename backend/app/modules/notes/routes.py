@@ -4,7 +4,7 @@ from fastapi import Request
 from sqlalchemy import select, func
 from app.core.types import Command, Expected, Counter, iso
 from app.core.errors import require
-from app.http import response, response_rows, session_token, write_command
+from app.http import read_response, response, response_rows, session_token, write_command
 from app.infrastructure.edit import check
 from app.infrastructure.uow import SignedSnapshot
 from app.modules.notes.proofs import note_proof, note_signer
@@ -377,9 +377,7 @@ def register(app):
 
     @app.get("/api/v1/tags")
     def get_tags(request: Request):
-        with db.read_library() as (c, lib):
-            rows = list_tags(c, lib["id"])
-        return response(request, {"items": rows})
+        return read_response(request, lambda c, lib: {"items": list_tags(c, lib["id"])})
 
     @app.post("/api/v1/tags")
     def create_tag(cmd: Tag, request: Request):
