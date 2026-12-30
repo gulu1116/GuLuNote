@@ -1,9 +1,9 @@
 import { textButton } from "../components/buttons";
 import { formSubmit, bindValue, selectOption } from "../components/options";
 import { observeResult } from "../lib/observe";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, capabilities } from "../data/session";
+import { api, capabilities, libraryScope, subscribeSession } from "../data/session";
 import { useLibrary } from "../data/context";
 import { useLibraryDay } from "../hooks/library-day";
 import { groupBy } from "../lib/group-by";
@@ -657,6 +657,8 @@ export function reportRanges(now: string) {
   ];
 }
 
+const reportScope = () => capabilities()?.reports_enabled ? libraryScope() : "";
+
 export default function Reports() {
   const { data } = useLibrary();
   const [params, setParams] = useSearchParams();
@@ -683,31 +685,32 @@ export default function Reports() {
   const preset =
     matching.find((r) => r.key === params.get("range")) || matching[0];
   const [custom, customize] = useState(false);
-  const [report, set] = useState<Report>();
+  const scope = useSyncExternalStore(subscribeSession, reportScope, reportScope);
+  const [loaded, set] = useState<{ scope: string; report: Report }>();
+  const report = loaded?.scope === scope ? loaded.report : undefined;
   const [error, fail] = useState("");
   const [attempt, retry] = useState(0);
   const [selected, select] = useState<Metric>();
   const [limit, show] = useState(30);
   const [from, changeFrom] = useState(start),
     [until, changeUntil] = useState(end);
-  const enabled = capabilities()?.reports_enabled;
   useEffect(() => {
     changeFrom(start);
     changeUntil(end);
-    if (!enabled) return;
+    set(undefined);
+    if (!scope) return;
     const controller = new AbortController();
     fail("");
-    set(undefined);
     const path = time ? "/reports/time?" : "/reports?";
     return observeResult(
       api<Report>(path + new URLSearchParams({ start, end }), {
         signal: controller.signal,
       }),
-      set,
+      (report) => set({ scope, report }),
       () => fail("无法读取报表，请检查时间范围和连接。"),
       { controller },
     );
-  }, [start, end, attempt, enabled, time]);
+  }, [start, end, attempt, scope, time]);
   useEffect(() => {
     select(undefined);
     show(30);
@@ -738,7 +741,7 @@ export default function Reports() {
     () => (report ? metrics(report, kind) : { headline: [], parts: [] }),
     [report, kind],
   );
-  if (!enabled)
+  if (!scope)
     return (
       <div className="reports">
         <section className="insight report-off">
