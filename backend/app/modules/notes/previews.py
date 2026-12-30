@@ -10,7 +10,7 @@ from .schema import previews
 
 def issue(tx, kind, target, signature):
     token, expires = uid(), now() + timedelta(minutes=5)
-    tx.conn.execute(previews.insert().values(
+    tx.conn.execute(previews.insert(), dict(
         id=token, library_id=tx.lid, epoch=tx.epoch, target_type=kind, target_id=target,
         dependency_hash=signature, expires_at=expires,
     ))

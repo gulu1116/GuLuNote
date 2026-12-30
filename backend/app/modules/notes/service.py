@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 
-from sqlalchemy import bindparam, delete, func, select, update
+from sqlalchemy import bindparam, delete, func, select
 from app.core.errors import require
 from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, id_key, tombstones
@@ -23,6 +23,7 @@ from .schema import notes, versions
 save_hooks = []
 delete_hooks = []
 
+_SAVE = notes.update().where(notes.c.id == bindparam("nid"))
 _WRITER = dict(library_id=bindparam("lid"), epoch=bindparam("generation"),
                writer_id=bindparam("writer"), note_id=bindparam("nid"))
 _LAST = select(cursors.c.last_seq).filter_by(**_WRITER)
@@ -65,7 +66,7 @@ def create(tx, cmd: NoteDraft, id=None, *, destinations=None, detail=False):
         updated_at=now(),
     )
     n["content_updated_at"] = n["updated_at"]
-    tx.conn.execute(notes.insert().values(**n))
+    tx.conn.execute(notes.insert(), n)
     run_save_hooks(tx, n, _document(tx, id, Markdown(n["markdown"])))
     tx.head["search_revision"] += 1
     event = tx.event("note", id, "create", None, 1)
@@ -126,7 +127,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
     else:
         index(tx, n)
         asset_ids = None
-    tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
+    tx.conn.execute(_SAVE, dict(nid=id, **values))
     snapshot = history.manual(tx, n, flags, asset_ids) if save_kind == "manual" else None
     tx.conn.execute(_START if last is None else _ADVANCE, {**cursor, "seq": seq})
     tx.head["search_revision"] += 1

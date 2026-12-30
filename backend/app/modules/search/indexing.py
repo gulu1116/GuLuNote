@@ -2,7 +2,7 @@
 
 import unicodedata
 
-from sqlalchemy import delete
+from sqlalchemy import bindparam, delete
 from sqlalchemy.dialects.mysql import insert
 
 from .schema import blocks, documents
@@ -18,18 +18,20 @@ def document(lid, note):
                 content_hash=note["content_hash"], parser_version="1")
 
 
+_INSERT = insert(documents)
+_REFRESH = _INSERT.on_duplicate_key_update(**{c.name: c for c in _INSERT.inserted if not c.primary_key})
+_CLEAR_BLOCKS = delete(blocks).where(blocks.c.note_id.in_(bindparam("ids", expanding=True)))
+
+
 def index(tx, note, _parsed=None):
-    values = document(tx.lid, note)
-    statement = insert(documents).values(**values)
-    fields = {k: statement.inserted[k] for k in values if k != "note_id"}
-    tx.conn.execute(statement.on_duplicate_key_update(**fields))
+    tx.conn.execute(_REFRESH, document(tx.lid, note))
     # Legacy backups can contain derived excerpts. Never leave stale text after an edit.
     if note["id"] not in getattr(tx, "imported_notes", ()):
         clear_blocks(tx, [note["id"]])
 
 
 def clear_blocks(tx, ids):
-    tx.conn.execute(delete(blocks).where(blocks.c.note_id.in_(ids)))
+    tx.conn.execute(_CLEAR_BLOCKS, {"ids": ids})
 
 
 def remove(tx, ids):

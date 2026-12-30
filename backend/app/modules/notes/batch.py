@@ -165,7 +165,7 @@ def preview(tx, cmd):
     for nid, (signature, counts) in impact.evaluate(tx, scopes).items():
         params["dependencies"][nid] = signature
         impacts[nid] = counts
-    tx.conn.execute(batches.insert().values(
+    tx.conn.execute(batches.insert(), dict(
         id=bid, library_id=tx.lid, epoch=tx.epoch, parameters=params, expires_at=expiry))
     tx.conn.execute(batch_items.insert(), rows)
     return dict(batch_id=bid, total=len(rows), ready=groups["ready"], conflicts=groups["conflict"],

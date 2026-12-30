@@ -7,6 +7,7 @@ from app.core.types import uid
 from app.infrastructure.schema import jobs
 from app.modules.search.schema import documents
 from api_client import edit_scope as scope, post
+from note_commands import edit
 from trash_commands import recycle, restore_group
 
 
@@ -107,6 +108,27 @@ def test_search_replaces_legacy_excerpts_without_duplicating_content(client, db)
     for term, ids in (("旧版索引", []), ("新关键字", [nid])):
         found = client.get("/api/v1/search", params={"q": term}).json()["data"]
         assert [item["id"] for item in found["items"]] == ids
+
+
+def test_unchanged_body_rebuilds_missing_and_stale_search_fields(client, db):
+    body = "Straße 和 Cafe\u0301"
+    note = post(client, "/notes", title="TiTle", markdown=body).json()["data"]
+    match = documents.c.note_id == note["id"]
+    for revision in (2, 3):
+        with db.engine.begin() as conn:
+            if revision == 2:
+                conn.execute(documents.delete().where(match))
+            else:
+                conn.execute(documents.update().where(match).values(
+                    library_id=uid(), title_search="stale", body_search="wrong",
+                    source_revision=44, content_hash="f" * 64, parser_version="0",
+                ))
+        edit(client, note, body)
+        with db.engine.connect() as conn:
+            row = conn.execute(select(documents).where(match)).one()
+            assert row.library_id == note["library_id"]
+            assert (row.title_search, row.body_search) == ("title", "strasse 和 café")
+            assert (row.source_revision, row.content_hash, row.parser_version) == (revision, note["content_hash"], "1")
 
 
 def test_repeated_filters_share_predicates_but_keep_raw_cursor_binding(client, sql_calls):

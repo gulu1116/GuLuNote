@@ -35,7 +35,7 @@ def manual(tx, n, flags, asset_ids):
 
 def snapshot(tx, n, op, kind, asset_ids=None):
     vid = uid()
-    tx.conn.execute(versions.insert().values(
+    tx.conn.execute(versions.insert(), dict(
         id=vid, note_id=n["id"], library_id=tx.lid, title=n["title"], markdown=n["markdown"],
         content_hash=n["content_hash"], operation_id=op, created_at=now(), kind=kind,
     ))
