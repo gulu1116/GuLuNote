@@ -64,6 +64,26 @@ export function anchor(
 export const marker = (id: string) => "⟦upload:" + id + "⟧";
 export const placeholders = (source: string) =>
   Array.from(source.matchAll(/⟦upload:([0-9a-f-]{36})⟧/g), (m) => m[1]);
+export function prepareAnchor(
+  source: string,
+  slot: UploadAnchor,
+  noteId: string,
+  epoch: string,
+) {
+  const text = marker(slot.id);
+  const from = source.indexOf(text);
+  if (
+    slot.noteId !== noteId ||
+    slot.epoch !== epoch ||
+    from < 0 ||
+    source.indexOf(text, from + 1) >= 0
+  )
+    throw Error("上传位置已改变，请在原笔记重新选择位置");
+  // Prepare the label before sending a stored file, including legacy retry slots.
+  const name = slot.name.replace(/[\[\]\\\n\r]/g, "");
+  const label = (slot.mime.startsWith("image/") ? "!" : "") + "[" + name + "]";
+  return { from, to: from + text.length, label };
+}
 export function replaceAnchor(
   source: string,
   slot: UploadAnchor,
@@ -71,23 +91,9 @@ export function replaceAnchor(
   epoch: string,
   assetId: string | null,
 ) {
-  const text = marker(slot.id);
-  if (
-    slot.noteId !== noteId ||
-    slot.epoch !== epoch ||
-    source.indexOf(text) < 0 ||
-    source.indexOf(text) !== source.lastIndexOf(text)
-  )
-    throw Error("上传位置已改变，请在原笔记重新选择位置");
-  const name = slot.name.replace(/[\[\]\\\n\r]/g, "");
-  const link =
-    (slot.mime.startsWith("image/") ? "!" : "") +
-    "[" +
-    name +
-    "](asset:" +
-    assetId +
-    ")";
-  return source.replace(text, () => (assetId ? link : ""));
+  const { from, to, label } = prepareAnchor(source, slot, noteId, epoch);
+  const link = assetId ? `${label}(asset:${assetId})` : "";
+  return source.slice(0, from) + link + source.slice(to);
 }
 export async function checksum(file: Blob) {
   const bytes = await file.arrayBuffer();

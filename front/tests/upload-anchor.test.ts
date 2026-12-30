@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   anchor,
+  prepareAnchor,
   marker,
   placeholders,
   replaceAnchor,
@@ -37,6 +38,28 @@ it("anchors same-name files in source order despite failures and late completion
   expect(replaceAnchor(body, slots[1], "n", "old", "a1")).toBe(
     "![same.jpg](asset:a0) ![same.jpg](asset:a1) ![same.jpg](asset:a2)",
   );
+});
+
+it("validates a single anchor without modifying the surrounding text", () => {
+  const slot = anchor(new File(["x"], "文[$&]档.txt"), "e", "n", "w", 0);
+  const text = marker(slot.id);
+  const before = "前🌙\r\n", after = "\r后" + marker("b".repeat(36));
+  const body = before + text + after;
+  expect(prepareAnchor(body, slot, "n", "e")).toEqual({
+    from: before.length, to: before.length + text.length, label: "[文$&档.txt]",
+  });
+  expect(replaceAnchor(body, slot, "n", "e", "asset")).toBe(
+    before + "[文$&档.txt](asset:asset)" + after,
+  );
+  expect(replaceAnchor(body, slot, "n", "e", null)).toBe(before + after);
+  for (const field of ["mime", "name"]) {
+    const damaged = { ...slot, [field]: undefined };
+    expect(() => prepareAnchor(body, damaged, "n", "e")).toThrow(TypeError);
+  }
+  for (const invalid of [before, text + text, body + text])
+    expect(() => prepareAnchor(invalid, slot, "n", "e")).toThrow("上传位置已改变");
+  expect(() => prepareAnchor(text, slot, "n", "other")).toThrow("上传位置已改变");
+  expect(() => prepareAnchor(text, slot, "other", "e")).toThrow("上传位置已改变");
 });
 
 it("uses only the intended library and owner in each upload status query", () => {

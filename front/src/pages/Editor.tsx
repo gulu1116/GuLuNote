@@ -22,6 +22,7 @@ import { WritingMenu } from "../components/WritingMenu";
 import { type WritingCommand } from "../lib/writing-commands";
 import {
   anchor,
+  prepareAnchor,
   marker,
   placeholders,
   replaceAnchor,
@@ -362,6 +363,8 @@ function NoteEditor({
   useEffect(() => {
     if (panel === "attachments") lastPins.current = "";
   }, [panel]);
+  const pendingUploads = useMemo(() => placeholders(body), [body]);
+  const uploadsIn = (text: string) => text === body ? pendingUploads : placeholders(text);
   const verifyLocal = async () => {
     if (demoMode) return true;
     const active = session.current,
@@ -387,7 +390,7 @@ function NoteEditor({
     clearTimeout(timer.current);
     if (leaveState.current.composing) return;
     if (!manual && !dirty.current) return;
-    if (placeholders(current.current.body).length) {
+    if (uploadsIn(current.current.body).length) {
       setStatus("附件尚未完成，草稿仅在本机");
       return;
     }
@@ -691,93 +694,66 @@ function NoteEditor({
       setRichKey((k) => k + 1);
     }
   };
-  const uploadSlot = async (slot: UploadAnchor, signal: AbortSignal) => {
+  const processSlot = async (
+    slot: UploadAnchor,
+    action: { signal: AbortSignal } | { cancel: string },
+  ) => {
     const owner = session.current;
-    if (
-      !demoMode &&
-      (slot.library_id !== owner.origin?.library_id ||
-        slot.authorization_version !== owner.origin?.authorization_version)
-    )
-      throw Error("上传来源或授权已变化，请核对原件");
-    replaceAnchor(
-      current.current.body,
-      slot,
-      note.id,
-      note.libraryEpoch || "demo",
-      null,
-    );
-    const file = new File([slot.blob], slot.name, { type: slot.mime });
-    const next = await uploadAsset(
-      note.id,
-      file,
-      {
-        slot,
-        signal,
-        onProgress: (sent) =>
-          setUploadProgress(slot.name + " · " + sent + "/" + slot.size),
-      },
-      note.libraryEpoch,
-    );
-    if (!mounted.current || signal.aborted || owner !== session.current) return;
-    await resolveUploadSlot(
-      slot,
-      false,
-      owner.writer,
-      () =>
-        mounted.current &&
-        !signal.aborted &&
-        owner === session.current &&
-        placeholders(current.current.body).filter((id) => id === slot.id)
-          .length === 1,
-      () => {
-        const replacement = replaceAnchor(
-          current.current.body,
+    const epoch = note.libraryEpoch || "demo";
+    const cancel = "cancel" in action;
+    let next: Awaited<ReturnType<typeof uploadAsset>> | undefined;
+    if (!cancel) {
+      if (
+        !demoMode &&
+        (slot.library_id !== owner.origin?.library_id ||
+          slot.authorization_version !== owner.origin?.authorization_version)
+      )
+        throw Error("上传来源或授权已变化，请核对原件");
+      prepareAnchor(current.current.body, slot, note.id, epoch);
+      const { signal } = action;
+      next = await uploadAsset(
+        note.id,
+        new File([slot.blob], slot.name, { type: slot.mime }),
+        {
           slot,
-          note.id,
-          note.libraryEpoch || "demo",
-          next.uploadedAssetId,
-        );
-        replace(next);
-        edit({ ...current.current, body: replacement });
-        setRichKey((k) => k + 1);
-        return durable.current;
-      },
-    );
+          signal,
+          onProgress: (sent) =>
+            setUploadProgress(slot.name + " · " + sent + "/" + slot.size),
+        },
+        note.libraryEpoch,
+      );
+      if (!mounted.current || signal.aborted || owner !== session.current) return;
+    }
+    const valid = () => {
+      if (!mounted.current || owner !== session.current) return false;
+      if (cancel ? slot.noteId !== note.id || slot.epoch !== epoch : action.signal.aborted)
+        return false;
+      const id = cancel ? action.cancel : slot.id;
+      const ids = uploadsIn(current.current.body);
+      const index = ids.indexOf(id);
+      return index >= 0 && ids.indexOf(id, index + 1) < 0;
+    };
+    await resolveUploadSlot(slot, cancel, owner.writer, valid, () => {
+      const body = replaceAnchor(
+        current.current.body, slot, note.id, epoch, next?.uploadedAssetId ?? null,
+      );
+      if (next) replace(next);
+      edit({ ...current.current, body });
+      setRichKey((k) => k + 1);
+      return durable.current;
+    });
   };
   const repair = async (id: string, cancel = false) => {
     const slot: UploadAnchor | undefined = await (
       await local
     ).get("state", "upload:" + id);
     if (!slot) throw Error("本机没有此文件，请重新选择原件");
-    if (cancel) {
-      const owner = session.current;
-      const valid = () =>
-        mounted.current &&
-        session.current === owner &&
-        slot.noteId === note.id &&
-        slot.epoch === (note.libraryEpoch || "demo") &&
-        placeholders(current.current.body).filter((x) => x === id).length === 1;
-      await resolveUploadSlot(slot, true, owner.writer, valid, () => {
-        edit({
-          ...current.current,
-          body: replaceAnchor(
-            current.current.body,
-            slot,
-            note.id,
-            note.libraryEpoch || "demo",
-            null,
-          ),
-        });
-        setRichKey((k) => k + 1);
-        return durable.current;
-      });
-      return;
-    }
+    if (cancel) return processSlot(slot, { cancel: id });
     if (slot.resolution) throw Error("该占位正在处理，请核对原件");
     const request = new AbortController();
     uploadController.current = request;
     try {
-      await uploadSlot(slot, request.signal);
+      await processSlot(slot, { signal: request.signal });
     } finally {
       setUploadProgress("");
     }
@@ -807,7 +783,7 @@ function NoteEditor({
         if (!mounted.current || request.signal.aborted) break;
         setUploadProgress(slot.name);
         try {
-          await uploadSlot(slot, request.signal);
+          await processSlot(slot, { signal: request.signal });
         } catch (e) {
           failures.push(
             slot.name + " #" + (slot.order + 1) + " " + (e as Error).message,
@@ -1004,7 +980,7 @@ function NoteEditor({
 
   async function resolve(choice: "merge" | "remote" | "copy") {
     if (choice === "copy") {
-      if (placeholders(comparison.body).length) throw Error("请先处理上传占位");
+      if (uploadsIn(comparison.body).length) throw Error("请先处理上传占位");
       const id = uid();
       await run({
         type: "note.create",
@@ -1329,7 +1305,7 @@ function NoteEditor({
             params.get("rev") !== String(note.revision))) && (
           <p role="status">原命中位置已变化，请核对当前详情。</p>
         )}
-        {placeholders(body).map((id, i) => (
+        {pendingUploads.map((id, i) => (
           <div key={id} className="inline-note">
             待上传 {i + 1}
             <button
