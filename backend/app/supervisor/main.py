@@ -9,33 +9,29 @@ import time
 import json
 from app.infrastructure.runtime_gate import atomic_json
 from app.core.config import Config
-from app.platform.processes import runtime_command
+from app.platform.processes import reap, runtime_command, wait_for_exit
+
+
+def _terminate(process):
+    if os.name != "nt" or not wait_for_exit(process, 10):
+        process.terminate()
 
 
 def _stop_children(cfg, children):
-    if os.name == "nt":
-        atomic_json(cfg.root / "runtime/worker-stop.json", {"action": "stop"})
-        atomic_json(cfg.root / "runtime/api-stop.json", {"action": "stop"})
-        worker = children[1] if len(children) > 1 else None
-        if worker:
+    # Register in reverse: ask for a graceful stop, terminate, then reap all.
+    # A failed IPC write or a broken child must not skip the remaining processes.
+    with ExitStack() as stop:
+        for child in reversed(children):
+            stop.callback(reap, child, 10)
+        for child in reversed(children):
+            stop.callback(_terminate, child)
+        if os.name == "nt" and children:
             try:
-                worker.wait(timeout=25)
-            except subprocess.TimeoutExpired:
-                pass
-    for p in children:
-        if os.name == "nt":
-            try:
-                p.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                p.terminate()
-        else:
-            p.terminate()
-    for p in children:
-        try:
-            p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+                if len(children) > 1:
+                    stop.callback(wait_for_exit, children[1], 25)
+                    atomic_json(cfg.root / "runtime/worker-stop.json", {"action": "stop"})
+            finally:
+                atomic_json(cfg.root / "runtime/api-stop.json", {"action": "stop"})
 
 
 def main():

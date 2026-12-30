@@ -1,5 +1,6 @@
 """One LAN worker per native address, or one private worker behind Compose."""
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import http.client
 import json
@@ -11,7 +12,7 @@ import time
 from app.core.types import uid
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.lan import addresses, network_status, public_port
-from app.platform.processes import runtime_command
+from app.platform.processes import reap, runtime_command
 
 RETRY_DELAY = 10
 
@@ -33,13 +34,11 @@ class Listener:
     ready: bool = False
 
     def close(self):
-        if self.process.poll() is None:
-            self.process.terminate()
         try:
-            self.process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+            if self.process.poll() is None:
+                self.process.terminate()
+        finally:
+            reap(self.process, 3)
 
 
 def ready(bind, port, host):
@@ -76,9 +75,10 @@ class LANListeners:
 
     def stop(self):
         # Revoke the shared session before waiting for any worker to exit.
-        self.write("disabled")
-        for listener in self.listeners.values():
-            listener.close()
+        with ExitStack() as close:
+            for listener in reversed(self.listeners.values()):
+                close.callback(listener.close)
+            self.write("disabled")
         self.listeners.clear()
         self.retry_at.clear()
         self.hosts = []

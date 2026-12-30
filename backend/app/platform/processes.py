@@ -29,6 +29,20 @@ def current_user_sid():
         win32api.CloseHandle(token)
 
 
+def wait_for_exit(process, timeout):
+    try:
+        process.wait(timeout=timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def reap(process, timeout):
+    if not wait_for_exit(process, timeout):
+        process.kill()
+        process.wait()
+
+
 def resource_root():
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
 
