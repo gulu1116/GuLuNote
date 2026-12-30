@@ -379,12 +379,32 @@ it("stops the first outstanding reply in a restored transcript and keeps the res
   page.write.mockReset().mockResolvedValueOnce({});
   await act(async () => root.render(<Chat />));
   const stop = () => nodes.find((e) => e.props?.children === "停止回答");
-  await act(async () => stop().props.onClick());
+  await act(async () => stop().props.onClick(new Event("click")));
   expect(page.write).toHaveBeenCalledExactlyOnceWith("/ai/requests/first/cancel");
   expect(messages().entries.map((e: any) => e.status)).toEqual([
     "cancelled", "generating", "completed",
   ]);
   expect(stop()).toBeDefined();
+});
+
+it("prevents a stop click from submitting the restored question again", async () => {
+  await open();
+  page.ask.mockReset().mockImplementation(
+    (_text, _scope, _data, signal) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("stop", "AbortError")));
+    }),
+  );
+  await act(async () => {
+    void messages().submit();
+  });
+  const click = new Event("click", { cancelable: true });
+  await act(async () => {
+    nodes.find((e) => e.props?.children === "停止回答").props.onClick(click);
+  });
+  expect(click.defaultPrevented).toBe(true);
+  expect(slot("textarea").value).toBe("local input");
+  expect(messages().entries.at(-1).status).toBe("cancelled");
+  expect(page.ask).toHaveBeenCalledTimes(1);
 });
 
 it("does not submit an old question from controls rendered for another library", async () => {
@@ -411,7 +431,7 @@ it.each(["start", "done", "failure"])(
     page.api.mockReturnValue(new Promise(() => {}));
     if (phase === "start") page.scope = "lib.epoch.2";
     await act(async () => {
-      nodes.find((e) => e.props?.children === "停止回答").props.onClick();
+      nodes.find((e) => e.props?.children === "停止回答").props.onClick(new Event("click"));
     });
     if (phase === "start") {
       expect(page.write).not.toHaveBeenCalled();

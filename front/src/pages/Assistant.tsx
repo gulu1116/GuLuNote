@@ -1192,7 +1192,9 @@ export function Assistant() {
               <button
                 type="button"
                 className="secondary"
-                onClick={() => {
+                onClick={(event) => {
+                  // Aborting can turn this same button back into a submitter before the click ends.
+                  event.preventDefault();
                   if (!sameSession()) return;
                   if (pending) pending.controller.abort();
                   else if (unanswered)

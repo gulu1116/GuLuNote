@@ -382,6 +382,29 @@ try:
                 assert provider["endpoint"] == model.url
                 page.get_by_label("选择模型 验收服务", exact=True).select_option("synthetic-agent")
                 verify_provider("验收服务")
+                # A Stop click can switch the same DOM button back to submit
+                # before its default action. Hold the preview, so no model runs.
+                with context.new_page() as probe:
+                    preview = "**/api/v1/ai/scope-preview"
+                    held = []
+                    probe.route(preview, lambda route: held.append(route))
+                    probe.goto(origin + "/assistant?notes=" + note["id"])
+                    draft = probe.get_by_label("问题", exact=True)
+                    draft.fill("预览返回前停止")
+                    try:
+                        with probe.expect_request(preview):
+                            probe.get_by_role("button", name="发送问题", exact=True).click()
+                        probe.get_by_role("button", name="停止回答", exact=True).click()
+                        entries = probe.locator(".conversation-entry")
+                        expect(entries).to_have_count(1)
+                        expect(entries).to_contain_text("已停止")
+                        expect(draft).to_have_value("预览返回前停止")
+                        assert len(held) == 1
+                    finally:
+                        for route in held:
+                            route.abort("aborted")
+                results["stop_pending_preview_without_resubmitting"] = "passed"
+
                 send("第一问：验收笔记写了什么？")
                 expect(page.get_by_role("heading", name="资料回答", exact=True)).to_be_visible(
                     timeout=25000
