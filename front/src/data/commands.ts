@@ -1,3 +1,4 @@
+import { tagChanges } from "../lib/tags";
 import { idSet } from "../lib/group-by";
 import { ask, cancelled } from "../lib/confirm";
 import { mergeDevice } from "./device-settings";
@@ -149,14 +150,7 @@ async function property(
   }
   for (const key of ["note_type", "remark", "next_step"] as const)
     if (key in patch) fields[key] = patch[key];
-  if (patch.tags) {
-    if (!note.tagIds || note.tagIds.length !== note.tags.length)
-      throw Error("请重新读取标签");
-    fields.remove_tag_ids = note.tagIds.filter(
-      (_, i) => !patch.tags!.includes(note.tags[i]),
-    );
-    fields.new_tag_names = patch.tags.filter((t) => !note.tags.includes(t));
-  }
+  if (patch.tags) Object.assign(fields, tagChanges(note, patch.tags));
   await assertSettled(c.id, origin);
   checkScope(await connect(), origin);
   await submit(url + "/metadata", "PATCH", { ...base, ...fields });

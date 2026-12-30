@@ -1,3 +1,4 @@
+import { missingTag } from "../lib/tags";
 import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { noteFolderRoute } from "../lib/routes";
@@ -56,7 +57,7 @@ export function ServerAnalysis({
   const applied = result?.analysis.state === "applied";
   const stale =
     !!result && result.analysis.source_revision !== String(note.revision);
-  const changedTags = selectedTags.filter((t) => !note.tags.includes(t));
+  const changedTags = selectedTags.filter(missingTag(note.tags));
   const hasChanges =
     (!!folder && folder !== note.folderId) || changedTags.length > 0;
   useEffect(() => {

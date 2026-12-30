@@ -1,6 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useAnalysisSelection } from "../src/hooks/analysis-selection";
+import { missingTag } from "../src/lib/tags";
+import { suggestedSelection, useAnalysisSelection } from "../src/hooks/analysis-selection";
 import type { AnalysisResult } from "../src/lib/analysis";
 import { testRoot } from "./react-host";
 
@@ -8,6 +9,23 @@ const write = vi.hoisted(() => vi.fn());
 vi.mock("../src/data/session", () => ({ write }));
 
 const result = { id: "analysis" } as AnalysisResult;
+it("only preselects new tags in bulk, preserving send order and the default folder", () => {
+  const analysis = {
+    ...result,
+    result_json: {
+      summary: "", keywords: [],
+      tag_suggestions: ["a", "A", "未命名", "a"],
+      folder_candidates: [{ folder_id: "work", reason: "test" }],
+    },
+  };
+  expect(suggestedSelection(analysis)).toEqual({ folder: "work", tags: [] });
+  const include = missingTag(["A"]);
+  expect(suggestedSelection(analysis, include)).toEqual({
+    folder: "work", tags: ["a", "未命名", "a"],
+  });
+  expect(suggestedSelection(result, include)).toEqual({ folder: "", tags: [] });
+});
+
 const key = "gulunote.selection." + result.id;
 const draft = { revision: "0", selection: { folder: "", tags: [] } };
 const changed = vi.fn();

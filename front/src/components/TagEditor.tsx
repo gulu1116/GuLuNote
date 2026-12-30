@@ -1,4 +1,34 @@
 import { useId, useState } from "react";
+import { addTag, missingTag } from "../lib/tags";
+
+function TagInput({ id, onAdd }: { id: string; onAdd: (name: string) => void }) {
+  const [input, setInput] = useState("");
+  const add = () => {
+    const next = input.trim();
+    if (next) {
+      onAdd(next);
+      setInput("");
+    }
+  };
+  return (
+    <input
+      className="form-input"
+      list={id}
+      aria-label="添加标签"
+      placeholder="输入标签，回车添加"
+      value={input}
+      onChange={(e) => setInput(e.target.value)}
+      onBlur={add}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          add();
+        }
+      }}
+    />
+  );
+}
+
 export function TagEditor({
   value,
   onChange,
@@ -8,15 +38,7 @@ export function TagEditor({
   onChange: (v: string[]) => void;
   suggestions: string[];
 }) {
-  const [input, setInput] = useState("");
   const id = useId();
-  const add = () => {
-    const next = input.trim();
-    if (next) {
-      onChange([...new Set([...value, next])]);
-      setInput("");
-    }
-  };
   return (
     <div>
       <span>标签</span>
@@ -31,27 +53,11 @@ export function TagEditor({
             {t} ×
           </button>
         ))}
-        <input
-          className="form-input"
-          list={id}
-          aria-label="添加标签"
-          placeholder="输入标签，回车添加"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onBlur={add}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              add();
-            }
-          }}
-        />
+        <TagInput id={id} onAdd={(name) => onChange(addTag(value, name))} />
         <datalist id={id}>
-          {suggestions
-            .filter((t) => !value.includes(t))
-            .map((t) => (
-              <option key={t} value={t} />
-            ))}
+          {suggestions.filter(missingTag(value)).map((tag) => (
+            <option key={tag} value={tag} />
+          ))}
         </datalist>
       </div>
     </div>

@@ -20,13 +20,13 @@ import {
   noteLookup,
   mergeNotePage,
   notesById,
-  noteTags,
   validateFolder,
   descendants,
   taskFilter,
   searchNotes,
   folderPath,
 } from "../src/lib/domain";
+import { addTag, noteTags, tagChanges } from "../src/lib/tags";
 import { normalizeAppearance } from "../src/hooks/appearance";
 import { richDocument } from "../src/lib/rich-document";
 describe("目录和笔记不变量", () => {
@@ -39,6 +39,26 @@ describe("目录和笔记不变量", () => {
     expect(noteFolderRoute({ section: "inbox", folderId: null })).toBe("/sections/inbox/folders/root");
     expect(noteFolderRoute({ section: "work", folderId: "" })).toBe("/sections/work/folders/root");
     expect(noteFolderRoute({ section: "life", folderId: "child" })).toBe("/sections/life/folders/child");
+  });
+  it("标签操作按原名称对齐标识，只对界面追加的标签去重", () => {
+    const note = {
+      tags: ["星空", "A", "a", "星空"],
+      tagIds: ["x", "upper", "lower", "y"],
+    };
+    const next = ["a", "A ", "水星", "水星"];
+    expect(tagChanges(note, next)).toEqual({
+      remove_tag_ids: ["x", "upper", "y"],
+      new_tag_names: ["A ", "水星", "水星"],
+    });
+    expect(tagChanges(note, [])).toEqual({ remove_tag_ids: note.tagIds, new_tag_names: [] });
+    expect(addTag(note.tags, "A")).toEqual(["星空", "A", "a"]);
+    expect(addTag(note.tags, "b")).toEqual(["星空", "A", "a", "b"]);
+    expect(note.tags).toEqual(["星空", "A", "a", "星空"]);
+    expect(next).toEqual(["a", "A ", "水星", "水星"]);
+  });
+  it("标签标识缺失或错位时仍要求重新读取", () => {
+    for (const tagIds of [undefined, [], ["one", "extra"]])
+      expect(() => tagChanges({ tags: ["A"], tagIds }, ["A"])).toThrow("请重新读取标签");
   });
   it("标签建议按首次出现排序并保留大小写，下一次读取反映编辑", () => {
     const notes = [{ tags: ["T", "星空", "T"] }, { tags: ["星空", "t"] }];

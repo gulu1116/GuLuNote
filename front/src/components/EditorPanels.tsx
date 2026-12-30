@@ -1,3 +1,4 @@
+import { addTag } from "../lib/tags";
 import { findNote } from "../lib/domain";
 import {
   dangerButton,
@@ -554,7 +555,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
             "应用勾选建议",
             async () => {
               try {
-                const tags = [...new Set([...note.tags, "知识管理"])];
+                const tags = addTag(note.tags, "知识管理");
                 await run(patchNote(note, { tags }));
                 onClose();
               } catch (e) {

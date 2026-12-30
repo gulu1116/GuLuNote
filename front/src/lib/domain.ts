@@ -129,12 +129,6 @@ export function newNote(
   };
 }
 
-export function noteTags(notes: readonly Pick<Note, "tags">[]) {
-  const tags = new Set<string>();
-  for (const note of notes) for (const tag of note.tags) tags.add(tag);
-  return [...tags];
-}
-
 export function notesInScope(
   notes: Note[],
   folders: Folder[],

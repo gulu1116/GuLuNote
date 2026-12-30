@@ -1,3 +1,4 @@
+import { missingTag } from "../lib/tags";
 import { bindValue } from "./options";
 import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { useState } from "react";
@@ -75,20 +76,21 @@ export function OrganizationReview({
   const rows = items.map((item) => {
     const { request_id: id, result } = item;
     const note = notes.get(item.note_id);
+    const includeTag = note && missingTag(note.tags);
     const choice =
       choices[id] ??
       (item.draft
         ? savedSelection(item.draft.selection)
-        : suggestedSelection(result, single ? undefined : note?.tags));
+        : suggestedSelection(result, single ? undefined : includeTag));
     const actual = organizationState(item);
     const ready = actual === "ready";
     const state: Filter = errors[id] && ready ? "retry" : actual;
     counts[state]++;
     const available =
       ready &&
-      note &&
-      ((choice.folder && choice.folder !== note.folderId) ||
-        choice.tags.some((t) => !note.tags.includes(t)));
+      includeTag &&
+      ((choice.folder && choice.folder !== note?.folderId) ||
+        choice.tags.some(includeTag));
     const visible =
       (filter === "all" || state === filter) &&
       item.title.toLowerCase().includes(query);

@@ -5,12 +5,12 @@ import {
   secondaryButton,
 } from "./buttons";
 import { useSubmission } from "../hooks/submission";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { patchNote } from "../data/commands";
 import type { Note, NotePatch } from "../data/types";
-import { noteTags } from "../lib/domain";
+import { noteTags } from "../lib/tags";
 import { Modal, ErrorMessage } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 import { TagEditor } from "./TagEditor";
@@ -53,6 +53,8 @@ export function NoteActions({
 }) {
   const { data, run, notify } = useLibrary();
   const [original] = useState(note);
+  const notes = data!.notes;
+  const suggestions = useMemo(() => noteTags(notes), [notes]);
   const navigate = useNavigate();
   const [s, setS] = useState(note.section),
     [f, setF] = useState(note.folderId),
@@ -127,11 +129,7 @@ export function NoteActions({
           {s === "inbox" && note.favorite && (
             <p className="inline-note">移到待整理后会取消收藏。</p>
           )}
-          <TagEditor
-            value={tags}
-            onChange={setTags}
-            suggestions={noteTags(data!.notes)}
-          />
+          <TagEditor value={tags} onChange={setTags} suggestions={suggestions} />
         </>
       )}
     </Modal>

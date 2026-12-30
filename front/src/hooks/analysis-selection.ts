@@ -17,17 +17,14 @@ export function savedSelection(
 
 export function suggestedSelection(
   result: AnalysisResult,
-  existingTags?: string[],
+  includeTag?: (name: string) => boolean,
 ): AnalysisSelection {
   const output = result.result_json;
   return {
     folder:
       output?.folder_candidates[0]?.folder_id ||
       (output?.new_folder_proposals?.length ? "new:0" : ""),
-    tags:
-      existingTags && output
-        ? output.tag_suggestions.filter((t) => !existingTags.includes(t))
-        : [],
+    tags: includeTag && output ? output.tag_suggestions.filter(includeTag) : [],
   };
 }
 type Pending = {

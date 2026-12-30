@@ -5,19 +5,19 @@ import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
 import { prependRecent, readHistory } from "../data/opened";
 import { searchServer } from "../data/listing";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Note } from "../data/types";
 import {
   searchNotes,
-  noteTags,
   previewText,
   plainText,
   folderPath,
   relativeTime,
   descendants,
 } from "../lib/domain";
+import { noteTags } from "../lib/tags";
 import { idSet, indexById } from "../lib/group-by";
 import { folderOptions } from "../components/FolderPicker";
 import { PageHead, Icon, Empty } from "../components/Primitives";
@@ -48,6 +48,9 @@ function Highlight({ text, query }: { text: string; query: string }) {
 }
 export function Search() {
   const { data } = useLibrary();
+  const { notes, folders } = data!;
+  const scopes = useMemo(() => folderOptions(folders), [folders]);
+  const tags = useMemo(() => noteTags(notes).map(textOption), [notes]);
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams();
   const keyword = useRef<HTMLInputElement>(null);
@@ -197,10 +200,10 @@ export function Search() {
   }
   let results: (Note | Page["items"][number])[] = serverMatches;
   if (demoMode) {
-    const folders = scope === "all" ? undefined : descendants(data!.folders, scope);
-    const scoped = data!.notes.filter(
+    const branch = scope === "all" ? undefined : descendants(folders, scope);
+    const scoped = notes.filter(
       (n) =>
-        (!folders || n.section === scope || (n.folderId && folders.has(n.folderId))) &&
+        (!branch || n.section === scope || (n.folderId && branch.has(n.folderId))) &&
         (!tag || n.tags.includes(tag)) &&
         (!favorite || n.favorite) &&
         (createdDays === "all" ||
@@ -336,7 +339,7 @@ export function Search() {
           >
             <option value="all">范围：全部笔记</option>
             {Object.entries(sectionNames).map(entryOption)}
-            {folderOptions(data!.folders)}
+            {scopes}
           </select>
           <select
             className="secondary"
@@ -345,7 +348,7 @@ export function Search() {
             onChange={(e) => filter("tag", e.target.value)}
           >
             <option value="">全部标签</option>
-            {noteTags(data!.notes).map(textOption)}
+            {tags}
           </select>
           {dateFilter("days", days)}
           {dateFilter("createdDays", createdDays)}
@@ -441,7 +444,7 @@ export function Search() {
               </h2>
               <small>
                 {match?.path ||
-                  folderPath(data!.folders, n.folderId, n.section)}{" "}
+                  folderPath(folders, n.folderId, n.section)}{" "}
                 · {relativeTime(n.updatedAt)}
               </small>
               {meta && <small>{meta}</small>}

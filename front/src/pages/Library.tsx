@@ -16,7 +16,7 @@ import {
   offlinePins,
 } from "../data/server";
 import { demoMode } from "../data/repository";
-import { useState, useEffect, useRef, useLayoutEffect } from "react";
+import { useState, useEffect, useMemo, useRef, useLayoutEffect } from "react";
 import type { WorkspacePosition } from "../data/workspace";
 import {
   useNavigate,
@@ -26,7 +26,8 @@ import {
 } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note, type Section, sectionNames } from "../data/types";
-import { compareNames, folderPath, notesById, noteTags } from "../lib/domain";
+import { compareNames, folderPath, notesById } from "../lib/domain";
+import { noteTags } from "../lib/tags";
 import { FolderTree } from "../components/FolderTree";
 import {
   ResizeHandle,
@@ -69,6 +70,14 @@ export function Library() {
         : "work";
   const folderId = folderRaw || "root",
     d = data!;
+  const catalog = d.listingGeneration ? tagOptions : undefined;
+  const tags = useMemo(
+    () =>
+      catalog
+        ? catalog.map((t) => textOption(t.name))
+        : noteTags(d.notes).map(textOption),
+    [catalog, d.notes],
+  );
   const [sort, setSort] = useState(saved?.sort ?? "time"),
     [showTree, setShowTree] = useState(false),
     [limit, setLimit] = useState(saved?.limit ?? 30);
@@ -564,9 +573,7 @@ export function Library() {
                   }}
                 >
                   <option value="">所有标签</option>
-                  {d.listingGeneration
-                    ? tagOptions.map((t) => textOption(t.name))
-                    : noteTags(d.notes).map(textOption)}
+                  {tags}
                 </select>
                 {tag && (
                   <>
