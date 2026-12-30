@@ -2,7 +2,9 @@
 
 from collections import defaultdict
 from datetime import date
+from heapq import nsmallest
 from itertools import zip_longest
+from operator import itemgetter
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
@@ -169,6 +171,9 @@ def _matching(tx, kind, question, limit, today, start, end, ids=None, *, zone=No
     if kind == "focus":
         return _focus(tx, start, end, zone)
     query = _query(tx, kind, ids, question, limit, start, end, zone)
+    if kind == "occasion":
+        with tx.conn.execute(query.execution_options(yield_per=64)) as rows:
+            return _nearest(rows.mappings(), None if ids else question, limit, today, start, end)
     if ids and kind in ("area", "clip", "outcome"):
         return _read_text(tx, query, kind)
     rows = tx.conn.execute(query).mappings().all()
@@ -179,31 +184,52 @@ def _matching(tx, kind, question, limit, today, start, end, ids=None, *, zone=No
         rows = named or rows
     if kind == "habit":
         return _habits(tx, rows, start, end, today)
-    if kind == "occasion":
-        from app.modules.occasions.dates import occurrence
-
-        dates = []
-        for row in rows:
-            day = occurrence(row["target_date"], row["recurrence"], start or today)
-            if start and not start <= day < end:
-                continue
-            repeat = {"once": "一次", "yearly": "每年", "leap_only": "仅闰年"}[row["recurrence"]]
-            mode = "正数" if row["mode"] == "since" else "倒数"
-            text = (
-                f"纪念日：{row['title']}（{mode}，{repeat}）\n"
-                f"原始日期：{row['target_date']}，本次日期：{day}"
-            )
-            item = _item(
-                kind,
-                row,
-                text,
-                today=str(today),
-                start=str(start) if start else None,
-                end=str(end) if end else None,
-            )
-            dates.append(((day < today, abs((day - today).days)), item))
-        return [item for _, item in sorted(dates, key=lambda pair: pair[0])[:limit]]
     return [_text(kind, row) for row in rows]
+
+
+def _nearest(rows, question, limit, today, start, end):
+    from app.modules.occasions.dates import occurrence
+
+    repeats = {"once": "一次", "yearly": "每年", "leap_only": "仅闰年"}
+    named = False
+
+    def ranked():
+        nonlocal named
+        error = None
+        for row in rows:
+            match = question is None or retrieval.norm(row["title"]) in question
+            if match:
+                # Even an out-of-range name excludes the fallback list.
+                named = True
+            elif named or error:
+                continue
+            try:
+                day = occurrence(row["target_date"], row["recurrence"], start or today)
+                if start and not start <= day < end:
+                    continue
+                repeat = repeats[row["recurrence"]]
+            except (KeyError, TypeError, ValueError) as exc:
+                # Previously, an unreadable fallback row mattered only without a named match.
+                if match:
+                    raise
+                error = exc
+                continue
+            yield (not match, day < today, abs((day - today).days)), day, row, repeat
+        if error and not named:
+            raise error
+
+    result = []
+    for rank, day, row, repeat in nsmallest(limit, ranked(), key=itemgetter(0)):
+        if named and rank[0]:
+            break
+        mode = "正数" if row["mode"] == "since" else "倒数"
+        text = (
+            f"纪念日：{row['title']}（{mode}，{repeat}）\n"
+            f"原始日期：{row['target_date']}，本次日期：{day}"
+        )
+        result.append(_item("occasion", row, text, today=str(today),
+                            start=str(start) if start else None, end=str(end) if end else None))
+    return result
 
 
 def _read_text(tx, query, kind):

@@ -113,6 +113,62 @@ def test_weekly_fallback_keeps_explicit_extra_dates_and_reads_one_set_of_flags(c
             assert sum("FROM app_settings" in sql for sql in sql_calls) == 1
 
 
+def test_nearest_keeps_database_ties_and_excludes_unnamed_dates_before_ranking(client, monkeypatch):
+    from datetime import timedelta
+    from app.modules.occasions.schema import occasions
+
+    db = client.app.state.db
+    ids = sorted(uid() for _ in range(80))
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        data = dict(library_id=tx.lid, revision=1, mode="until", recurrence="once",
+                    target_date=TODAY, updated_at=datetime(2026, 11, 24), pinned=False,
+                    state="active", bindings={})
+        conn.execute(occasions.insert(), [
+            dict(data, id=id, title="同日" + str(i)) for i, id in enumerate(ids[:-2])
+        ] + [
+            dict(data, id=ids[-2], title="闰日", target_date=date(2016, 2, 29), recurrence="leap_only"),
+            dict(data, id=ids[-1], title="远 行", target_date=TODAY + timedelta(days=90)),
+        ])
+        built = []
+        original = extras._item
+
+        def observe(kind, row, *args, **kwargs):
+            built.append(row["id"])
+            return original(kind, row, *args, **kwargs)
+
+        monkeypatch.setattr(extras, "_item", observe)
+        rows = local_evidence(tx, "纪念日")
+        assert [item["source_id"] for item in rows] == ids[:8]
+        count = len(built)
+        assert not local_evidence(tx, "今天的远行纪念日")
+        [trip] = local_evidence(tx, "远行纪念日")
+        assert trip["source_id"] == ids[-1]
+        [leap] = local_evidence(tx, "闰日纪念日")
+        assert "本次日期：2028-02-29" in leap["excerpt"]
+        assert count == 8
+
+
+def test_named_occasion_does_not_depend_on_an_unreadable_unrelated_record(client):
+    import pytest
+    from app.modules.occasions.schema import occasions
+
+    db = client.app.state.db
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        row = dict(library_id=tx.lid, revision=1, mode="until", target_date=TODAY,
+                   updated_at=datetime(2026, 11, 24), pinned=False, state="active", bindings={})
+        first, last = sorted([uid(), uid()])
+        conn.execute(occasions.insert(), [
+            dict(row, id=first, title="无关", recurrence="unknown"),
+            dict(row, id=last, title="重 逢", recurrence="once"),
+        ])
+        [selected] = local_evidence(tx, "重逢纪念日")
+        assert selected["source_id"] == last
+        with pytest.raises(KeyError):
+            local_evidence(tx, "纪念日")
+
+
 def test_clippings_and_text_only_outcomes(client, db):
     note = post(client, "/api/v1/notes", title="独立笔记", markdown="内部原文")
     task = post(client, "/api/v1/tasks", title="交付")
