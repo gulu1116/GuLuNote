@@ -48,13 +48,11 @@ def register(app):
                 dict(r)
                 for r in conn.execute(select(rules).where(rules.c.library_id == lid)).mappings()
             ]
+            verified = set(state["verified"]) if state["automation"] else set()
+            candidates = (r for r in rows if r["provider_id"] in verified)
+            approved = {item.rule["id"] for item in rule_access.approvals(tx, candidates, state)}
             for r in rows:
-                r["approved"] = bool(
-                    r["enabled"]
-                    and state["automation"]
-                    and r["provider_id"] in state["verified"]
-                    and rule_access.approved(tx, r, state)
-                )
+                r["approved"] = r["id"] in approved
                 r["revision"] = str(r["revision"])
                 r["created_at"] = iso(r["created_at"])
         return response(
@@ -101,8 +99,9 @@ def register(app):
                 and cmd.keywords == old["keywords_json"]
                 and cmd.tag_names == old["tag_names_json"]
             )
+            provider = None
             if not pausing:
-                configuration.provider(tx, cmd.provider_id)
+                provider = configuration.provider(tx, cmd.provider_id)
                 folder(tx.conn, tx.lid, cmd.source_folder_id)
             require(
                 all(isinstance(w, str) and 0 < len(w.strip()) <= 128 for w in cmd.keywords),
@@ -110,8 +109,7 @@ def register(app):
                 "关键词不能为空且不能过长",
                 422,
             )
-            for name in cmd.tag_names:
-                name_parts(name, 128)
+            tags = [name_parts(name, 128)[0] for name in cmd.tag_names]
             if cmd.mode == "organize":
                 require(
                     cmd.target_folder_id
@@ -142,9 +140,7 @@ def register(app):
                 mode=cmd.mode,
                 target_folder_id=cmd.target_folder_id,
                 keywords_json=[w.strip() for w in cmd.keywords],
-                tag_names_json=list(
-                    dict.fromkeys(name_parts(name, 128)[0] for name in cmd.tag_names)
-                ),
+                tag_names_json=list(dict.fromkeys(tags)),
                 enabled=cmd.enabled,
                 daily_limit=cmd.daily_limit,
                 revision=(old["revision"] + 1 if old else 1),
@@ -165,8 +161,7 @@ def register(app):
                 tx.conn.execute(
                     rules.insert().values(id=id, library_id=tx.lid, created_at=now(), **values)
                 )
-            token = rule_access.grant(tx, dict(id=id, **values)).token if cmd.enabled else ""
-            features.store(tx, {"rule_scope_" + id: token})
+            rule_access.save_grant(tx, dict(id=id, **values), provider)
             return {"id": id, "revision": str(values["revision"])}
 
         return write_command(request, cmd, action)

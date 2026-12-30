@@ -86,6 +86,93 @@ def test_removed_service_can_still_be_paused(client, db):
     assert not client.get(path).json()["data"]["items"][0]["enabled"]
 
 
+def test_listing_and_matching_batch_the_same_rule_approvals(client, db, sql_calls):
+    from sqlalchemy import select
+    from app.infrastructure.schema import jobs
+    from app.core.types import now
+    from trash_commands import recycle
+
+    rule, values, roots = rule_setup(client, db, "organize")
+
+    def add(**fields):
+        return post(client, RULES, **{**values, **fields}).json()["data"]["id"]
+
+    def review():
+        sql_calls.clear()
+        data = client.get("/api/v1" + RULES).json()["data"]
+        valid = {r["id"] for r in data["items"] if r["approved"]}
+        return valid, len(sql_calls)
+
+    def create():
+        before = now()
+        sql_calls.clear()
+        note = post(client, "/notes", title="sQL", markdown="MySQL 记录").json()["data"]["id"]
+        cost, after = len(sql_calls), now()
+        with db.engine.connect() as conn:
+            rows = conn.execute(select(jobs.c.payload_json, jobs.c.run_after, jobs.c.state).where(
+                jobs.c.type == "ai_auto_prepare", jobs.c.payload_json["note_id"].as_string() == note
+            )).all()
+        for _, due, state in rows:
+            assert state == "pending" and (due - before).total_seconds() >= 15
+            assert (due - after).total_seconds() <= 15
+        assert len(rows) == len({p["rule_id"] for p, *_ in rows})
+        return {p["rule_id"] for p, *_ in rows}, cost
+
+    expected = {rule["id"]}
+    valid, reads = review()
+    queued, writes = create()
+    assert valid == queued == expected
+    folder = post(client, "/folders", parent_id=roots["work"], name="已删除").json()["data"]
+    blocked = add(target_folder_id=folder["id"])
+    recycle(client, "folder", folder["id"], folder["revision"]).raise_for_status()
+    assert client.get("/api/v1" + RULES, params={"preview": blocked}).status_code == 409
+    expected.update(add(name=str(i), target_folder_id=roots["life"]) for i in range(12))
+    other = add(keywords=["不同关键词"])
+    add(enabled=False)
+    valid, many_reads = review()
+    queued, many_writes = create()
+    assert valid == expected | {other} and queued == expected
+    assert many_reads == reads
+    assert many_writes == writes
+
+
+def test_late_rule_enqueue_failure_rolls_back_note_jobs_and_receipt(client, db):
+    from sqlalchemy import event
+    from app.core.errors import Problem
+    from app.core.types import uid
+    from library_state import snapshot
+
+    _, values, _ = rule_setup(client, db)
+    for i in range(50):
+        post(client, RULES, **{**values, "name": str(i)}).raise_for_status()
+    inserts = 0
+
+    def stop(conn, cursor, query, *args):
+        nonlocal inserts
+        if query.startswith("INSERT INTO jobs "):
+            inserts += 1
+            if inserts == 2:
+                raise Problem("INTERRUPTED", "simulate interruption")
+
+    op = uid()
+
+    def send():
+        return post(client, "/notes", title="MySQL", operation_id=op)
+
+    before = snapshot(db)
+    engine = client.app.state.db.engine
+    event.listen(engine, "after_cursor_execute", stop)
+    try:
+        assert send().status_code == 409 and inserts == 2
+    finally:
+        event.remove(engine, "after_cursor_execute", stop)
+    assert snapshot(db) == before
+    created = send().json()["data"]
+    after = snapshot(db)
+    assert len(after["jobs"]) == len(before["jobs"]) + 51
+    assert send().json()["data"] == created and snapshot(db) == after
+
+
 def test_rule_queue_and_worker_do_not_reload_feature_settings_under_one_lock(client, db):
     from collections import Counter
     from unittest.mock import patch
@@ -127,7 +214,7 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
             features[conn] += 1
         if "ai_automation_rules.daily_limit" in sql:
             rules[conn] += 1
-        if "WHERE provider_configs.id =" in sql:
+        if "WHERE provider_configs.id " in sql:
             providers[conn] += 1
 
     event.listen(db.engine, "before_cursor_execute", count)

@@ -3,7 +3,7 @@
 from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
 from app.modules import features
-from sqlalchemy import select, update, func
+from sqlalchemy import select, func
 from app.core.errors import require
 from app.core.types import Command, now, digest
 from .commands import ApplySelection
@@ -12,15 +12,19 @@ from app.infrastructure.schema import jobs
 from app.worker.jobs import enqueue_many, publish
 from app.modules.notes import service as notes
 from app.modules.catalog.schema import closure, note_tags, tags
-from .rule_access import approved, validate_job
+from .rule_access import approvals, validate_job
 from .schema import rules, requests, analyses
 
 
-def keywords_match(rule, note):
-    if not rule["keywords_json"]:
-        return True
-    text = (note["title"] + "\n" + note["markdown"]).casefold()
-    return all(isinstance(word, str) and word.casefold() in text for word in rule["keywords_json"])
+def matching_rules(note, candidates):
+    """Fold a shared note once, and only for rules which need its body."""
+    text = None
+    for rule in candidates:
+        words = rule["keywords_json"] or ()
+        if words and text is None:
+            text = (note["title"] + "\n" + note["markdown"]).casefold()
+        if all(isinstance(w, str) and w.casefold() in text for w in words):
+            yield rule
 
 
 def matches(tx, rule, note):
@@ -38,7 +42,7 @@ def matches(tx, rule, note):
         in_scope
         and note["state"] == "active"
         and not note.get("archived_at")
-        and keywords_match(rule, note)
+        and any(matching_rules(note, [rule]))
     )
 
 
@@ -71,7 +75,10 @@ def entry(tx, rule, note, nonce):
 
 def schedule(tx, pairs, state, nonce=None):
     entries = (entry(tx, rule, note, nonce) for rule, note in pairs)
-    return enqueue_many(tx, "ai_auto_prepare", entries, max_attempts=1, permissions=state)
+    return enqueue_many(
+        tx, "ai_auto_prepare", entries, max_attempts=1, permissions=state,
+        debounce=timedelta(seconds=15) if nonce is None else None,
+    )
 
 
 def on_save(tx, note, document):
@@ -94,19 +101,14 @@ def on_save(tx, note, document):
     state = features.read(tx.conn, tx.library)[1]
     if not state["automation"]:
         return
-    matches = (
-        (rule, note) for rule in candidates
-        if rule["provider_id"] in state["verified"]
+    verified = set(state["verified"])
+    eligible = (
+        rule for rule in candidates
+        if rule["provider_id"] in verified
         and (rule["mode"] != "organize" or not note.get("manual_folder"))
-        and keywords_match(rule, note)
-        and approved(tx, rule, state)
     )
-    for jid in schedule(tx, matches, state):
-        tx.conn.execute(
-            update(jobs)
-            .where(jobs.c.id == jid, jobs.c.state == "pending")
-            .values(run_after=now() + timedelta(seconds=15))
-        )
+    granted = approvals(tx, matching_rules(note, eligible), state)
+    schedule(tx, ((item.rule, note) for item in granted), state)
 
 
 def remaining(tx, rule):
@@ -181,7 +183,7 @@ def pending_matches(tx, rule, limit):
     selected = []
     with tx.conn.execute(query.execution_options(yield_per=8)) as result:
         for note in result.mappings():
-            if (note["id"], note["revision"]) in seen or not keywords_match(rule, note):
+            if (note["id"], note["revision"]) in seen or not any(matching_rules(note, [rule])):
                 continue
             selected.append({k: v for k, v in note.items() if k != "markdown"})
             if len(selected) == limit:
@@ -193,7 +195,7 @@ def preview(db, tx, rule, state):
     """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
     from app.infrastructure.edit import proof
 
-    approval = rule["enabled"] and approved(tx, rule, state)
+    approval = next(approvals(tx, [rule], state), None)
     require(
         approval,
         "RULE_CHANGED",

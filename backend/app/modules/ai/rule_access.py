@@ -1,22 +1,20 @@
-"""Resolve the inputs of one rule approval together, within the caller's transaction."""
+"""Resolve rule approvals together, within the caller's transaction."""
 
 from typing import NamedTuple
 
 from sqlalchemy import select
 
-from app.core.errors import Problem, require
+from app.core.errors import require
 from app.core.types import digest
 from app.modules import features
-from app.modules.catalog.service import paths_for
-from .configuration import provider
-from .schema import rules
+from app.modules.catalog.service import paths_for, visible_paths
+from .schema import providers, rules
 
 
 class Approval(NamedTuple):
     rule: dict
     provider: dict
     target_path: list | None
-    feature_version: str
     token: str
 
 
@@ -30,13 +28,12 @@ def get_rule(tx, id):
     return dict(rule)
 
 
-def grant(tx, rule, state=None):
-    p = provider(tx, rule["provider_id"])
-    target = rule["target_folder_id"]
-    ids = [fid for fid in (rule["source_folder_id"], target) if fid]
-    folders = paths_for(tx.conn, tx.lid, ids, verify=True)
-    paths = [[(f["id"], f["name"]) for f in folders[fid]] for fid in ids]
-    version = (state or features.read(tx.conn, tx.library)[1])["version"]
+def _folders(rule):
+    return [fid for fid in (rule["source_folder_id"], rule["target_folder_id"]) if fid]
+
+
+def _approval(tx, rule, p, folders, version):
+    paths = [[(f["id"], f["name"]) for f in folders[fid]] for fid in _folders(rule)]
     token = digest(
         [
             tx.lid,
@@ -54,26 +51,49 @@ def grant(tx, rule, state=None):
             version,
         ]
     )
+    target = rule["target_folder_id"]
     names = [f["name"] for f in folders[target]] if target else None
-    return Approval(rule, p, names, version, token)
+    return Approval(rule, p, names, token)
 
 
-def approved(tx, rule, state=None):
-    saved = features.setting(tx.conn, tx.library, "rule_scope_" + rule["id"])
-    if not saved:
-        return None
-    try:
-        current = grant(tx, rule, state)
-    except Problem:
-        return None
-    return current if current.token == saved else None
+def save_grant(tx, rule, provider):
+    token = ""
+    if rule["enabled"]:
+        # The save already checked both folders. Read feature defaults after the rule write.
+        folders = paths_for(tx.conn, tx.lid, _folders(rule))
+        version = features.read(tx.conn, tx.library)[1]["version"]
+        token = _approval(tx, rule, provider, folders, version).token
+    features.store(tx, {"rule_scope_" + rule["id"]: token})
+
+
+def approvals(tx, candidates, state=None):
+    """Leave a rule out if its saved scope, provider or any folder is no longer valid."""
+    by_key = {"rule_scope_" + r["id"]: r for r in candidates if r["enabled"]}
+    saved = features.saved(tx.conn, tx.lid, by_key)
+    active = [(r, saved[k]) for k, r in by_key.items() if saved.get(k)]
+    if not active:
+        return
+    ids = {r["provider_id"] for r, _ in active}
+    configs = tx.conn.execute(select(providers).where(
+        providers.c.id.in_(ids), providers.c.library_id == tx.lid
+    )).mappings()
+    configs = {p["id"]: dict(p) for p in configs}
+    folders = visible_paths(tx.conn, tx.lid, (fid for r, _ in active for fid in _folders(r)))
+    version = (state or features.read(tx.conn, tx.library)[1])["version"]
+    for rule, token in active:
+        p = configs.get(rule["provider_id"])
+        if p and all(fid in folders for fid in _folders(rule)):
+            current = _approval(tx, rule, p, folders, version)
+            if current.token == token:
+                yield current
 
 
 def validate_job(tx, payload, state=None):
     if not payload.get("rule_id"):
         return None
     rule = get_rule(tx, payload["rule_id"])
-    current = rule["enabled"] and rule["revision"] == payload["rule_revision"] and approved(tx, rule, state)
+    same = rule["enabled"] and rule["revision"] == payload["rule_revision"]
+    current = same and next(approvals(tx, [rule], state), None)
     require(current, "RULE_PAUSED", "规则已暂停或变更")
     if payload.get("rule_target_path"):
         require(current.target_path == payload["rule_target_path"],

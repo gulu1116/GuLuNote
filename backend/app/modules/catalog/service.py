@@ -124,14 +124,25 @@ def location(tx, id, *fields):
     return _visible(tx.conn, query, id)
 
 
+def _blocked(c, lid, ids):
+    query = _folder_query(lid, folders.c.id).where(folders.c.id.in_(ids))
+    return dict(c.execute(query).all())
+
+
+def visible_paths(c, lid, ids):
+    """Return paths for just the requested, accessible folders in this snapshot."""
+    requested = dict.fromkeys(ids)
+    blocked = _blocked(c, lid, requested) if requested else {}
+    return paths_for(c, lid, (fid for fid in requested if not blocked.get(id_key(fid), True)))
+
+
 def paths_for(c, lid, ids, *, verify=False):
     """Verify in caller order when the folders were not checked in this snapshot."""
     requested = dict.fromkeys(ids)
     paths = defaultdict(list)
     if requested:
         if verify:
-            query = _folder_query(lid, folders.c.id).where(folders.c.id.in_(requested))
-            blocked = dict(c.execute(query).all())
+            blocked = _blocked(c, lid, requested)
             for fid in requested:
                 key = id_key(fid)
                 require_folder(key in blocked, blocked.get(key))

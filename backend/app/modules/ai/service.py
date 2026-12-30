@@ -63,7 +63,7 @@ def prepare_automatic(tx, job, state):
                    source_revision=str(note["revision"]), provider_id=provider["id"])
     plan = preparation.plan(tx, cmd, "analysis", config=provider, source=note)
     plan.payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    scope.freeze(tx, cmd, plan, approval.feature_version)
+    scope.freeze(tx, cmd, plan, state["version"])
     # Suggestions may be applied manually later. Bind approval to the original revision.
     plan.payload["apply_origin"] = scope.apply_origin(scope.edit_rows(tx, [note])[note["id"]])
     plan.payload["rule_target_path"] = approval.target_path

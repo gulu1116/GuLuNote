@@ -57,14 +57,18 @@ def setting(conn, library, key):
     return row[0] if row else _default(library, key)
 
 
+def saved(conn, lid, keys):
+    """Stored values only, including internal scopes which have no default."""
+    c = settings.c
+    return dict(conn.execute(select(c.key, c.value_json).where(
+        c.library_id == lid, c.key.in_(keys)
+    )).all()) if keys else {}
+
+
 def local(conn, library, *keys):
     """Read just the named local values. Outbound permissions require read()."""
     values = {k: _default(library, k) for k in keys if k in DEFAULTS and k not in SCOPES}
-    if values:
-        c = settings.c
-        values.update(conn.execute(select(c.key, c.value_json).where(
-            c.library_id == library["id"], c.key.in_(values)
-        )).all())
+    values.update(saved(conn, library["id"], values))
     return values
 
 

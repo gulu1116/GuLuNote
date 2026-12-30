@@ -139,6 +139,28 @@ def test_batch_jobs_preserve_first_payload_and_return_order(db):
         }
 
 
+def test_debounced_enqueue_refreshes_only_pending_jobs(db, monkeypatch):
+    from app.infrastructure.uow import locked_tx
+    from app.worker import jobs as writer
+
+    timestamp, delay = now(), timedelta(seconds=15)
+    monkeypatch.setattr(writer, "now", lambda: timestamp)
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        entries = [({"n": i}, uid()) for i in range(5)]
+        first = enqueue_many(tx, "probe", entries[:3], debounce=delay)
+        conn.execute(update(jobs).where(jobs.c.id == first[0]).values(state="cancelled"))
+        conn.execute(update(jobs).where(jobs.c.id == first[1]).values(state="running"))
+        timestamp += timedelta(seconds=3)
+        ids = enqueue_many(tx, "probe", entries + [({"n": 8}, entries[3][1])], debounce=delay)
+        assert ids[:3] == first and ids[-1] == ids[3]
+        rows = {r.id: r for r in conn.execute(select(jobs).where(jobs.c.id.in_(ids)))}
+        assert [rows[k].state for k in ids[:5]] == ["cancelled", "running", *["pending"] * 3]
+        for i, key in enumerate(ids[:5]):
+            assert rows[key].payload_json == {"n": i}
+            assert rows[key].run_after == timestamp + timedelta(seconds=12 if i < 2 else 15)
+
+
 def test_rollback_and_fencing(db):
     with db.engine.connect() as c:
         epoch = db.identity(c)["epoch"]

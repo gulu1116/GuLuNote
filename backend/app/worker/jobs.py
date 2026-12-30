@@ -1,6 +1,6 @@
 """Transactional job writes for business services, independent of the dispatcher."""
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from app.core.errors import require
 from app.core.types import now, uid
@@ -13,7 +13,7 @@ def enqueue(tx, kind, payload, dedupe, max_attempts=3, *, permissions=None):
     return enqueue_many(tx, kind, [(payload, dedupe)], max_attempts, permissions=permissions)[0]
 
 
-def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None):
+def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None, debounce=None):
     """Under the library lock, keep the first job per key and return IDs in input order."""
     entries = list(entries)
     if not entries:
@@ -34,13 +34,16 @@ def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None):
             jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch, jobs.c.dedupe_key.in_(keys)
         )
     ).all())
-    rows = []
+    rows, pending = [], {}
     for payload, dedupe in entries:
         if dedupe in ids:
+            if debounce:
+                pending[ids[dedupe]] = now() + debounce
             continue
         ids[dedupe] = uid()
         if state:
             payload = {**payload, "feature_version": state["version"]}
+        created = now()
         rows.append(dict(
             id=ids[dedupe],
             library_id=tx.lid,
@@ -53,14 +56,21 @@ def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None):
             phase="queued",
             attempt=0,
             max_attempts=max_attempts,
-            run_after=now(),
+            run_after=created + debounce if debounce else created,
             cancel_requested=False,
             progress_current=0,
             progress_total=1,
-            created_at=now(),
+            created_at=created,
         ))
-    if rows:
-        tx.conn.execute(jobs.insert(), rows)
+    # Bound the driver's serialized parameters, especially for outbound job payloads.
+    batch = 50 if state else 512
+    for i in range(0, len(rows), batch):
+        tx.conn.execute(jobs.insert(), rows[i:i + batch])
+    if pending:
+        # A duplicate may already be running, cancelled or complete.
+        tx.conn.execute(update(jobs).where(
+            jobs.c.id.in_(pending), jobs.c.state == "pending"
+        ).values(run_after=case(pending, value=jobs.c.id)))
     return [ids[key] for key in keys]
 
 
