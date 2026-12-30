@@ -1,5 +1,5 @@
 export const planPeriods: readonly string[] = ["day", "week", "month", "year"];
-const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+const isoDate = /^\d{4}-(?:0[1-9]|1[0-2])-\d{2}$/;
 export const DAY_MS = 86_400_000;
 export const mondayIndex = (date: Date) => (date.getUTCDay() + 6) % 7;
 export const utcDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -9,22 +9,28 @@ export const moveDay = (iso: string, n: number) =>
 
 /** 对齐到计划周期的首日，再按相同单位偏移。库日用 UTC 运算，不随设备夏令时变化。 */
 export function planDate(kind: string, value: string, delta?: number) {
-  if (!planPeriods.includes(kind) || !isoDate.test(value))
+  if (
+    typeof value !== "string" ||
+    !isoDate.test(value) ||
+    !planPeriods.includes(kind)
+  )
     return "";
   let d = new Date(value + "T12:00:00Z");
-  if (Number.isNaN(d.getTime()) || utcDay(d) !== value) return "";
-  if (kind === "week") d.setUTCDate(d.getUTCDate() - mondayIndex(d));
-  if (kind === "month" || kind === "year") d.setUTCDate(1);
-  if (kind === "year") d.setUTCMonth(0);
-  if (delta === undefined) return kind === "day" ? value : utcDay(d);
-
-  // 年份 0000 的第一周可能跨入负年份，保持旧客户端对十位截断日期的解析。
-  if (d.getUTCFullYear() < 0) d = new Date(utcDay(d) + "T12:00:00Z");
-  if (kind === "month") d.setUTCMonth(d.getUTCMonth() + delta);
-  else if (kind === "year") d.setUTCFullYear(d.getUTCFullYear() + delta);
+  // 年月已在范围内。非法的日会溢出到下月或得到 NaN。
+  if (d.getUTCDate() !== Number(value.slice(8))) return "";
+  if (kind === "week") {
+    d.setUTCDate(d.getUTCDate() - mondayIndex(d));
+    // 年份 0000 的第一周可能跨入负年份，保持旧客户端对十位截断日期的解析。
+    if (delta !== undefined && d.getUTCFullYear() < 0)
+      d = new Date(utcDay(d) + "T12:00:00Z");
+  }
+  if (kind === "month") d.setUTCMonth(d.getUTCMonth() + (delta ?? 0), 1);
+  else if (kind === "year")
+    d.setUTCFullYear(d.getUTCFullYear() + (delta ?? 0), 0, 1);
+  else if (delta === undefined) return kind === "day" ? value : utcDay(d);
   else d.setUTCDate(d.getUTCDate() + (kind === "week" ? 7 : 1) * delta);
   const result = utcDay(d);
-  return isoDate.test(result) ? result : "";
+  return delta === undefined || isoDate.test(result) ? result : "";
 }
 
 export function weekDates(date: string) {

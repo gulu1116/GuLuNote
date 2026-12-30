@@ -107,6 +107,17 @@ it("the week view includes different scheduled and due days, but not adjacent we
   expect(planDate("day", "2026-02-30", 1)).toBe("");
 });
 
+it("只对有效库日做周期对齐，保留世纪闰年和四位年份边界", () => {
+  for (const day of [
+    "1900-02-29", "2024-00-01", "2024-13-03", "2024-03-00", "2024-04-31", "2024-1-1",
+  ]) expect(planDate("year", day)).toBe("");
+  expect(planDate("year", "2000-02-29", 1)).toBe("2001-01-01");
+  expect(planDate("month", "0099-12-31", 1)).toBe("0100-01-01");
+  expect(planDate("month", "2024-03-31", -1)).toBe("2024-02-01");
+  expect(planDate("day", "0000-01-01", -1)).toBe("");
+  expect(planDate("year", "9999-12-31", 1)).toBe("");
+});
+
 it("week placement is unique and planned date wins over deadline", () => {
   const t = {
     ...task,
