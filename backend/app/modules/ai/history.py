@@ -7,7 +7,7 @@ from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import iso
 from app.worker import ACTIVE_JOBS
-from app.infrastructure.schema import history_epochs, jobs
+from app.infrastructure.schema import history_epochs, id_key, jobs
 from app.modules.notes import service as notes
 from . import ACTIVE_REQUESTS, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
@@ -113,7 +113,7 @@ def selected_hashes(tx, rows):
             # A deleted or inaccessible item must only redact its own request.
             continue
         for rid, selected in group.items():
-            result[rid] = {nid: hashes[nid] for nid in selected if nid in hashes}
+            result[rid] = {nid: hashes[nid] for nid in map(id_key, selected) if nid in hashes}
     return result
 
 

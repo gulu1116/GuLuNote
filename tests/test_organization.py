@@ -139,6 +139,51 @@ def test_undo_to_inbox_preserves_later_favorite(client, db, monkeypatch):
     assert restored["markdown"] == saved["markdown"]
 
 
+def test_analysis_preserves_submitted_ids_and_uses_stored_keys_for_evidence(client, db):
+    from app.modules.ai.schema import batches, citations, requests
+    from ai_commands import confirmed_post
+    from app.infrastructure.schema import jobs
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]["id"]
+    first, second, third = [
+        post(client, "/notes", title=title, markdown="保留正文").json()["data"] for title in "甲乙丙"
+    ]
+    single = first["id"] + " "
+    selected = [third["id"] + "  ", second["id"]]
+    route = "/ai/organization/batches"
+    response = confirmed_post(client, "/ai/analyses", note_id=single, provider_id=provider,
+                              source_revision=first["revision"])
+    assert response.status_code == 202, response.text
+    rid = response.json()["data"]["request_id"]
+    response = confirmed_post(client, route, note_ids=selected, provider_id=provider)
+    assert response.status_code == 202, response.text
+    bid = response.json()["data"]["id"]
+    with db.engine.connect() as conn:
+        items = conn.scalar(select(batches.c.items_json).where(batches.c.id == bid))
+        assert [(item["note_id"], item["title"]) for item in items] == list(zip(selected, "丙乙"))
+        keys = [rid] + [item["request_id"] for item in items]
+        for supplied, key in zip([single, *selected], keys, strict=True):
+            scope, payload = conn.execute(select(requests.c.scope_json, jobs.c.payload_json)
+                .join(jobs, requests.c.job_id == jobs.c.id).where(requests.c.id == key)).one()
+            assert scope["note_ids"] == [supplied]
+            assert payload["frozen"]["options"]["note_id"] == supplied
+            assert payload["apply_origin"]["id"] == supplied.rstrip(" ")
+            note_id = conn.scalar(select(citations.c.note_id).where(citations.c.request_id == key))
+            assert note_id == supplied.rstrip(" ")
+    for _ in range(3):
+        assert run_once(db)
+    response = client.get("/api/v1" + route + "/" + bid)
+    assert response.status_code == 200, response.text
+    summaries = [r["result"] for r in response.json()["data"]["items"]]
+    assert [r["apply_origin"]["id"] for r in summaries] == [third["id"], second["id"]]
+    for key, source in zip(keys, (first, third, second), strict=True):
+        result = client.get("/api/v1/ai/requests/" + key).json()["data"]
+        assert result["state"] == "completed" and result["apply_origin"]["id"] == source["id"]
+        citation, = result["evidence"]
+        assert citation["state"] == "active" and citation["excerpt"] == source["markdown"]
+
+
 def test_batch_is_recoverable_and_each_note_can_fail_independently(client, db):
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]

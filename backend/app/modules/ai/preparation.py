@@ -5,6 +5,7 @@ from typing import NamedTuple
 import json
 from sqlalchemy import select
 from app.core.types import now, digest, iso
+from app.infrastructure.schema import id_key
 from app.core.errors import require, Problem
 from app.modules import features
 from app.modules.notes import service as notes
@@ -108,7 +109,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     if kind == "question":
         sources.trim_scope(scope)
     if kind == "analysis":
-        require(source["id"] == cmd.note_id and source["revision"] == int(cmd.source_revision),
+        require(source["id"] == id_key(cmd.note_id) and source["revision"] == int(cmd.source_revision),
                 "STALE_ANALYSIS", "笔记已变化")
     coverage, metadata = {}, {}
     if global_search:

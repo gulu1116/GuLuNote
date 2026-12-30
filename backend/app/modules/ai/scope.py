@@ -136,10 +136,10 @@ def review(db, tx, cmd, preview=False):
         directories = directory_index(tx)
         originals_by_id = edit_rows(tx, rows)
         selections = [(Analysis(
-            operation_id=str(UUID(digest([cmd.operation_id, row["id"]])[:32], version=4)),
+            operation_id=str(UUID(digest([cmd.operation_id, nid])[:32], version=4)),
             library_epoch=tx.epoch, library_id=tx.lid, provider_id=p["id"],
-            note_id=row["id"], source_revision=str(row["revision"]), mode=cmd.mode), row)
-            for row in rows]
+            note_id=nid, source_revision=str(row["revision"]), mode=cmd.mode), row)
+            for nid, row in zip(cmd.note_ids, rows, strict=True)]
     else:
         if isinstance(cmd, Question):
             require("scope" in cmd.model_fields_set, "INVALID_INPUT", "请明确选择资料范围", 422)
@@ -151,7 +151,7 @@ def review(db, tx, cmd, preview=False):
         view = freeze(tx, item, plan, state["version"], directories)
         originals(db, plan.evidence)
         if isinstance(item, Analysis) or plan.payload["selection"]:
-            nid = item.note_id if isinstance(item, Analysis) else plan.payload["selection"]["note_id"]
+            (nid,) = plan.members  # Sign the stored key, keeping the submitted ID in the scope.
             original = originals_by_id.get(nid) or edit_rows(tx, [plan.members[nid]])[nid]
             plan.payload["apply_origin"] = apply_origin(original)
             view["origin_digest"] = digest(plan.payload["apply_origin"])

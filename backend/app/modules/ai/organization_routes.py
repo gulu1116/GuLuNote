@@ -23,7 +23,7 @@ def register(app):
             plans = scope.review(db, tx, cmd)
             bid, items = uid(), []
             for id, plan in zip(cmd.note_ids, plans, strict=True):
-                note = plan.members[id]
+                note = plan.evidence[0]
                 result = service.persist(tx, plan)
                 items.append(
                     {"note_id": id, "title": note["title"], "request_id": result["request_id"]}
