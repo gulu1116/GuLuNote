@@ -115,7 +115,7 @@ def collect(tx, cmd, notes, terms):
 
     def ranked_tasks():
         c = tasks.c
-        query = sources.task_query(tx, {"kind": "all"}, ()).with_only_columns(
+        query = sources.current_tasks(tx).with_only_columns(
             c.id, c.title, c.description, c.revision, c.priority, c.status, c.created_at, c.updated_at,
             c.cancelled_at, c.completed_at, c.start_date, c.start_utc, c.end_utc, c.due_date,
             c.plan_kind, c.plan_start)

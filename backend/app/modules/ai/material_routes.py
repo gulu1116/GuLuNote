@@ -32,7 +32,7 @@ def register(app):
             scope = dict(kind="all", include_archived=include_archived)
             choices = [
                 ("note", sources.eligible(tx, scope), notes, notes.c.markdown),
-                ("task", sources.task_query(tx, scope, []), tasks, tasks.c.description),
+                ("task", sources.current_tasks(tx), tasks, tasks.c.description),
             ]
             if settings["projects_enabled"]:
                 choices.append(

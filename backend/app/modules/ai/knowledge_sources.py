@@ -5,13 +5,14 @@ from collections import defaultdict
 from sqlalchemy import LargeBinary, cast, select
 
 from app.core.types import digest
+from app.infrastructure.schema import id_key
 from app.core.errors import Problem
 from app.modules.assets.schema import assets
 from app.modules.notes import service as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.catalog.service import paths_for
 from . import global_extras, materials, retrieval, sources, task_history
-from .history import readable
+from .history import grouped_citations, readable_requests
 from .schema import requests, citations
 
 
@@ -43,17 +44,20 @@ def snapshot(tx, evidence):
     return rows
 
 
-def card_tasks(tx, request_id):
-    if not request_id:
+def card_tasks(tx, groups):
+    ids = {rid for rid, items in groups if rid and any(s["kind"] == "task" for s in items)}
+    if not ids:
         return {}
-    request = tx.conn.execute(select(requests.c.kind, requests.c.state, requests.c.scope_json,
-                                     requests.c.result_json).where(
-        requests.c.id == request_id, readable(requests, tx.library))).mappings().first()
-    if not request:
-        return {}
-    evidence = tx.conn.execute(select(citations).where(
-        citations.c.request_id == request_id, citations.c.source_kind == "task")).mappings()
-    return task_history.resolve(tx, request, evidence, card=True)
+    c = requests.c
+    query = readable_requests(
+        tx.library, c.id, c.kind, c.state, c.scope_json, c.result_json["citations"].label("cited")
+    ).where(c.id.in_(ids))
+    found = {r["id"]: r for r in tx.conn.execute(query).mappings()}
+    e = citations.c
+    evidence = grouped_citations(tx.conn, found, e.source_id, e.source_kind, e.evidence_id, e.state,
+                                 e.title, e.excerpt, e.source_revision, e.content_hash, source_kind="task")
+    return {(rid, source["source_id"]): (source, change) for rid, source, change
+            in task_history.resolve(tx, found, evidence, card=True)}
 
 
 def missing(item):
@@ -108,7 +112,7 @@ def inspect_groups(tx, groups):
     """Fill the display copies in one read snapshot. Task grants stay bound to their request."""
     by_note = defaultdict(list)
     attachments = []
-    tasks = {}
+    tasks = card_tasks(tx, groups)
     project_lookup = None
     for request_id, items in groups:
         for item in items:
@@ -128,10 +132,8 @@ def inspect_groups(tx, groups):
                         item.update(status="changed", current_title=project["title"],
                                     current_excerpt=project["excerpt"])
                 elif item["kind"] == "task":
-                    if request_id not in tasks:
-                        tasks[request_id] = card_tasks(tx, request_id)
-                    t, unchanged = task_history.compare(tasks[request_id], item.get("id"), item)
-                    if not unchanged:
+                    t = task_history.card_change(tasks, id_key(request_id), item)
+                    if t is not None:
                         item.update(
                             status="changed", current_excerpt=t["title"] + "\n" + t["description"]
                         )

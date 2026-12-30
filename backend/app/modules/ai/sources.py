@@ -104,11 +104,24 @@ def canonical_scope(scope):
     return value
 
 
+def current_tasks(tx):
+    return select(tasks).where(tasks.c.library_id == tx.lid, CURRENT_TASK)
+
+
+def requires_task_link(scope):
+    return scope["kind"] not in ("all", "selected_objects")
+
+
+def task_list_allows(scope, id):
+    # CHAR comparisons in SQL can match a padded ID. Keep explicit lists exact.
+    return id in scope["task_ids"] if "task_ids" in scope else scope.get("kind") != "selected_objects"
+
+
 def task_query(tx, scope, allowed):
-    query = select(tasks).where(tasks.c.library_id == tx.lid, CURRENT_TASK)
+    query = current_tasks(tx)
     if scope["kind"] == "selected_objects":
         return query.where(tasks.c.id.in_(scope.get("task_ids", [])))
-    if scope["kind"] != "all":
+    if requires_task_link(scope):
         query = query.where(
             tasks.c.id.in_(
                 select(task_links.c.task_id).where(
@@ -178,7 +191,7 @@ def validator(tx, request, evidence, allowed=None):
                 task_hashes = {t["id"]: task_hash(t) for t in rows}
             tid = e["source_id"]
             valid = ((scope.get("include_global") or scope.get("include_tasks")) and tid in task_hashes
-                     and task_hashes[tid] == e["content_hash"] and ("task_ids" not in scope or tid in scope["task_ids"]))
+                     and task_hashes[tid] == e["content_hash"] and task_list_allows(scope, tid))
         elif kind == "project":
             id = e["source_id"]
             valid = scope.get("include_global") or (scope["kind"] == "selected_objects"

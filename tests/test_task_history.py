@@ -202,6 +202,61 @@ def test_mapped_boundary(client, db):
     boundary(client, db, True)
 
 
+def test_task_grants_never_cross_requests_on_one_page(client, db, sql_calls):
+    from app.core.types import uid
+    from app.modules.ai.history import snapshots
+    from app.modules.ai.schema import knowledge_cards as cards
+    from ai_commands import add_history
+
+    enable(client)
+    pid = post(client, "/providers", display_name="mock", kind="mock").json()["data"]["id"]
+    note, other = [post(client, "/notes", title=t).json()["data"]["id"] for t in "AB"]
+    tid = post(client, "/tasks", title="任务原文", note_ids=[note]).json()["data"]["id"]
+    scope = dict(kind="selected_objects", task_ids=[tid], include_tasks=True)
+    rid = send(client, "/ai/questions", provider_id=pid, scope=scope, question="任务")["request_id"]
+    url = "/ai/requests/" + rid
+    item, = client.get(API + url[1:]).json()["data"]["evidence"]
+    with patch("app.modules.ai.service.invoke", return_value={
+        "answer": "概要", "citations": [item["evidence_id"]]
+    }):
+        drain(db)
+    assert post(client, url + "/actions", kind="note").status_code == 200
+    with db.engine.begin() as conn:
+        req = conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
+        card = conn.execute(select(cards).where(cards.c.request_id == rid)).mappings().one()
+        source = conn.execute(select(citations).where(citations.c.request_id == rid)).mappings().one()
+        linked = dict(kind="selected_notes", include_tasks=True)
+        copies = [
+            dict(req, id=uid()),
+            dict(req, id=uid(), result_json=dict(answer="未引用", citations=[])),
+            dict(req, id=uid(), scope_json=dict(scope, task_ids=[uid()])),
+            dict(req, id=uid(), scope_json=dict(scope, note_ids=[uid()])),
+            dict(req, id=uid(), scope_json=dict(linked, note_ids=[note])),
+            dict(req, id=uid(), scope_json=dict(linked, note_ids=[other])),
+            dict(req, id=uid(), scope_json=dict(scope, task_ids=[], note_ids=[note])),
+        ]
+        add_history(conn, copies)
+        ids = [r["id"] for r in copies]
+        conn.execute(cards.insert(), [dict(card, id=uid(), request_id=i) for i in ids])
+        conn.execute(citations.insert(), [dict(source, request_id=i) for i in ids])
+
+    sql_calls.clear()
+    listing = client.get(API + "ai/cards?include_summary=true").json()["data"]["items"]
+    assert len(listing) == 8
+    assert {c["request_id"] for c in listing if c["state"] == "current"} == {rid, ids[0], ids[4]}
+    for c in listing:
+        if c["state"] != "current":
+            assert c["state"] == "missing" and c["sources"][0]["excerpt"] == ""
+    costs = [sum("FROM " + table + " " in q for q in sql_calls if q.startswith("SELECT"))
+             for table in ("ai_citations", "tasks")]
+    with db.read_library(snapshot=True) as (conn, lib):
+        history = list(snapshots(conn, lib, [rid, *ids]))
+    assert {h["id"] for h in history if h["evidence"][0]["state"] == "active"} == {
+        rid, ids[0], ids[1], ids[4],
+    }
+    assert costs == [1, 3]
+
+
 def test_mixed_task_citations_redact_only_the_unverifiable_items(client, db):
     from app.modules.tasks.schema import tasks
 

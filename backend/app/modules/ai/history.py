@@ -117,9 +117,11 @@ def selected_hashes(tx, rows):
     return result
 
 
-def grouped_citations(conn, request_ids, *fields):
+def grouped_citations(conn, request_ids, *fields, source_kind=None):
     evidence = defaultdict(list)
     query = select(citations.c.request_id, *fields) if fields else select(citations)
+    if source_kind:
+        query = query.where(citations.c.source_kind == source_kind)
     for row in conn.execute(query.where(citations.c.request_id.in_(request_ids))).mappings():
         evidence[row["request_id"]].append(dict(row))
     return evidence
@@ -154,6 +156,8 @@ def snapshots(conn, library, ids, *, include_evidence=True):
     evidence = grouped_citations(conn, found)
     tx = ReadContext(conn, library)
     hashes = selected_hashes(tx, (found[id] for id in evidence))
+    current = {(rid, source["source_id"]) for rid, source, change
+               in task_history.resolve(tx, found, evidence) if change is None}
     for id in ids:
         r = found.get(id)
         require(r, "NOT_FOUND", "请求不存在", 404)
@@ -177,13 +181,11 @@ def snapshots(conn, library, ids, *, include_evidence=True):
             data["error"] = r["last_error"]
 
         ev = evidence[id]
-        tasks = task_history.resolve(tx, r, ev)
         check_source = None
         for e in ev:
             try:
                 if e["source_kind"] == "task" and r["state"] == "completed":
-                    _, unchanged = task_history.compare(tasks, e["source_id"])
-                    require(unchanged, "SOURCES_CHANGED", "待办内容已变化")
+                    require((id, e["source_id"]) in current, "SOURCES_CHANGED", "待办内容已变化")
                 else:
                     if check_source is None:
                         check_source = sources.validator(tx, r, ev, hashes.get(id))
