@@ -217,6 +217,37 @@ def test_streak_skips_whole_pauses_and_counts_the_first_resumed_day():
     assert list(planned_days(row, first, date(2026, 1, 1))) == [first, date(2026, 1, 1)]
 
 
+def test_habit_plan_advances_once_across_overlapping_pauses_and_rule_changes():
+    from datetime import date
+    from app.modules.routines.habits import planned_days, streaks
+
+    class Rules(list):
+        scans = 0
+
+        def __reversed__(self):
+            self.scans += 1
+            return super().__reversed__()
+
+    def day(n):
+        return date(2024, 1, n)
+
+    rules = Rules([
+        {"from": str(day(1)), "weekdays": list(range(7))},
+        {"from": str(day(5)), "weekdays": [4]},
+        {"from": str(day(3)), "weekdays": [0, 2, 4, 6]},
+    ])
+    pauses = [[str(day(6)), str(day(8))], [str(day(5)), "2024-01-07T12:00"]]
+    row = dict(start_day=day(1), end_day=None, rules=rules, breaks=pauses)
+    assert list(planned_days(row, day(1), day(12))) == list(map(day, [1, 2, 3, 8, 10, 12]))
+    # Ignore a future check and inactive days. Today's incomplete check is still open.
+    hits = set(map(day, [1, 2, 3, 4, 5, 8, 12]))
+    assert streaks(row, hits, day(10), day(10)) == dict(current=4, longest=4, last_day=str(day(8)))
+    assert streaks(row, hits, day(11), day(11)) == dict(current=0, longest=4, last_day=str(day(8)))
+    assert streaks(row, hits, day(12), day(12)) == dict(current=1, longest=4, last_day=str(day(12)))
+    assert rules.scans == 4
+    assert row["breaks"][0][0] == str(day(6))
+
+
 def test_habit_aggregates_skip_remarks_and_respect_the_report_cutoff(client, clock, sql_calls):
     key = post(client, H, action="create", title="Study", start_day="2026-10-31")["id"]
     for revision, day in enumerate(["2026-10-31", "2026-11-01", "2026-11-02"], 1):

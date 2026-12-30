@@ -1,6 +1,7 @@
 """计划版本和暂停区间均按库日。打卡唯一键是目标、日期。"""
 
 from bisect import bisect_left
+from operator import itemgetter
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Literal
@@ -91,31 +92,52 @@ def records(conn, lid, *scope, visible=()):
     return data
 
 
-def planned_days(row, start, end):
-    """Yield scheduled dates, jumping to the first possible day after each pause."""
+def planned_days(row, start, end, *, checks=None):
+    """Yield scheduled days. For streaks only the first miss between checks matters."""
     day = row["start_day"] if start < row["start_day"] else start
     if row["end_day"] and end > row["end_day"]:
         end = row["end_day"]
+    if day > end:
+        return
+    rules, weekdays = [], ()
+    key = day.isoformat()
+    # The last matching rule wins, including when older entries are out of order.
+    for rule in reversed(row["rules"]):
+        if rule["from"] <= key:
+            weekdays = rule["weekdays"]
+            break
+        if day < end and (not rules or rule["from"] < rules[-1]["from"]):
+            rules.append(rule)
+    pauses = [p for p in row["breaks"] if not p[1] or key < p[1]]
+    if len(pauses) > 1:
+        pauses.sort(key=itemgetter(0), reverse=True)
     while day <= end:
-        key = day.isoformat()
-        for pause, resume in row["breaks"]:
-            if pause <= key and (not resume or key < resume):
-                if not resume or resume > end.isoformat():
-                    return
-                # Keep the original string comparison for stored boundaries.
+        if pauses or rules:
+            key = day.isoformat()
+        while pauses and pauses[-1][0] <= key:
+            _, resume = pauses.pop()
+            if not resume or resume > end.isoformat():
+                return
+            if key < resume:
+                # Keep legacy boundaries as strings, even those with time suffixes.
                 rest = range(day.toordinal() + 1, end.toordinal() + 1)
                 first = bisect_left(rest, resume, key=lambda d: date.fromordinal(d).isoformat())
                 day = date.fromordinal(rest[first])
-                break
-        else:
-            for rule in reversed(row["rules"]):
-                if rule["from"] <= key:
-                    if day.weekday() in rule["weekdays"]:
-                        yield day
-                    break
-            if day == end:
-                return
-            day += DAY
+                key = day.isoformat()
+        while rules and rules[-1]["from"] <= key:
+            weekdays = rules.pop()["weekdays"]
+        if day.weekday() in weekdays:
+            yield day
+            if checks:
+                i = bisect_left(checks, day)
+                if i == len(checks):
+                    return
+                if checks[i] > day:
+                    day = checks[i]
+                    continue
+        if day == end:
+            return
+        day += DAY
 
 
 def planned(row, day):
@@ -125,24 +147,15 @@ def planned(row, day):
 def streaks(row, checked, end, today):
     current = longest = 0
     last = None
-    end = min(end, row["end_day"] or end)
-
-    def missed(until):
-        # One missed planned day breaks a run. Ignore unscheduled days and unfinished today.
-        return last and last < until and any(planned_days(row, last + DAY, until))
-
-    for day in sorted(checked):
-        if day > end:
-            break
-        if not planned(row, day):
-            continue
-        if missed(day - DAY):
-            current = 0
-        current += 1
-        longest = max(longest, current)
-        last = day
-    if missed(min(end, today - DAY)):
-        current = 0
+    if checked:
+        hits = sorted(checked)
+        for day in planned_days(row, hits[0], end, checks=hits):
+            if day in checked:
+                current += 1
+                longest = max(longest, current)
+                last = day
+            elif day < today:
+                current = 0
     return dict(current=current, longest=longest, last_day=str(last) if last else None)
 
 
@@ -221,12 +234,19 @@ def snapshot(conn, library, clock, flags, week, month):
     days = list(day_range(week, week + DAY * 6))
     calendar = list(day_range(month, (month + DAY * 32).replace(day=1) - DAY))
     visible = {*calendar, *days, today}
+    intervals = []
+    for day in sorted(visible):
+        if intervals and day - intervals[-1][1] == DAY:
+            intervals[-1][1] = day
+        else:
+            intervals.append([day, day])
     checks = records(conn, lid, visible=visible) if goals else {}
     info = _summary(goals, checks, today - DAY * today.weekday(), today, today)
     targets = info.pop("targets")
     refs = diary_refs(conn, lid) if any(r["status"] == "archived" for r in goals) else {}
     for row, stats in zip(goals, targets):
         history = checks.get(row["id"], {})
+        scheduled = {d for first, last in intervals for d in planned_days(row, first, last)}
         stats.update(
             icon=row["icon"],
             remark=row["remark"],
@@ -234,7 +254,7 @@ def snapshot(conn, library, clock, flags, week, month):
             end_day=str(row["end_day"]) if row["end_day"] else None,
             revision=row["revision"],
             rule=row["rules"][-1],
-            cells={str(d): history.get(d) for d in visible if planned(row, d)},
+            cells={str(d): history.get(d) for d in visible if d in scheduled},
             impact=impact(row, checks, refs) if row["status"] == "archived" else None,
         )
     groups = None
