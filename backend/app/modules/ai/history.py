@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
@@ -131,9 +131,14 @@ def _snapshot_hashes(tx, found, evidence):
     return result
 
 
-def grouped_citations(conn, request_ids, *fields, source_kind=None):
+def grouped_citations(conn, request_ids, *fields, source_kind=None, check_only=False):
     evidence = defaultdict(list)
-    query = select(citations.c.request_id, *fields) if fields else select(citations)
+    c = citations.c
+    if check_only:
+        # Note checks use content hashes. Task and global citations may need their original text.
+        fields = (c.note_id, c.source_kind, c.source_id, c.state, c.content_hash, c.source_revision,
+                  c.title, c.metadata_json, case((c.source_kind != "note", c.excerpt)).label("excerpt"))
+    query = select(c.request_id, *fields) if fields else select(citations)
     if source_kind:
         query = query.where(citations.c.source_kind == source_kind)
     for row in conn.execute(query.where(citations.c.request_id.in_(request_ids))).mappings():
@@ -167,7 +172,7 @@ def snapshots(conn, library, ids, *, include_evidence=True):
         jobs.c.progress_current, jobs.c.progress_total, job_summary, analyses,
     ).outerjoin(analyses, analyses.c.id == requests.c.id).where(requests.c.id.in_(ids))
     found = {r["id"]: r for r in conn.execute(query).mappings()}
-    evidence = grouped_citations(conn, found)
+    evidence = grouped_citations(conn, found, check_only=not include_evidence)
     tx = ReadContext(conn, library)
     hashes = _snapshot_hashes(tx, found, evidence)
     valid_extra = global_extras.validator(tx, (

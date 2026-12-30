@@ -184,6 +184,33 @@ def test_analysis_preserves_submitted_ids_and_uses_stored_keys_for_evidence(clie
         assert citation["state"] == "active" and citation["excerpt"] == source["markdown"]
 
 
+def test_batch_and_note_status_verify_sources_without_copying_the_note_body(client, monkeypatch):
+    from app.modules.ai import history
+
+    enable(client)
+    text = "保留整篇原文。\n" * 2000
+    note = post(client, "/notes", title="长文", markdown=text).json()["data"]
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]
+    batch = send(client, "/ai/organization/batches", note_ids=[note["id"]], provider_id=provider["id"])
+    fetch = history.grouped_citations
+    read = []
+
+    def capture(*args, **kwargs):
+        grouped = fetch(*args, **kwargs)
+        read.extend(len(e.get("excerpt") or "") for group in grouped.values() for e in group)
+        return grouped
+
+    monkeypatch.setattr(history, "grouped_citations", capture)
+    data = client.get("/api/v1/ai/organization/batches/" + batch["id"]).json()["data"]
+    result = data["items"][0]["result"]
+    assert "evidence" not in result
+    assert client.get(f"/api/v1/notes/{note['id']}/ai-state").json()["data"]["active"] == result
+    detail = client.get("/api/v1/ai/requests/" + result["id"]).json()["data"]
+    assert detail.pop("evidence")[0]["excerpt"] == text
+    assert detail == result
+    assert read == [0, 0, len(text)]
+
+
 def test_batch_rejects_two_spellings_of_one_note_before_enqueuing(client, db):
     from ai_commands import confirmed_post
     from app.modules.ai.schema import batches, requests

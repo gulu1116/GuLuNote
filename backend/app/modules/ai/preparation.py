@@ -292,7 +292,7 @@ def previous_turns(tx, request, members):
         return history, turns, excluded
     scope = request["scope_json"]
     expected = sources.canonical_scope(scope)
-    citations_by_turn = grouped_citations(tx.conn, [row["id"] for row in prior])
+    citations_by_turn = grouped_citations(tx.conn, [row["id"] for row in prior], check_only=True)
     for old in reversed(prior):
         if sources.canonical_scope(old["scope_json"]) != expected:
             excluded.append(dict(id=old["id"], reason="历史范围不一致"))
