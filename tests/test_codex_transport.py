@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.codex_bridge.limits import MAX_BRIDGE_BYTES
+from app.codex_bridge.transport import MAX_BRIDGE_BYTES
 from app.codex_bridge.server import Handler, Manager
 
 
@@ -60,6 +60,43 @@ def test_large_unicode_context_crosses_the_real_http_frame_without_truncation(tm
         server.server_close()
         thread.join(timeout=2)
         manager.close()
+
+
+def test_pipe_frames_preserve_lengths_at_chunk_and_payload_limits(monkeypatch):
+    import struct
+    from app.codex_bridge import transport
+
+    frame = bytearray()
+
+    def write(handle, part):
+        assert 0 < len(part) <= 65536
+        frame.extend(part)
+        return 0, len(part)
+
+    def read(handle, size):
+        end = min(size, 16383)
+        piece = bytes(frame[:end])
+        del frame[:end]
+        return 0, piece
+
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=OSError))
+    monkeypatch.setitem(sys.modules, "win32file", SimpleNamespace(ReadFile=read, WriteFile=write))
+    for length in (65531, 65532, 65533, MAX_BRIDGE_BYTES):
+        body = b'"' + b'x' * (length - 2) + b'"'
+        transport._send(None, body)
+        assert frame[:4] == struct.pack("!I", length)
+        assert transport._receive(None, 2) == json.loads(body)
+        assert not frame
+    transport._send(None, {"action": "health"})
+    assert transport._receive(None, 2) == {"action": "health"}
+    for length in (0, MAX_BRIDGE_BYTES + 1):
+        with pytest.raises(ValueError):
+            transport._send(None, b"x" * length)
+        assert not frame
+        frame.extend(struct.pack("!I", length))
+        with pytest.raises(ValueError):
+            transport._receive(None, 2)
+        assert not frame
 
 
 def test_windows_pipe_writes_the_bytes_checked_before_handoff(monkeypatch):

@@ -12,7 +12,7 @@ import time
 from uuid import UUID
 
 from .protocol import BridgeError, CodexProcess, VERSION
-from .limits import MAX_BRIDGE_BYTES
+from . import transport
 
 
 class Manager:
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.path != "/call" or not 0 < length <= MAX_BRIDGE_BYTES:
+            if self.path != "/call" or not 0 < length <= transport.MAX_BRIDGE_BYTES:
                 raise BridgeError("INVALID_INPUT")
             self.connection.settimeout(10)
             data = json.loads(self.rfile.read(length))
@@ -181,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             status, result = 422, {"error": "INVALID_INPUT"}
         except Exception:
             status, result = 503, {"error": "CODEX_UNAVAILABLE"}
-        body = json.dumps(result, ensure_ascii=False).encode()
+        body = transport.encode(result)
         try:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -199,11 +199,9 @@ def main():
     if version != "codex-cli " + VERSION:
         raise RuntimeError("Unsupported Codex binary version")
     if os.name == "nt":
-        from .transport import serve_pipe
-
         manager = Manager(os.environ["GULUNOTE_CODEX_AUTH"])
         atexit.register(manager.close)
-        serve_pipe(os.environ["GULUNOTE_CODEX_PIPE"], manager)
+        transport.serve_pipe(os.environ["GULUNOTE_CODEX_PIPE"], manager)
         return
     os.umask(0o077)
     path = Path("/run/codex/bridge.sock")

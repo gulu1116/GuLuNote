@@ -1,11 +1,17 @@
-"""Windows-only private byte-pipe transport. Linux retains its Unix HTTP socket."""
+"""Shared JSON framing and the Windows byte-pipe transport. Win32 imports stay local."""
 
 import json
 import struct
 import threading
 import time
 
-from .limits import MAX_BRIDGE_BYTES
+MAX_BRIDGE_BYTES = 2_000_000
+_CHUNK = 65536
+_LENGTH = struct.Struct("!I")
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False).encode("utf-8")
 
 
 def _read(handle, size, deadline):
@@ -17,7 +23,7 @@ def _read(handle, size, deadline):
         if time.monotonic() > deadline:
             raise TimeoutError("Pipe read timed out")
         try:
-            _, part = win32file.ReadFile(handle, min(65536, size - len(content)))
+            _, part = win32file.ReadFile(handle, min(_CHUNK, size - len(content)))
         except pywintypes.error as exc:
             if exc.winerror in {232, 536}:
                 time.sleep(0.01)
@@ -32,7 +38,7 @@ def _read(handle, size, deadline):
 
 def _receive(handle, timeout):
     deadline = time.monotonic() + timeout
-    length = struct.unpack("!I", _read(handle, 4, deadline))[0]
+    length = _LENGTH.unpack(_read(handle, _LENGTH.size, deadline))[0]
     if not 0 < length <= MAX_BRIDGE_BYTES:
         raise ValueError("Invalid pipe frame size")
     return json.loads(_read(handle, length, deadline))
@@ -42,23 +48,25 @@ def _send(handle, value):
     import pywintypes
     import win32file
 
-    body = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode("utf-8")
+    body = value if isinstance(value, bytes) else encode(value)
     if not 0 < len(body) <= MAX_BRIDGE_BYTES:
         raise ValueError("Invalid pipe response size")
-    data = memoryview(struct.pack("!I", len(body)) + body)
+    split = _CHUNK - _LENGTH.size
+    first = _LENGTH.pack(len(body)) + body[:split]
     deadline = time.monotonic() + 10
-    while data:
-        if time.monotonic() > deadline:
-            raise TimeoutError("Pipe write timed out")
-        try:
-            _, sent = win32file.WriteFile(handle, data[:65536].tobytes())
-        except pywintypes.error as exc:
-            if exc.winerror not in {232, 536}:
-                raise
-            sent = 0
-        if not sent:
-            time.sleep(0.01)
-        data = data[sent:]
+    for data in memoryview(first), memoryview(body)[split:]:
+        while data:
+            if time.monotonic() > deadline:
+                raise TimeoutError("Pipe write timed out")
+            try:
+                _, sent = win32file.WriteFile(handle, data[:_CHUNK].tobytes())
+            except pywintypes.error as exc:
+                if exc.winerror not in {232, 536}:
+                    raise
+                sent = 0
+            if not sent:
+                time.sleep(0.01)
+            data = data[sent:]
 
 
 def _check_server(handle):
@@ -159,7 +167,7 @@ def serve_pipe(name, manager):
         return win32pipe.CreateNamedPipe(
             name, win32pipe.PIPE_ACCESS_DUPLEX | (0x80000 if first else 0),
             win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | 8,
-            17, MAX_BRIDGE_BYTES + 4, MAX_BRIDGE_BYTES + 4, 10_000, security,
+            17, MAX_BRIDGE_BYTES + _LENGTH.size, MAX_BRIDGE_BYTES + _LENGTH.size, 10_000, security,
         )
 
     # Fail if a foreign server already owns the name. Always create the next

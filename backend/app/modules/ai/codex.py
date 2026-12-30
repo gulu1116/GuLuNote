@@ -2,13 +2,12 @@
 
 from concurrent.futures import ThreadPoolExecutor, wait
 import os
-import json
 from pathlib import Path
 from uuid import UUID, uuid5
 
 import httpx
 from app.core.errors import Problem
-from app.codex_bridge.limits import MAX_BRIDGE_BYTES
+from app.codex_bridge import transport
 
 MESSAGES = {
     "REVISION_CONFLICT": "授权操作已经过期，请刷新后重试",
@@ -41,28 +40,29 @@ def turn_fields(provider, request_id, messages, epoch):
 
 def wire(data):
     if os.name == "nt":
-        return json.dumps(data, ensure_ascii=False).encode("utf-8")
+        return transport.encode(data)
     return httpx.Request("POST", "http://codex/call", json=data).content
 
 
 def call(config, library_id, provider_id, action, _timeout=210, _authorize=None, **values):
     data = {"library_id": library_id, "provider_id": provider_id, "action": action, **values}
-    if len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > MAX_BRIDGE_BYTES:
+    content = transport.encode(data)
+    if len(content) > transport.MAX_BRIDGE_BYTES:
         raise Problem("PROVIDER_CONTEXT_LIMIT", MESSAGES["PROVIDER_CONTEXT_LIMIT"], 422)
-    content = wire(data)
     if os.name == "nt":
-        from app.codex_bridge.transport import pipe_call
-
         try:
             if _authorize:
                 _authorize(content)
-            payload = pipe_call(os.environ["GULUNOTE_CODEX_PIPE"], content, _timeout)
-        except (OSError, ValueError, KeyError, TimeoutError):
+            payload = transport.pipe_call(os.environ["GULUNOTE_CODEX_PIPE"], content, _timeout)
+        except (OSError, ValueError, KeyError):
             raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503) from None
         if "error" in payload:
             code = payload["error"]
             raise Problem(code, MESSAGES.get(code, "Codex 请求未完成，请检查授权服务"), 422)
         return payload["data"]
+    # Keep the common frame limit, then send the compact HTTP encoding on Unix.
+    del content
+    content = wire(data)
     ipc = Path(os.getenv("GULUNOTE_CODEX_IPC") or config.root / "runtime/codex")
     socket = os.getenv("GULUNOTE_CODEX_SOCKET") or str(ipc / "bridge.sock")
     if not Path(socket).is_socket():
