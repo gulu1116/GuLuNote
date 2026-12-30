@@ -368,11 +368,13 @@ function NoteEditor({
   const verifyLocal = async () => {
     if (demoMode) return true;
     const active = session.current,
-      version = seq.current;
+      version = seq.current,
+      pending = queue.current;
     const valid = await localInput(active, current.current).catch(() => false);
     if (
       !valid &&
       mounted.current &&
+      pending === queue.current &&
       dirty.current &&
       active === session.current &&
       version === seq.current
@@ -398,7 +400,13 @@ function NoteEditor({
     const version = seq.current;
     setBusy(true);
     setStatus("正在保存");
-    const operation = (async () => {
+    // Two saves can share the same input and session. Only the latest readback
+    // will be published by the library, so an earlier receipt cannot end editing.
+    const currentSave = () =>
+      queue.current === operation &&
+      seq.current === version &&
+      activeSession === session.current;
+    const operation: Promise<void> = (async () => {
       await run({
         type: "note.content",
         session: activeSession,
@@ -406,10 +414,13 @@ function NoteEditor({
         ...payload,
         manual,
       });
-      if (seq.current === version && activeSession === session.current) {
+      if (currentSave()) {
         dirty.current = false;
         lastPins.current = "";
-        if (demoMode) await clearDemoDraft(note.id);
+        if (demoMode) {
+          await clearDemoDraft(note.id);
+          if (!currentSave()) return;
+        }
         setUnsafe(false);
         setConflict(false);
         if (mounted.current) {
@@ -430,23 +441,17 @@ function NoteEditor({
     try {
       await operation;
     } catch (e) {
-      const safe = (await durable.current) && (await verifyLocal());
-      if (
-        mounted.current &&
-        seq.current === version &&
-        activeSession === session.current
-      ) {
+      const stored = await durable.current;
+      if (!currentSave()) return;
+      const safe = stored && (await verifyLocal());
+      if (mounted.current && currentSave()) {
         setStatus(safe ? "有本机修改，等待核对" : "此设备未保存草稿");
         setUnsafe(!safe);
         setError((e as Error).message);
         if (!demoMode && safe && !isNetworkError(e)) {
           void ensureServerNote(note.id, true)
             .then((next) => {
-              if (
-                mounted.current &&
-                seq.current === version &&
-                activeSession === session.current
-              ) {
+              if (mounted.current && currentSave()) {
                 replace(next);
                 setConflict(true);
               }
@@ -455,7 +460,7 @@ function NoteEditor({
         }
       }
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current && queue.current === operation) setBusy(false);
     }
   };
   saveRef.current = save;

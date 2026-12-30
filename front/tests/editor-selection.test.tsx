@@ -16,6 +16,8 @@ const testPage = vi.hoisted(() => ({
   key: "one",
   query: new URLSearchParams(),
   drafts: [] as string[],
+  run: vi.fn(),
+  cleared: vi.fn(),
   note: {
     id: "source",
     body: "",
@@ -39,7 +41,7 @@ vi.mock("react-router-dom", async (load) => ({
 vi.mock("../src/data/context", () => ({
   useLibrary: () => ({
     data: { notes: [testPage.note], folders: [], assets: [], preferences: {} },
-    run: vi.fn(),
+    run: testPage.run,
     notify: vi.fn(),
   }),
 }));
@@ -52,6 +54,7 @@ vi.mock("../src/data/repository", async (load) => ({
   ...(await load<typeof import("../src/data/repository")>()),
   demoMode: true,
   getDraft: async () => undefined,
+  clearDemoDraft: testPage.cleared,
   putDraft: async (_: string, _title: string, body: string) => {
     testPage.drafts.push(body);
   },
@@ -115,10 +118,12 @@ function Source(props: Parameters<typeof SourceEditor>[0]) {
   host.props.ref.current = { isConnected: true };
   return null;
 }
+let saving: boolean;
 let grid: any, rich: any, source: any, tabs: any[], warning: boolean;
 function Page() {
   const slot = elements(Editor()).find((e) => e.props.onAssistantChange);
   const tree = elements(slot.type(slot.props));
+  saving = tree.find((e) => e.props.save && e.props.link).props.disabled;
   grid = tree.find((e) => e.props.className === "writing-grid").props;
   warning = tree.some(
     (e) => e.props.children === "原命中位置已变化，请核对当前详情。",
@@ -138,6 +143,8 @@ async function open(body: string, query = new URLSearchParams()) {
   testPage.query = query;
   testPage.key = "one";
   testPage.drafts = [];
+  testPage.run.mockReset();
+  testPage.cleared.mockReset();
   testPage.beforeInput = [];
   root = pageRoot({
     body: { classList: { toggle: vi.fn(), remove: vi.fn() } },
@@ -169,6 +176,43 @@ it("首次输入和重新渲染都不会切走当前编辑模式", async () => {
   expect(grid["data-mode"]).toBe("source");
   expect(source.props.value).toBe("正在写作");
 });
+it.each(["first", "last", "error"])(
+  "keeps the newer save in charge of the draft, busy state and undo history (%s)",
+  async (order) => {
+    await open("");
+    await enter("新稿");
+    const originalView = view();
+    const pending: Array<(error?: Error) => void> = [];
+    testPage.run.mockImplementation(() => new Promise<void>((resolve, reject) => {
+      pending.push((error) => error ? reject(error) : resolve());
+    }));
+    await act(async () => {
+      source.props.onSave();
+      source.props.onSave();
+    });
+    expect(pending).toHaveLength(2);
+    expect(saving).toBe(true);
+    if (order !== "last") {
+      await act(async () => pending[0](order === "error" ? Error("早期请求失败") : undefined));
+      check("新稿", 2);
+      expect(saving).toBe(true);
+      expect(testPage.cleared).not.toHaveBeenCalled();
+    }
+    testPage.note = { ...testPage.note, body: "新稿", revision: "5" };
+    await render();
+    await act(async () => pending[1]());
+    if (order === "last") await act(async () => pending[0]());
+    expect(saving).toBe(false);
+    expect(testPage.cleared).toHaveBeenCalledTimes(1);
+    expect(view()).toBe(originalView);
+    check("新稿", 2);
+    await key("z");
+    check("", 0);
+    await key("y");
+    check("新稿", 2);
+  },
+);
+
 const view = () => testPage.view!;
 const lf = (text: string) => text.replace(/\r\n/g, "\n");
 function check(body: string, from: number, to = from) {
