@@ -38,8 +38,17 @@ ALIASES = [
 HAN_GAP = re.compile(r"\s(?<=[\u4e00-\u9fff]\s)\s*(?=[\u4e00-\u9fff])")
 
 
+# One compatibility character can make NFKC recompose an entire page. Expand common
+# punctuation in bulk first, then normalize across all character boundaries as usual.
+_PUNCTUATION = tuple((c, unicodedata.normalize("NFKC", c)) for c in "，：！？（）；　％…")
+
+
 def norm(text):
-    value = unicodedata.normalize("NFKC", text).casefold()
+    if len(text) >= 64 and not text.isascii():
+        for mark, replacement in _PUNCTUATION:
+            text = text.replace(mark, replacement)
+    text = unicodedata.normalize("NFKC", text)
+    value = text.casefold()
     return value if value.isascii() else HAN_GAP.sub("", value)
 
 

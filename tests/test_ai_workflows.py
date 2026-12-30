@@ -174,6 +174,22 @@ def test_excerpt_keeps_tail_windows_ties_and_the_first_zero_score():
     assert excerpt("abc" * 3000, [], 6000) == ("abc" * 3000)[:1400]
 
 
+def test_retrieval_preserves_whole_string_nfkc_at_punctuation_and_han_boundaries():
+    import re
+    import unicodedata
+
+    from app.modules.ai.retrieval import norm
+
+    for n in (0, 61, 62, 63, 64, 1000):
+        for suffix in (
+            "，A", "字　典", "，：！？（）；　％…", "Ａ\u030a…\u0301Ἀß字\n \t 典", "…\u0323\u0307ŉ",
+            "利\u00a0用　 数 据 库，\u3099ﾊﾟİ", "…！\u0303字　典" * 128, "\u1100\u1161\u11a8…\U00020000",
+        ):
+            text = "汉" * n + suffix
+            expected = unicodedata.normalize("NFKC", text).casefold()
+            assert norm(text) == re.sub(r"(?<=[一-鿿])\s+(?=[一-鿿])", "", expected)
+
+
 def test_retrieval_preserves_term_order_and_caps_distinct_terms_and_nonoverlapping_hits():
     from app.modules.ai.retrieval import norm, score, terms
 
