@@ -12,6 +12,7 @@ import {
 } from "../src/data/repository";
 import {
   newNote,
+  noteTree,
   notesById,
   noteTags,
   validateFolder,
@@ -79,6 +80,33 @@ describe("目录和笔记不变量", () => {
     expect(folderPath(folders, "d", "work")).toBe("工作 / A / B / C / 别名");
     expect(folderPath(folders, "b", "work")).toBe("工作 / C / A / B");
   });
+  it("目录和问答保留不同的搜索顺序、隐藏项、归档范围和祖先", () => {
+    const section = "work";
+    const child = newNote("a", section, "f", { title: "日志" });
+    const archived = { ...newNote("b", section, "g", { title: "旧稿" }), archivedAt: "2026-01-01" };
+    const data = {
+      folders: [
+        { id: "g", name: "项目", section: "work" as const, parentId: null },
+        { id: "f", name: "维护", section: "work" as const, parentId: "g" },
+      ],
+      notes: [child, archived, newNote("c", "life", null, { title: "日志" })],
+    };
+    const hidden = new Set(["a", "f"]);
+    const tree = noteTree(data, "", { section, hidden });
+    expect(tree.matches).toEqual([]);
+    expect(tree.shown.map((f) => f.id)).toEqual(["g"]);
+    expect(tree.populated).toEqual(new Set(["g", "f"]));
+    const found = noteTree(data, "维护 / 日志", { section, hidden });
+    expect(found.matches).toEqual([child]);
+    expect(found.shown).toEqual(data.folders);
+    expect(noteTree(data, "日志 工作", { section }).matches).toEqual([]);
+    expect(noteTree(data, "日志 工作", {}).matches).toEqual([child]);
+    expect(noteTree(data, "旧稿", {}).matches).toEqual([]);
+    expect(noteTree(data, "旧稿", { includeArchived: true }).matches).toEqual([archived]);
+    data.folders[1].name = "排查";
+    expect(noteTree(data, "排查 / 日志", { section }).notePath(child)).toBe("工作 / 项目 / 排查 / 日志");
+  });
+
   it("拒绝同层重名，允许不同父目录下同名", () => {
     const d = seed();
     expect(() =>

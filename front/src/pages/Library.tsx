@@ -22,7 +22,7 @@ import {
 } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Note, type Section, sectionNames } from "../data/types";
-import { folderPath, notesById, noteTags } from "../lib/domain";
+import { compareNames, folderPath, notesById, noteTags } from "../lib/domain";
 import { FolderTree } from "../components/FolderTree";
 import {
   ResizeHandle,
@@ -197,15 +197,13 @@ export function Library() {
     : d.notes
         .filter(
           (n) =>
-            !!n.archivedAt === archivedOnly && (!tag || n.tags.includes(tag)),
-        )
-        .filter(
-          (n) =>
-            all ||
-            (n.section === section &&
-              (folderId === "favorites"
-                ? n.favorite
-                : folderId === "root" || n.folderId === folderId)),
+            !!n.archivedAt === archivedOnly &&
+            (!tag || n.tags.includes(tag)) &&
+            (all ||
+              (n.section === section &&
+                (folderId === "favorites"
+                  ? n.favorite
+                  : folderId === "root" || n.folderId === folderId))),
         )
         .sort(
           (a, b) =>
@@ -214,7 +212,7 @@ export function Library() {
               ? b.updatedAt.localeCompare(a.updatedAt)
               : sort === "created"
                 ? b.createdAt.localeCompare(a.createdAt)
-                : a.title.localeCompare(b.title, "zh")),
+                : compareNames(a.title, b.title)),
         );
   useLayoutEffect(() => {
     if (position) position.library = { scope, tag, sort, compact, limit };

@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Section } from "../data/types";
-import { addAncestors, folderPath, notesInScope } from "../lib/domain";
-import { groupBy } from "../lib/group-by";
+import { addAncestors, noteTree, notesInScope } from "../lib/domain";
 import { Icon } from "./Primitives";
 
 export function ScopePicker({
@@ -20,43 +19,24 @@ export function ScopePicker({
 }) {
   const { data } = useLibrary();
   const [query, setQuery] = useState("");
-  const search = query.trim().toLocaleLowerCase();
-  const matches = data!.notes.filter(
-    (n) =>
-      (includeArchived || !n.archivedAt) &&
-      (!search ||
-        `${n.title} ${folderPath(data!.folders, n.folderId, n.section)}`
-          .toLocaleLowerCase()
-          .includes(search)),
-  );
+  const { search, path: fullPath, matches, shown, notesByParent, foldersByParent } =
+    useMemo(() => noteTree(data!, query, { includeArchived }), [data, query, includeArchived]);
+  const checked = new Set(value === "selected" ? selected : undefined);
   const revealFolders = addAncestors(
     data!.folders,
     data!.notes.find((n) => n.id === value)?.folderId || value,
-  );
-  const visibleFolders = new Set<string>();
-  if (search) {
-    for (const n of matches)
-      addAncestors(data!.folders, n.folderId, visibleFolders);
-    for (const f of data!.folders)
-      if (
-        folderPath(data!.folders, f.id, f.section)
-          .toLocaleLowerCase()
-          .includes(search)
-      )
-        addAncestors(data!.folders, f.id, visibleFolders);
-  }
-  const notesByParent = groupBy(matches, (n) => n.folderId);
-  const foldersByParent = groupBy(
-    search
-      ? data!.folders.filter((f) => visibleFolders.has(f.id))
-      : data!.folders,
-    (f) => f.parentId,
   );
   const noteRows = (section: Section, parent: string | null) =>
     (notesByParent.get(parent) || [])
       .filter((n) => n.section === section)
       .map((n) => {
-        const path = folderPath(data!.folders, n.folderId, n.section);
+        const path = fullPath(n.folderId, n.section);
+        const label = (
+          <span>
+            {n.title}
+            <small>{path}</small>
+          </span>
+        );
         return value === "selected" ? (
           <label
             className="scope-note"
@@ -65,7 +45,7 @@ export function ScopePicker({
           >
             <input
               type="checkbox"
-              checked={selected.includes(n.id)}
+              checked={checked.has(n.id)}
               onChange={(e) =>
                 onSelect(
                   e.target.checked
@@ -74,10 +54,7 @@ export function ScopePicker({
                 )
               }
             />
-            <span>
-              {n.title}
-              <small>{path}</small>
-            </span>
+            {label}
           </label>
         ) : (
           <button
@@ -88,10 +65,7 @@ export function ScopePicker({
             onClick={() => onChange(n.id)}
           >
             <Icon name="book" />
-            <span>
-              {n.title}
-              <small>{path}</small>
-            </span>
+            {label}
           </button>
         );
       });
@@ -111,7 +85,7 @@ export function ScopePicker({
             <button
               className="scope-option"
               aria-pressed={value === f.id}
-              title={folderPath(data!.folders, f.id, section)}
+              title={fullPath(f.id, section)}
               disabled={value === "selected"}
               onClick={(e) => {
                 e.preventDefault();
@@ -165,9 +139,7 @@ export function ScopePicker({
           if (
             search &&
             !matches.some((n) => n.section === section) &&
-            !data!.folders.some(
-              (f) => f.section === section && visibleFolders.has(f.id),
-            )
+            !shown.some((f) => f.section === section)
           )
             return null;
           return (
@@ -193,7 +165,7 @@ export function ScopePicker({
             </details>
           );
         })}
-        {search && !matches.length && !visibleFolders.size && (
+        {search && !matches.length && !shown.length && (
           <p>没有找到匹配的资料。</p>
         )}
       </div>

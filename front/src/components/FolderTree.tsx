@@ -17,12 +17,13 @@ import {
 } from "../data/types";
 import {
   addAncestors,
+  compareNames,
   descendants,
-  folderPath,
+  noteTree,
   newNote,
 } from "../lib/domain";
 import { startTreeDrag, treeDragType } from "../lib/tree-drag";
-import { findById, groupBy } from "../lib/group-by";
+import { findById } from "../lib/group-by";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { FolderSelect } from "./FolderPicker";
 
@@ -169,39 +170,8 @@ export function FolderTree({
     setError("");
     if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
   };
-  const search = query.trim().toLocaleLowerCase();
-  const matchingFolders = new Set<string>();
-  const populated = new Set<string>();
-  const sectionFolders = data!.folders.filter((f) => f.section === section);
-  for (const f of sectionFolders) {
-    if (f.parentId) populated.add(f.parentId);
-    if (
-      search &&
-      folderPath(data!.folders, f.id, section)
-        .toLocaleLowerCase()
-        .includes(search)
-    )
-      addAncestors(data!.folders, f.id, matchingFolders);
-  }
-  const notePath = (n: Note) =>
-    `${folderPath(data!.folders, n.folderId, section)} / ${n.title}`;
-  const visibleNotes = data!.notes.filter((n) => {
-    if (n.section !== section) return false;
-    // Hidden and archived children still count for the collapse/expand controls.
-    if (n.folderId) populated.add(n.folderId);
-    if (n.archivedAt) return false;
-    if (!search) return peek || !hidden.has(n.id);
-    if (!notePath(n).toLocaleLowerCase().includes(search)) return false;
-    addAncestors(data!.folders, n.folderId, matchingFolders);
-    return true;
-  });
-  const notesByParent = groupBy(visibleNotes, (n) => n.folderId);
-  const foldersByParent = groupBy(
-    sectionFolders.filter((f) =>
-      search ? matchingFolders.has(f.id) : peek || !hidden.has(f.id),
-    ),
-    (f) => f.parentId,
-  );
+  const { search, populated, path, notePath, notesByParent, foldersByParent } =
+    noteTree(data!, query, { section, hidden: peek ? undefined : hidden });
   const localDrag = useRef<Note | undefined>(undefined);
   const dragNote = sharedDrag ?? localDrag;
   const dragEnd = () => {
@@ -338,7 +308,7 @@ export function FolderTree({
   }
   const noteNodes = (parent: string | null, depth: number) =>
     (notesByParent.get(parent) || [])
-      .sort((a, b) => a.title.localeCompare(b.title, "zh"))
+      .sort((a, b) => compareNames(a.title, b.title))
       .map((n) =>
         renaming?.id === n.id ? (
           <form
@@ -416,7 +386,7 @@ export function FolderTree({
   const fold = !!search || foldable.some((id) => !folded.has(id));
   const tree = (parent: string | null, depth = 0): React.ReactNode =>
     (foldersByParent.get(parent) || [])
-      .sort((a, b) => a.name.localeCompare(b.name, "zh"))
+      .sort((a, b) => compareNames(a.name, b.name))
       .map((f) => {
         const unread = data!.listingGeneration && !opened.has(f.id);
         const hasChildren = !!unread || populated.has(f.id);
@@ -470,7 +440,7 @@ export function FolderTree({
                   draggable={!busy}
                   onDragStart={(e) => dragStart(e, f.id)}
                   onDragEnd={dragEnd}
-                  title={folderPath(data!.folders, f.id, section)}
+                  title={path(f.id, section)}
                   type="button"
                   onClick={() => {
                     if (hasChildren && !expanded && !unread) expand(f.id);

@@ -3,6 +3,7 @@ import { findById, groupBy, indexById } from "./group-by";
 import { localFacts, occupies } from "./task-time";
 import {
   type Folder,
+  type LibraryData,
   type Note,
   type Task,
   type Section,
@@ -106,6 +107,59 @@ export function folderPath(
   }
   return [sectionNames[section], ...names.reverse()].join(" / ");
 }
+export const compareNames = new Intl.Collator("zh").compare;
+
+// The section tree searches "path / title"; the question picker searches "title path".
+export function noteTree(
+  { folders, notes }: Pick<LibraryData, "folders" | "notes">,
+  query: string,
+  { section, hidden, includeArchived }: {
+    section?: Section;
+    hidden?: ReadonlySet<string>;
+    includeArchived?: boolean;
+  },
+) {
+  const search = query.trim().toLocaleLowerCase();
+  const visible = new Set<string>();
+  const populated = new Set<string>();
+  const candidates = section ? folders.filter((f) => f.section === section) : folders;
+  const paths = new Map<string, string>();
+  function path(id: string | null, area: Section) {
+    if (id === null) return sectionNames[area];
+    const key = section ? id : area + ":" + id;
+    const cached = paths.get(key);
+    if (cached !== undefined) return cached;
+    const result = folderPath(folders, id, area);
+    paths.set(key, result);
+    return result;
+  }
+  const notePath = (n: Note) => `${path(n.folderId, n.section)} / ${n.title}`;
+  for (const f of candidates) {
+    if (f.parentId) populated.add(f.parentId);
+    if (search && path(f.id, f.section).toLocaleLowerCase().includes(search))
+      addAncestors(folders, f.id, visible);
+  }
+  const matches = notes.filter((n) => {
+    if (section && n.section !== section) return false;
+    // Hidden and archived children still count for the collapse/expand controls.
+    if (n.folderId) populated.add(n.folderId);
+    if (!includeArchived && n.archivedAt) return false;
+    if (!search) return !hidden?.has(n.id);
+    const label = section ? notePath(n) : `${n.title} ${path(n.folderId, n.section)}`;
+    if (!label.toLocaleLowerCase().includes(search)) return false;
+    addAncestors(folders, n.folderId, visible);
+    return true;
+  });
+  const shown = search || hidden?.size
+    ? candidates.filter((f) => search ? visible.has(f.id) : !hidden?.has(f.id))
+    : candidates;
+  return {
+    search, populated, path, notePath, matches, shown,
+    notesByParent: groupBy(matches, (n) => n.folderId),
+    foldersByParent: groupBy(shown, (f) => f.parentId),
+  };
+}
+
 export function validateFolder(folders: Folder[], folder: Folder) {
   if (!folder.name.trim()) throw Error("请输入目录名称");
   if (folder.parentId) {
