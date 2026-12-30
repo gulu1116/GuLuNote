@@ -94,7 +94,7 @@ function Source(props: Parameters<typeof SourceEditor>[0]) {
   host.props.ref.current = { isConnected: true };
   return null;
 }
-let saving: boolean;
+let saving: boolean, saveStatus: string;
 let openHistory: () => void, restore: (id: string) => Promise<void>;
 let grid: any, rich: any, source: any, tabs: any[], warning: boolean;
 function Page() {
@@ -103,6 +103,7 @@ function Page() {
   openHistory = tree.find((e) => e.props.children === "版本历史")?.props.onClick;
   restore = tree.find((e) => e.props.onRestore)?.props.onRestore;
   saving = tree.find((e) => e.props.save && e.props.link).props.disabled;
+  saveStatus = tree.find((e) => e.type === "span" && e.props.role === "status").props.children;
   grid = tree.find((e) => e.props.className === "writing-grid").props;
   warning = tree.some(
     (e) => e.props.children === "原命中位置已变化，请核对当前详情。",
@@ -204,6 +205,33 @@ it("首次输入和重新渲染都不会切走当前编辑模式", async () => {
   expect(grid["data-mode"]).toBe("source");
   expect(source.props.value).toBe("正在写作");
 });
+it.each(["saved", "new input", "unchanged"])(
+  "keeps the demo save receipt bound to the submitted text through draft cleanup (%s)",
+  async (kind) => {
+    await open("");
+    if (kind !== "unchanged") await enter("新稿");
+    let commit!: () => void, clean!: () => void;
+    testPage.run.mockImplementation(() => new Promise<void>((resolve) => { commit = resolve; }));
+    testPage.cleared.mockImplementation(() => new Promise<void>((resolve) => { clean = resolve; }));
+    await act(async () => { source.props.onSave(); });
+    expect(saving).toBe(true);
+    expect(saveStatus).toBe("正在保存");
+    await act(async () => commit());
+    expect(testPage.cleared).toHaveBeenCalledTimes(1);
+    testPage.note = { ...testPage.note, body: kind === "unchanged" ? "" : "新稿", revision: "4" };
+    await render();
+    if (kind === "new input") await enter("追加");
+    await act(async () => clean());
+    expect(saving).toBe(false);
+    if (kind === "new input") {
+      check("新稿追加", 4);
+      expect(saveStatus).toBe("有本机修改");
+    } else {
+      expect(saveStatus).toBe("已保存在此浏览器，并留下手动版本");
+    }
+  },
+);
+
 it.each(["first", "last", "error"])(
   "keeps the newer save in charge of the draft, busy state and undo history (%s)",
   async (order) => {

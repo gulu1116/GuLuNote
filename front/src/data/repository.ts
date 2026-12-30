@@ -171,8 +171,16 @@ export async function getDraft(
   if (!demoMode) return draftGet(id, epoch);
   return (await demoDB()).get("drafts", id);
 }
-export async function clearDemoDraft(id: string) {
-  await (await demoDB()).delete("drafts", id);
+export async function clearDemoDraft(
+  id: string,
+  expected: { title: string; body: string },
+) {
+  // A peer may already have written newer input under this note ID.
+  const tx = (await demoDB()).transaction("drafts", "readwrite");
+  const draft = await tx.store.get(id);
+  if (draft?.title === expected.title && draft.body === expected.body)
+    await tx.store.delete(id);
+  await tx.done;
 }
 export async function uploadAsset(
   noteId: string,

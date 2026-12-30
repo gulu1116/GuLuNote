@@ -9,6 +9,7 @@ import {
   loadLibrary,
   putDraft,
   getDraft,
+  clearDemoDraft,
   restoreDemo,
 } from "../src/data/repository";
 import {
@@ -361,6 +362,20 @@ describe("检索、计划与原文保护", () => {
   });
 });
 describe("浏览器持久化", () => {
+  it("旧保存回执和版本恢复不能清除另一窗口的演示草稿", async () => {
+    const id = "note-peer";
+    const input = { title: "标题", body: "当前正文" };
+    for (const peer of [{ ...input, title: "新标题" }, { ...input, body: "新正文" }]) {
+      await putDraft(id, peer.title, peer.body);
+      const before = await getDraft(id);
+      expect(before).toMatchObject(peer);
+      await clearDemoDraft(id, input);
+      expect(await getDraft(id)).toEqual(before);
+      await clearDemoDraft(id, peer);
+      expect(await getDraft(id)).toBeUndefined();
+    }
+  });
+
   it("实际执行后重新读取仍保留笔记，恢复备份清除旧草稿", async () => {
     const d = await loadLibrary();
     await execute({

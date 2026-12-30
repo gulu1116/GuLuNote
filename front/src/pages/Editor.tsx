@@ -418,7 +418,7 @@ function NoteEditor({
         dirty.current = false;
         lastPins.current = "";
         if (demoMode) {
-          await clearDemoDraft(note.id);
+          await clearDemoDraft(note.id, payload);
           if (!currentSave()) return;
         }
         setUnsafe(false);
@@ -571,10 +571,8 @@ function NoteEditor({
       }
       return;
     }
-    if (
-      session.current.origin?.edit_token !== note.origin?.edit_token ||
-      demoMode
-    )
+    // Publishing the demo note can precede completion of its draft transaction.
+    if (demoMode ? !busy : session.current.origin?.edit_token !== note.origin?.edit_token)
       session.current = openEditor(note);
     if (
       current.current.title !== note.title ||
@@ -1577,7 +1575,7 @@ function NoteEditor({
               setTitle(v.title);
               setBody(v.body);
               current.current = { title: v.title, body: v.body };
-              if (demoMode) await clearDemoDraft(note.id);
+              if (demoMode) await clearDemoDraft(note.id, note);
               setUnsafe(false);
               setConflict(false);
               setStatus(
