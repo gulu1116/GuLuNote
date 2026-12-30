@@ -8,7 +8,7 @@ from app.modules import features
 from app.modules.notes import read as notes
 from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
-from .analysis_context import analyze_parts, finalize_analysis, MAX_PARTS
+from .analysis_context import analyze_parts, finalize_analysis
 from .configuration import provider
 from .schema import requests, analyses, events
 from .submission import persist
@@ -89,13 +89,9 @@ def run(db, job):
         return prepared
 
     initial = internal(db, job["epoch"], prepare)
-    r, p, messages = initial.request, initial.provider, initial.messages
-    agent_mode = (
-        (job["payload_json"].get("analysis_mode") == "agent")
-        if r["kind"] == "analysis"
-        else job["payload_json"]["provider_snapshot"]["agent_mode"]
-    )
-    if not initial.evidence and r["kind"] == "question" and (not agent_mode or r["scope_json"].get("include_global")) and job["payload_json"].get("workflow") != "collection":
+    r, p, prompt = initial.request, initial.provider, initial.prompt
+    agent_mode = job["payload_json"]["provider_snapshot"]["agent_mode"]
+    if prompt is None:
         result = {
             "answer": (
                 "这个时间范围内没有匹配的任务。"
@@ -115,8 +111,7 @@ def run(db, job):
                 _, state = fenced(tx, job)
                 # Keep the tool's missing-request failure ahead of the scope check in this lock.
                 request = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
-                current = scope.recheck(tx, job, db, request=request, state=state)
-                return current.request, current.evidence
+                return scope.recheck(tx, job, db, request=request, state=state)
 
             tools = agent.KnowledgeTools(db, job, verified)
 
@@ -178,17 +173,11 @@ def run(db, job):
                         return agent.run(messages, lambda m, i=0: generate(m, step * 16 + i), tools)
                     return generate(messages, step)
 
-                result = analyze_parts(
-                    messages,
-                    analyze,
-                    progress,
-                    retry_format=False,
-                    max_parts=4 if job["payload_json"].get("rule_id") else MAX_PARTS,
-                )
+                result = analyze_parts(prompt, analyze, progress, retry_format=False)
                 result["folder_context"] = initial.folders
                 result["source_folder_id"] = job["payload_json"].get("source_folder_id")
             else:
-                result = agent.run(messages, generate, tools) if agent_mode else generate(messages)
+                result = agent.run(prompt, generate, tools) if agent_mode else generate(prompt)
         except (Problem, OSError) as exc:
             error_code = exc.code if isinstance(exc, Problem) else "DELIVERY_UNKNOWN"
 

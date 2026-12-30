@@ -60,14 +60,12 @@ class KnowledgeTools:
         action_name, words = tool_command(command)
 
         def action(tx):
-            r, existing = self.verify(tx)
+            current = self.verify(tx)
             # 工具只能定位已经逐项确认的片段，不能再从全文扩大取材。
-            selected = [e for e in existing if e["source_kind"] == "note"]
-            if r["kind"] == "analysis":
-                from .analysis_context import split_document, MAX_PARTS
+            selected = [e for e in current.evidence if e["source_kind"] == "note"]
+            if current.request["kind"] == "analysis":
                 for e in selected:
-                    _, covered = split_document(e["excerpt"], MAX_PARTS)
-                    e["excerpt"] = e["excerpt"][:covered]
+                    e["excerpt"] = e["excerpt"][:current.prompt.covered]
             if action_name == "read_note":
                 selected = [e for e in selected if e["note_id"] == command["note_id"]]
                 require(selected, "AGENT_SCOPE_VIOLATION", "笔记不在已确认来源内", 422)
@@ -97,8 +95,12 @@ class KnowledgeTools:
         return result
 
 
+def with_instructions(messages):
+    return [messages[0], {"role": "system", "content": INSTRUCTIONS}, *messages[1:]]
+
+
 def run(messages, generate, tools):
-    history = [messages[0], {"role": "system", "content": INSTRUCTIONS}, *messages[1:]]
+    history = with_instructions(messages)
     steps = []
     for step in range(MAX_STEPS):
         tools.check()

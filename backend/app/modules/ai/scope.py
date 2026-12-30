@@ -22,7 +22,7 @@ from .commands import Analysis, BatchSelection, Question
 from . import ACTIVE_REQUESTS, configuration, sources
 from . import preparation, provider, codex, agent, rule_access, global_context
 from .preparation import CHANGED
-from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
+from .analysis_context import AnalysisParts, directory_index, MAX_PARTS
 from .schema import analyses, requests, citations
 
 
@@ -50,15 +50,22 @@ def describe(tx, prepared, feature_version, directories=None):
     r, payload, p, evidence, members = prepared
     messages, folders, turns, skipped = preparation.context(tx, prepared, directories)
     enhanced = payload["provider_snapshot"]["agent_mode"]
+
+    def preview(history, step):
+        if enhanced:
+            return envelope(r, p, agent.with_instructions(history), 16 * step)
+        return envelope(r, p, history, step)
+
     covered = None
     if r["kind"] == "analysis":
-        parts, covered = split_document(evidence[0]["excerpt"], 4 if payload.get("rule_id") else MAX_PARTS)
-        calls = [(2*i, part_messages(messages, text, i, len(parts))) for i, text in enumerate(parts)]
+        prompt = AnalysisParts(messages, 4 if payload.get("rule_id") else MAX_PARTS)
+        covered = prompt.covered
+        payloads = [preview(prompt.part(i)[0], 2 * i) for i in range(len(prompt.parts))]
+    elif evidence or (enhanced and not r["scope_json"].get("include_global")) or payload["workflow"] == "collection":
+        prompt = messages
+        payloads = [preview(messages, 0)]
     else:
-        calls = [(0, messages)] if evidence or (enhanced and not r["scope_json"].get("include_global")) or payload["workflow"] == "collection" else []
-    if enhanced:
-        calls = [(16*i, [m[0], {"role": "system", "content": agent.INSTRUCTIONS}, *m[1:]])
-                 for i, m in calls]
+        prompt, payloads = None, []
     selected = {e["note_id"] for e in evidence if e["source_kind"] == "note"}
     ids = sorted(members)
     manifest = dict(
@@ -74,8 +81,7 @@ def describe(tx, prepared, feature_version, directories=None):
                     folders=100, task_description=2000, pdf_pages=4),
         excluded=skipped + [dict(id=nid, reason="未命中或超过本次来源上限") for nid in ids if nid not in selected],
         members_digest=digest_items(_member_rows(ids, members, selected)),
-        payloads=[envelope(r, p, m, i) for i, m in calls],
-        derived_steps=enhanced or len(calls) > 1,
+        payloads=payloads, derived_steps=enhanced or len(payloads) > 1,
         rule_id=payload.get("rule_id"), rule_revision=payload.get("rule_revision"),
         authorization_version=str(tx.head["authorization_version"]),
         feature_version=feature_version,
@@ -85,7 +91,7 @@ def describe(tx, prepared, feature_version, directories=None):
         source["total_characters"] = len(source["excerpt"])
         source["excerpt"] = source["excerpt"][:covered]
         source["metadata_json"] = {**source["metadata_json"], "partial": covered < source["total_characters"]}
-    return manifest, messages, folders
+    return manifest, prompt, folders
 
 
 def freeze(tx, cmd, prepared, feature_version, directories=None):
@@ -192,7 +198,7 @@ class Dispatch(NamedTuple):
     request: dict
     provider: dict
     evidence: list
-    messages: list
+    prompt: AnalysisParts | list | None
     folders: list
     rule_mode: str | None
 
@@ -238,7 +244,7 @@ def _review_sources(tx, db, job_id, payload, state, *, row=None):
     if approval:
         rule = approval.rule
         meta.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    view, messages, folders = describe(tx, prepared, payload["feature_version"])
+    view, prompt, folders = describe(tx, prepared, payload["feature_version"])
     originals(db, ev)
     stored = [dict(e) for e in tx.conn.execute(select(citations).where(
         citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)).mappings()]
@@ -248,7 +254,7 @@ def _review_sources(tx, db, job_id, payload, state, *, row=None):
             and frozen["config"] == digest([p["kind"], p["endpoint"], p["parameters_json"]])
             and all(r[k] == row[k] for k in r if k not in ("state", "dispatch_state"))
             and all(meta[k] == payload.get(k) for k in meta), "PREVIEW_CHANGED", CHANGED)
-    return Dispatch(r, p, ev, messages, folders, approval.rule["mode"] if approval else None)
+    return Dispatch(r, p, ev, prompt, folders, approval.rule["mode"] if approval else None)
 
 
 def permit(db, job, p, messages, step):

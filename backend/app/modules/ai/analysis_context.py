@@ -165,17 +165,22 @@ def finalize_analysis(result, evidence, folders):
     result["format_version"] = 2
 
 
-def part_messages(messages, part, index, total):
-    payload = json.loads(messages[-1]["content"])
-    data = {**payload, "part": index + 1, "parts": total,
-            "evidence": [{**payload["evidence"][0], "excerpt": part}]}
-    return [*messages[:-1], {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+class AnalysisParts:
+    """One reviewed split, shared by the wire preview and the generation pass."""
+
+    def __init__(self, messages, max_parts=MAX_PARTS):
+        self.prefix = messages[:-1]
+        self.payload = json.loads(messages[-1]["content"])
+        self.parts, self.covered = split_document(self.payload["evidence"][0]["excerpt"], max_parts)
+
+    def part(self, index):
+        evidence = [{**self.payload["evidence"][0], "excerpt": self.parts[index]}]
+        data = {**self.payload, "part": index + 1, "parts": len(self.parts), "evidence": evidence}
+        return [*self.prefix, {"role": "user", "content": json.dumps(data, ensure_ascii=False)}], evidence
 
 
-def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_format=True):
-    payload = json.loads(messages[-1]["content"])
-    evidence = payload["evidence"][0]
-    parts, covered = split_document(evidence["excerpt"], max_parts)
+def analyze_parts(plan, generate, progress, *, retry_format=True):
+    payload, total = plan.payload, len(plan.parts)
     allowed = {f["folder_id"] for f in payload.get("folders", [])}
     outputs = []
     retries = 0
@@ -205,16 +210,15 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_fo
                 ]
         raise AssertionError("unreachable")
 
-    for index, part in enumerate(parts):
-        progress(index, len(parts))
-        result = checked(part_messages(messages, part, index, len(parts)), index,
-                         [{**evidence, "excerpt": part}])
-        outputs.append(result)
-    if len(outputs) > 1:
-        progress(len(parts), len(parts))
+    for index in range(total):
+        progress(index, total)
+        messages, evidence = plan.part(index)
+        outputs.append(checked(messages, index, evidence))
+    if total > 1:
+        progress(total, total)
         result = checked(
             [
-                messages[0],
+                plan.prefix[0],
                 {
                     "role": "user",
                     "content": json.dumps(
@@ -227,18 +231,19 @@ def analyze_parts(messages, generate, progress, max_parts=MAX_PARTS, *, retry_fo
                     ),
                 },
             ],
-            len(parts),
+            total,
             payload["evidence"],
         )
     else:
         result = outputs[0]
+    length = len(payload["evidence"][0]["excerpt"])
     return {
         **result,
         "format_retries": retries,
         "coverage": {
-            "read_characters": covered,
-            "total_characters": len(evidence["excerpt"]),
-            "parts": len(parts),
-            "complete": covered == len(evidence["excerpt"]),
+            "read_characters": plan.covered,
+            "total_characters": length,
+            "parts": total,
+            "complete": plan.covered == length,
         },
     }
