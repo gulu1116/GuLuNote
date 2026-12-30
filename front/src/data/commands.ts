@@ -28,27 +28,13 @@ import {
   type Folder,
   type LibraryData,
   type Note,
+  type NotePatch,
   type Preferences,
   type Section,
   type Task,
   uid,
 } from "./types";
 import { checksum } from "./upload-anchor";
-
-export type NotePatch = Partial<
-  Pick<
-    Note,
-    | "note_type"
-    | "remark"
-    | "next_step"
-    | "section"
-    | "folderId"
-    | "tags"
-    | "pinned"
-    | "favorite"
-    | "archivedAt"
-  >
->;
 
 // A dialog may still hold the original revision while its visible row refreshes.
 export function patchNote(note: Note, patch: NotePatch, original = note) {

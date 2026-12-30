@@ -20,8 +20,17 @@ export type Properties = {
   remark?: string | null;
   next_step?: string | null;
 };
-export type Note = Properties & {
+type NoteMetadata = Properties & {
   note_type?: string | null;
+  section: Section;
+  folderId: string | null;
+  tags: string[];
+  pinned: boolean;
+  favorite: boolean;
+  archivedAt?: string | null;
+};
+export type NotePatch = Partial<NoteMetadata>;
+export type Note = NoteMetadata & {
   displayPath?: string;
   contentInferred?: boolean;
   origin?: import("./edit-session").Origin;
@@ -35,15 +44,9 @@ export type Note = Properties & {
   cached?: boolean;
   contentHash?: string;
   excerpt?: string;
-  section: Section;
-  folderId: string | null;
-  tags: string[];
-  pinned: boolean;
-  favorite: boolean;
   updatedAt: string;
   createdAt: string;
   revision: string | number;
-  archivedAt?: string | null;
 };
 export type NoteLink = {
   note_id: string;
@@ -58,18 +61,26 @@ export type ReminderRule = {
   at?: string;
 };
 export const taskStateLabels = { Doing: "进行中", Todo: "待处理", Done: "已完成" };
-export type Task = Properties & {
+type TaskValues = Properties & {
   reminders?: ReminderRule[];
   reminderIds?: string[];
-  scope?: LibraryScope;
-  editToken?: string;
-  links?: NoteLink[];
-  completedAt?: string | null;
   status?: keyof typeof taskStateLabels;
   taskType?: "todo" | "schedule";
   priority?: "low" | "normal" | "high";
   startAt?: string;
   endAt?: string;
+  title: string;
+  description: string;
+  period: "day" | "week" | "month" | "year" | "none";
+  date: string;
+  due: string;
+};
+export type TaskFields = Partial<TaskValues>;
+export type Task = TaskValues & {
+  scope?: LibraryScope;
+  editToken?: string;
+  links?: NoteLink[];
+  completedAt?: string | null;
   cancelledAt?: string | null;
   cancelReason?: string;
   trashedAt?: string | null;
@@ -78,11 +89,6 @@ export type Task = Properties & {
   authorizationVersion?: string;
   revision?: string;
   id: string;
-  title: string;
-  description: string;
-  period: "day" | "week" | "month" | "year" | "none";
-  date: string;
-  due: string;
   noteId: string;
   done: boolean;
 };

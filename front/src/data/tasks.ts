@@ -10,29 +10,11 @@ import {
 import {
   uid,
   type Task,
+  type TaskFields,
   type LibraryData,
   type NoteLink,
 } from "./types";
 
-type TaskFields = Partial<
-  Pick<
-    Task,
-    | "title"
-    | "description"
-    | "period"
-    | "date"
-    | "due"
-    | "startAt"
-    | "endAt"
-    | "priority"
-    | "status"
-    | "taskType"
-    | "reminders"
-    | "reminderIds"
-    | "remark"
-    | "next_step"
-  >
->;
 export type TaskCommand =
   | { type: "task.create"; task: Task; scope?: LibraryScope }
   | {
