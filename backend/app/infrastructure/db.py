@@ -23,9 +23,9 @@ def require_head(head):
         raise NoResultFound("Missing library head")
 
 
-def library_row(conn, lid, table, id, *filters):
-    """Look up a full row by ID, always restricting it to the caller's library."""
-    query = select(table).where(table.c.id == id, table.c.library_id == lid, *filters)
+def library_row(conn, lid, table, id, *filters, columns=()):
+    """Load the requested fields by ID, always within the caller's library."""
+    query = select(*(columns or (table,))).where(table.c.id == id, table.c.library_id == lid, *filters)
     return conn.execute(query).mappings().first()
 
 

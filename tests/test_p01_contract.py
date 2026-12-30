@@ -24,7 +24,11 @@ def test_single_row_reads_keep_library_and_entry_filters(client, sql_calls):
         assert (rejected.value.code, rejected.value.status, str(rejected.value)) == (
             "NOT_FOUND", 404, "missing",
         )
-        assert len(sql_calls) == 3
+        keys = (sections.c.root_folder_id, sections.c.code)
+        short = ctx.require_row(sections, row["id"], "missing", columns=keys)
+        assert list(short) == ["root_folder_id", "code"]
+        assert short[sections.c.code] == row["code"]
+        assert len(sql_calls) == 4
 
 
 def test_locked_signer_has_the_original_scope_and_expires_with_the_transaction(db, sql_calls):

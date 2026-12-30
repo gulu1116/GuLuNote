@@ -3,6 +3,7 @@
 from sqlalchemy import select
 
 from app.core.errors import require
+from app.infrastructure.db import library_row
 from app.core.types import iso
 from . import dates
 from .schema import task_links, tasks
@@ -32,8 +33,7 @@ def public(t):
 
 
 def find(conn, lid, id, *columns):
-    query = select(*(columns or (tasks,))).where(tasks.c.id == id, tasks.c.library_id == lid)
-    return require_task(conn.execute(query).mappings().first())
+    return require_task(library_row(conn, lid, tasks, id, columns=columns))
 
 
 def require_task(row):

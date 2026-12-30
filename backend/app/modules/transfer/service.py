@@ -9,7 +9,7 @@ import os
 from sqlalchemy import select, update, delete
 from app.core.types import uid, now, iso
 from app.core.errors import require
-from app.infrastructure.db import library_rows
+from app.infrastructure.db import library_row, library_rows
 from app.infrastructure.schema import alembic_version, id_key, row_dicts
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
@@ -25,10 +25,9 @@ from .links import rewrite
 
 
 def find(conn, library, id, *columns):
-    return conn.execute(select(*(columns or (transfers,))).where(
-        transfers.c.id == id, transfers.c.library_id == library["id"],
-        transfers.c.epoch == library["epoch"],
-    )).mappings().first()
+    return library_row(
+        conn, library["id"], transfers, id, transfers.c.epoch == library["epoch"], columns=columns
+    )
 
 
 def create_export(tx, cmd, db=None):

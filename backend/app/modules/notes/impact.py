@@ -35,10 +35,9 @@ def load(tx, kind, target, *, recycling=False):
     if kind.startswith("trash_"):
         table = folders if directory else notes
         fields = (folders.c.id, folders.c.revision, folders.c.is_root) if directory else (notes.c.id, notes.c.revision)
-        root = tx.conn.execute(select(*fields).where(
-            table.c.library_id == tx.lid, table.c.id == target, table.c.state == "trashed"
-        )).mappings().first()
-        require(root, "NOT_FOUND", "回收站对象不存在", 404)
+        root = tx.require_row(
+            table, target, "回收站对象不存在", table.c.state == "trashed", columns=fields,
+        )
     elif directory:
         root = catalog.folder(tx.conn, tx.lid, target, folders.c.id, folders.c.revision, folders.c.is_root)
     else:

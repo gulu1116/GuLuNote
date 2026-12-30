@@ -40,8 +40,8 @@ class ReadContext:
         self.conn, self.library = conn, dict(library)
         self.lid, self.epoch = library["id"], library["epoch"]
 
-    def require_row(self, table, id, message, *filters):
-        row = library_row(self.conn, self.lid, table, id, *filters)
+    def require_row(self, table, id, message, *filters, columns=()):
+        row = library_row(self.conn, self.lid, table, id, *filters, columns=columns)
         require(row, "NOT_FOUND", message, 404)
         return row
 

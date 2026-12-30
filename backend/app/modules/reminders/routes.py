@@ -6,6 +6,7 @@ from sqlalchemy import select, update, delete
 
 from app.core.types import Command, Expected, now, iso
 from app.core.errors import require
+from app.infrastructure.db import library_row
 from app.infrastructure.edit import check, proof_factory
 from app.http import response, write_command
 from app.modules.projects.schema import projects
@@ -35,10 +36,8 @@ def register(app):
             "Enable project reminders",
             403,
         )
-        query = select(projects.c.title, projects.c.revision, *service.schedule_fields(projects))
-        row = conn.execute(query.where(
-            projects.c.library_id == library["id"], projects.c.id == key
-        )).mappings().first()
+        fields = (projects.c.title, projects.c.revision, *service.schedule_fields(projects))
+        row = library_row(conn, library["id"], projects, key, columns=fields)
         require(service.active(row), "NOT_FOUND", "Active project not found", 404)
         grouped = service.rows(conn, library, "project", [key])
         rules = service.fields(grouped[key])
@@ -128,10 +127,7 @@ def register(app):
                 return {"claimed": False}
             kind, target = instance["entity_type"], instance["entity_id"]
             table = projects if kind == "project" else tasks
-            query = select(*service.schedule_fields(table))
-            row = tx.conn.execute(query.where(
-                table.c.library_id == tx.lid, table.c.id == target
-            )).mappings().first()
+            row = library_row(tx.conn, tx.lid, table, target, columns=service.schedule_fields(table))
             stamp = now()
             require(
                 service.allowed(tx.conn, tx.library, kind)

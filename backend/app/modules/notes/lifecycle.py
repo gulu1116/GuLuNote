@@ -142,9 +142,8 @@ def restore(tx, id, kind, cmd):
     table = folders if kind == "folder" else notes
     parent_id = folders.c.parent_id if kind == "folder" else notes.c.folder_id
     extra = (folders.c.is_root, folders.c.name) if table is folders else ()
-    root = tx.conn.execute(select(table.c.state, table.c.revision, table.c.trash_group_id, parent_id, *extra).where(
-        table.c.id == id, table.c.library_id == tx.lid,
-    )).mappings().first()
+    fields = (table.c.state, table.c.revision, table.c.trash_group_id, parent_id, *extra)
+    root = library_row(tx.conn, tx.lid, table, id, columns=fields)
     require(root and root["state"] == "trashed", "NOT_FOUND", "回收站中没有此对象", 404)
     require(
         root["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新"

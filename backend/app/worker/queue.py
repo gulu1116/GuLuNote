@@ -1,6 +1,7 @@
 from datetime import timedelta
 from sqlalchemy import case, select, text, update
 from app.core.errors import Problem, require
+from app.infrastructure.db import library_row
 from app.core.types import canonical, uid, now
 from app.infrastructure.schema import jobs
 from app.modules import features
@@ -11,9 +12,8 @@ from .jobs import fenced
 
 
 def _job(conn, library, job_id, *columns):
-    row = conn.execute(select(jobs.c.id, jobs.c.type, jobs.c.state, *columns).where(
-        jobs.c.id == job_id, jobs.c.library_id == library["id"], jobs.c.epoch == library["epoch"],
-    )).mappings().first()
+    fields = (jobs.c.id, jobs.c.type, jobs.c.state, *columns)
+    row = library_row(conn, library["id"], jobs, job_id, jobs.c.epoch == library["epoch"], columns=fields)
     require(row, "NOT_FOUND", "任务不存在", 404)
     return row
 

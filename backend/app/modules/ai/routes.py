@@ -147,10 +147,10 @@ def register(app):
     @app.post("/api/v1/ai/requests/{id}/cancel")
     def cancel(id: str, cmd: Empty, request: Request):
         def action(tx):
-            r = tx.conn.execute(select(requests.c.state, requests.c.job_id).where(
-                requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch
-            )).mappings().first()
-            require(r, "NOT_FOUND", "请求不存在", 404)
+            r = tx.require_row(
+                requests, id, "请求不存在", requests.c.epoch == tx.epoch,
+                columns=(requests.c.state, requests.c.job_id),
+            )
             if r["state"] in ACTIVE_REQUESTS:
                 tx.conn.execute(
                     update(requests).where(requests.c.id == id).values(state="cancelled")

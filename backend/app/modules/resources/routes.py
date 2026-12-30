@@ -1,6 +1,7 @@
 from fastapi import Request
 from sqlalchemy import select
 from app.core.errors import require
+from app.infrastructure.db import library_row
 from app.core.types import Expected
 from app.http import read_snapshot, response_rows, write_command
 from app.modules import features
@@ -143,9 +144,7 @@ def register(app):
                 table, fields = clips, (clips.c.excerpt, clips.c.annotation)
             else:
                 table, fields = outcomes, (outcomes.c.content,)
-            row = conn.execute(select(*fields, table.c.revision).where(
-                table.c.id == id, table.c.library_id == library["id"]
-            )).mappings().first()
+            row = library_row(conn, library["id"], table, id, columns=(*fields, table.c.revision))
             require(row, "NOT_FOUND", "Missing entry", 404)
             return dict(row, revision=str(row["revision"]))
 
