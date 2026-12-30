@@ -15,7 +15,7 @@ from app.modules.tasks.dates import local
 def stats(conn, lib, start, end):
     flags = features.local(
         conn, lib,
-        "reports_enabled", "focus_enabled", "habits_enabled", "occasions_enabled", *features.RECORDING,
+        "timezone", "reports_enabled", "focus_enabled", "habits_enabled", "occasions_enabled", *features.RECORDING,
     )
     require(flags["reports_enabled"], "FEATURE_DISABLED", "报表已停用", 403)
     stamp = now()
@@ -39,13 +39,13 @@ def stats(conn, lib, start, end):
     )
     out = result["time"]
     if flags["focus_enabled"]:
-        from app.modules.routines.focus import summary
+        from app.modules.routines import focus
 
-        out["focus"] = summary(conn, lib, start, end)
+        out["focus"] = focus.summary(conn, lib, start, end)
     if flags["habits_enabled"]:
-        from app.modules.routines.habits import summary
+        from app.modules.routines import habits
 
-        out["habits"] = summary(conn, lib, start, end)
+        out["habits"] = habits.summary(conn, lid, flags["timezone"], start, end)
     if flags["occasions_enabled"]:
         from app.modules.occasions.dates import occurrence
         from app.modules.occasions.schema import occasions as o

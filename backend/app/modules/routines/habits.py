@@ -13,7 +13,7 @@ from app.core.types import Command, digest, uid
 from app.modules.ai.withdrawal import invalidate
 from app.modules.captures import diary
 from app.modules.projects.schema import areas
-from app.modules.tasks.dates import day_range, midnight
+from app.modules.tasks.dates import Clock, day_range, midnight
 from .schema import habits as h, habit_checks as c, routine_preferences as p
 
 DAY = timedelta(days=1)
@@ -134,14 +134,12 @@ def _summary(goals, checks, start, end, today, *, totals_only=False):
     )
 
 
-def summary(conn, library, start, end, *, totals_only=False):
-    from app.modules.tasks.dates import Clock
-
-    today = Clock.read(conn, library).today
+def summary(conn, lid, zone, start, end, *, totals_only=False):
+    today = Clock(zone).today
     end = min(end, today)
-    goals = rows(conn, library["id"])
+    goals = rows(conn, lid)
     scope = c.c.day.between(start, end) if totals_only else c.c.day <= end
-    checks = records(conn, library["id"], scope) if goals else {}
+    checks = records(conn, lid, scope) if goals else {}
     return _summary(goals, checks, start, end, today, totals_only=totals_only)
 
 

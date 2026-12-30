@@ -204,6 +204,31 @@ def test_habit_aggregates_skip_remarks_and_respect_the_report_cutoff(client, clo
     assert "habit_checks.day BETWEEN" in reads[-1]
 
 
+def test_habit_report_and_period_cutoff_follow_the_stored_zone(client, db, clock, monkeypatch, sql_calls):
+    from app.infrastructure.schema import settings
+    from app.modules.reflection import activity
+    from app.modules.tasks import dates
+
+    monkeypatch.setattr(activity, "now", lambda: dates.now())
+    post(client, H, action="create", title="晨读", start_day="2026-11-22")
+    # A restored library can still have its old settings override.
+    with db.engine.begin() as conn:
+        lib = db.identity(conn)
+        assert lib["timezone"] == "Asia/Shanghai"
+        conn.execute(settings.insert().values(
+            library_id=lib["id"], key="timezone", value_json="UTC", revision=1
+        ))
+    for at, due in [("07:59:59", 2), ("08:00:00", 3)]:
+        clock("2026-11-24T" + at)
+        sql_calls.clear()
+        report = get(client, "/api/v1/reports/time?start=2026-11-22&end=2026-11-24")
+        assert report["timezone"] == "Asia/Shanghai"
+        assert report["time"]["habits"]["due"] == due
+        month = get(client, "/api/v1/periods/month/2026-11-01")
+        assert any(row[0] == "打卡" and row[2].startswith(f"0/{due} ·") for row in month["items"])
+        assert sum("FROM app_settings" in q for q in sql_calls) == 2
+
+
 def test_habit_mutations_scope_reads_and_keep_exact_ids(client, clock, sql_calls):
     def run(action, status=200, **fields):
         sql_calls.clear()

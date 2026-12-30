@@ -84,7 +84,7 @@ def facts(conn, lib, start, end, flags):
     if flags["habits_enabled"]:
         from app.modules.routines import habits
 
-        checks = habits.summary(conn, lib, start, last, totals_only=True)
+        checks = habits.summary(conn, lid, flags["timezone"], start, last, totals_only=True)
         if checks["due"]:
             result.append(("打卡", lid, f'{checks["done"]}/{checks["due"]} · 全勤 {checks["full_days"]} 天'))
     if flags["focus_enabled"]:
@@ -128,7 +128,7 @@ def _flags(conn, lib):
 
     return features.local(
         conn, lib,
-        "period_enabled", "capture_enabled", "habits_enabled", "focus_enabled", "projects_enabled",
+        "timezone", "period_enabled", "capture_enabled", "habits_enabled", "focus_enabled", "projects_enabled",
     )
 
 
