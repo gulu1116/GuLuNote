@@ -31,6 +31,31 @@ def test_single_row_reads_keep_library_and_entry_filters(client, sql_calls):
         assert len(sql_calls) == 4
 
 
+def test_library_row_binds_current_ids_filters_and_projections(db):
+    from sqlalchemy import literal, update
+    from app.infrastructure.db import library_row
+    from app.modules.catalog.schema import sections
+
+    c = sections.c
+    with db.engine.connect() as conn:
+        a, b = conn.execute(select(sections).limit(2)).mappings().all()
+        lid = a["library_id"]
+        for row in (a, b, a):
+            key, code = row["id"], row["code"]
+            fields = (c.code, literal(key).label("requested"))
+            hit = library_row(conn, lid, sections, key, c.code == code, columns=fields)
+            assert hit == {"code": code, "requested": key}
+            assert library_row(conn, lid, sections, key, c.code != code, columns=fields) is None
+            assert library_row(conn, uid(), sections, key) is None
+            assert library_row(conn, lid, sections, key) == row
+
+        with conn.begin_nested() as savepoint:
+            conn.execute(update(sections).where(c.id == key).values(code="working"))
+            assert library_row(conn, lid, sections, key)[c.code] == "working"
+            savepoint.rollback()
+        assert library_row(conn, lid, sections, key)[c.code] == code
+
+
 def test_locked_signer_has_the_original_scope_and_expires_with_the_transaction(db, sql_calls):
     import pytest
     from app.core.errors import Problem

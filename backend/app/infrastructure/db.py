@@ -1,6 +1,7 @@
 from contextlib import contextmanager
+from functools import lru_cache
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import Column, bindparam, create_engine, select
 from sqlalchemy.exc import NoResultFound
 from app import __version__
 from app.core.types import uid, now
@@ -25,10 +26,24 @@ def require_head(head):
         raise NoResultFound("Missing library head")
 
 
+@lru_cache(maxsize=64)
+def _row_query(table, columns):
+    return select(*(columns or (table,))).where(
+        table.c.id == bindparam("_lookup_id"), table.c.library_id == bindparam("_lookup_lid")
+    )
+
+
 def library_row(conn, lid, table, id, *filters, columns=()):
     """Load the requested fields by ID, always within the caller's library."""
-    query = select(*(columns or (table,))).where(table.c.id == id, table.c.library_id == lid, *filters)
-    return conn.execute(query).mappings().first()
+    # Keep request values, filters and computed expressions out of the statement cache.
+    fields = tuple(columns or ())
+    if all(c is table or isinstance(c, Column) and c.table is table for c in fields):
+        query = _row_query(table, fields)
+    else:
+        query = _row_query(table, ()).with_only_columns(*fields)
+    if filters:
+        query = query.where(*filters)
+    return conn.execute(query, {"_lookup_id": id, "_lookup_lid": lid}).mappings().first()
 
 
 def library_rows(conn, lid, table, *filters):
