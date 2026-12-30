@@ -25,8 +25,8 @@ import {
   type Source,
   type Capture,
   type Target,
+  type Line,
 } from "./client";
-import type { Line } from "./InlineTodos";
 
 type Kind = "capture" | "note";
 type Props = { origin: Source; kind: Kind; line?: Line };
@@ -51,8 +51,10 @@ export function Convert({
   origin,
   kind,
   line,
+  targets,
   renderTrigger,
 }: Props & {
+  targets: Target[];
   renderTrigger?: (open: () => void, label: string) => ReactNode;
 }) {
   const { notify, replace } = useLibrary();
@@ -60,9 +62,6 @@ export function Convert({
   const [issue, setIssue] = useState("");
   const [broken, setBroken] = useState("");
   const [undoing, setUndoing] = useState(false);
-  const targets = origin.targets.filter((t) =>
-    line ? t.line_id === line.line_id : true,
-  );
   const navigate = useNavigate();
   async function open() {
     setIssue("");

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { calendarLabel, dayQuery } from "../src/captures/calendar";
-import { CapturePage } from "../src/captures/Timeline";
+import { CaptureEntry, CapturePage } from "../src/captures/Timeline";
+import { targetsByLine, type Capture, type Target } from "../src/captures/client";
 import {
   firstPending,
   keepGroupOrder,
@@ -78,6 +79,36 @@ it("uses exclusive day bounds across a leap day and falls back past the year lim
   );
   expect(dayQuery("2024-01-01", "2024-12-31")).toEqual({ manage: "true" });
   expect(calendarLabel("2024-02-29", "2025-01-01")).toBe("2024年2月29日 周四");
+});
+
+it("keeps conversion order and disables only lines with a task target", () => {
+  const time = "2026-01-04T00:00:00Z";
+  const target = (line_id: string | null, target_type: Target["target_type"], id: string) => ({
+    target_type, line_id, conversion_id: id, target_id: id, created_at: time,
+  });
+  const row: Capture = {
+    library_epoch: "epoch", library_id: "lib", authorization_version: "1",
+    edit_token: "edit", revision: "2", id: "capture", assets: [],
+    day_key: "2026-01-04", timezone: "Asia/Shanghai", captured_at: time,
+    synced_at: time, processed: true, projection_state: "attached",
+    markdown: "- [ ] 甲\r\n- [ ] 乙\r\n- [ ] 丙",
+    checkboxes: ["a", "b", null].map((line_id, position) => ({
+      position, checked: false, excerpt: "甲乙丙"[position], line_id,
+    })),
+    targets: [
+      target("a", "note", "first"), target("b", "project", "second"),
+      target(null, "task", "whole"), target("a", "task", "last"),
+    ],
+  };
+  const byLine = targetsByLine(row);
+  expect(byLine("a")).toEqual({ targets: [row.targets[0], row.targets[3]], promoted: true });
+  expect(byLine("b")).toEqual({ targets: [row.targets[1]], promoted: false });
+  expect(byLine("c")).toEqual({ targets: [], promoted: false });
+  const html = renderToStaticMarkup(<MemoryRouter><CaptureEntry row={row} /></MemoryRouter>);
+  const inputs = html.match(/<input type="checkbox"[^>]+>/g)!;
+  expect(inputs).toHaveLength(3);
+  expect(inputs.map((input) => input.includes("disabled"))).toEqual([true, false, false]);
+  expect(html.match(/已转任务 · 打开/g)).toHaveLength(2);
 });
 
 it("limits compact checklists across documents without truncating the underlying full groups", () => {

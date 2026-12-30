@@ -1,3 +1,4 @@
+import { groupBy } from "../lib/group-by";
 import type { Proof } from "../data/operations";
 import { capabilities } from "../data/session";
 
@@ -15,11 +16,17 @@ export type Source = Proof & {
   targets: Target[];
   assets: { id: string; name: string; mime: string }[];
 };
-export type Check = {
+type Check = {
   position: number;
   checked: boolean;
   excerpt: string;
   line_id?: string | null;
+};
+export type Line = Check & {
+  line_id: string;
+  block_id: string;
+  heading: string;
+  line_hash: string;
 };
 export type Capture = Source & {
   checkboxes?: Check[];
@@ -39,6 +46,14 @@ export type Timeline = {
   today: string;
 };
 export const flags = () => capabilities() || {};
+export function targetsByLine(source: Source) {
+  const grouped = groupBy(source.targets, (t) => t.line_id);
+  return (id: string) => {
+    const targets = grouped.get(id) ?? [];
+    return { targets, promoted: targets.some((t) => t.target_type === "task") };
+  };
+}
+
 export function timeLabel(row: Capture) {
   return new Date(row.captured_at).toLocaleTimeString("zh-CN", {
     timeZone: row.timezone,

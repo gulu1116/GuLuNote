@@ -23,6 +23,7 @@ import { updated } from "../data/capture-store";
 import { expected } from "../data/operations";
 import {
   toggleLine,
+  targetsByLine,
   CAPTURE_LIMIT,
   flags,
   timeLabel,
@@ -145,7 +146,10 @@ export function CaptureEntry({
 }) {
   const { notify, replace } = useLibrary();
   const navigate = useNavigate();
-  const boxes = new Map(row.checkboxes?.map((item) => [item.position, item]));
+  const boxes = row.checkboxes?.length
+    ? new Map(row.checkboxes.map((item) => [item.position, item]))
+    : undefined;
+  const byLine = boxes && targetsByLine(row);
   const [editing, edit] = useState(false);
   const [menu, setMenu] = useState<HTMLButtonElement>();
   const [text, setText] = useState(row.markdown);
@@ -278,15 +282,11 @@ export function CaptureEntry({
           ))}
       </header>
       <div className="capture-text">
-        {boxes.size
+        {boxes
           ? row.markdown.split(/\r\n|\r|\n/).map((text, index) => {
               const box = boxes.get(index);
               if (!box) return <div key={index}>{text || "\u00a0"}</div>;
-              const promoted =
-                box.line_id &&
-                row.targets.some(
-                  (t) => t.line_id === box.line_id && t.target_type === "task",
-                );
+              const promoted = box.line_id && byLine?.(box.line_id).promoted;
               return (
                 <label key={index} className="capture-check">
                   <input
@@ -329,6 +329,7 @@ export function CaptureEntry({
       {flags().capture_enabled && !row.trashed_at && (
         <Convert
           origin={row}
+          targets={row.targets}
           kind="capture"
           renderTrigger={(openConversion, label) =>
             menu && (

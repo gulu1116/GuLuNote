@@ -13,7 +13,8 @@ import { updated } from "../data/capture-store";
 import { expected } from "../data/operations";
 import {
   toggleLine,
-  type Check,
+  targetsByLine,
+  type Line,
   flags,
   message,
   type Source,
@@ -22,12 +23,6 @@ import {
 import { Convert } from "./Conversion";
 import { CaptureEntry } from "./Timeline";
 
-export type Line = Check & {
-  line_id: string;
-  block_id: string;
-  heading: string;
-  line_hash: string;
-};
 export type Group = {
   source_type: "note" | "capture";
   source_id: string;
@@ -122,12 +117,11 @@ function TodoGroup({
       setWorking(false);
     }
   }
+  const byLine = targetsByLine(group.origin);
   const lines = (
     <>
       {group.items.map((line) => {
-        const promoted = group.origin.targets.find(
-          (t) => t.target_type === "task" && t.line_id === line.line_id,
-        );
+        const { targets, promoted } = byLine(line.line_id);
         return (
           <div
             className="capture-check"
@@ -138,7 +132,7 @@ function TodoGroup({
             <input
               type="checkbox"
               aria-label={line.excerpt}
-              disabled={working || !!promoted}
+              disabled={working || promoted}
               checked={
                 pending?.line_id === line.line_id
                   ? !pending.checked
@@ -161,6 +155,7 @@ function TodoGroup({
             {!compact && (
               <Convert
                 origin={group.origin}
+                targets={targets}
                 kind={group.source_type}
                 line={line}
               />
