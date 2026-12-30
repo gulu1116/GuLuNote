@@ -3,6 +3,7 @@
 from itertools import batched
 
 from sqlalchemy import case, delete, select, tuple_, update
+from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
 from app.core.types import now
@@ -61,9 +62,12 @@ def primary(tx, tid):
     return select(links.c.owner_id).where(task_members(tx.lid), links.c.target_id == tid).limit(1)
 
 
+def owner_column(tx):
+    return primary(tx, tasks.c.id).scalar_subquery().label("owner")
+
+
 def task_owners(tx, query):
-    owner = primary(tx, tasks.c.id).scalar_subquery()
-    rows = tx.conn.execute(query.add_columns(tasks.c.revision, owner.label("owner")))
+    rows = tx.conn.execute(query.add_columns(tasks.c.revision, owner_column(tx)))
     return {row["id"]: row for row in rows.mappings()}
 
 
@@ -87,17 +91,19 @@ def assign(tx, moves):
     insert_links(tx, "project", "task", ((pid, tid) for tid, _, pid in moves))
 
 
-def attach(tx, owner, id, kind, target, role="member", remove=False, transfer=False):
-    key = dict(library_id=tx.lid, owner_type=owner, owner_id=id, kind=kind, target_id=target)
-    if owner == "project" and kind == "task" and not remove and role == "member":
-        prev = tx.conn.scalar(primary(tx, target))
-        if prev and prev != id:
-            require(transfer, "TRANSFER_REQUIRED", "Confirm transfer")
-            modify(tx, "project", subject(tx, "project", prev), "transfer")
-        return assign(tx, [(target, prev, id)])
-    tx.conn.execute(delete(links).filter_by(**key))
-    if not remove:
-        insert_links(tx, owner, kind, [(id, target)], role)
+def attach(tx, cmd, previous):
+    """An existing primary membership already has the right role unless it is transferred."""
+    key = dict(library_id=tx.lid, owner_type=cmd.owner_type, owner_id=cmd.id,
+               kind=cmd.kind, target_id=cmd.target_id)
+    if cmd.remove:
+        tx.conn.execute(delete(links).filter_by(**key))
+    elif not previous:
+        stmt = insert(links).on_duplicate_key_update(role=cmd.role)
+        tx.conn.execute(stmt, dict(**key, role=cmd.role))
+    elif previous != cmd.id:
+        require(cmd.transfer, "TRANSFER_REQUIRED", "Confirm transfer")
+        modify(tx, "project", subject(tx, "project", previous), "transfer")
+        assign(tx, [(cmd.target_id, previous, cmd.id)])
 
 
 def move_children(tx, pid, rows, history, *, undo=None):

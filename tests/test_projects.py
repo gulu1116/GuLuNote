@@ -93,6 +93,46 @@ def test_active_members_focus_and_waiting_have_distinct_completion_rules(client,
     send(client, "status", id=project, status="Done")
 
 
+def test_task_link_roles_replay_and_transfer_keep_owner_revisions(client, sql_calls):
+    left, right = [send(client, "create", title=name)["id"] for name in ("甲", "乙")]
+    task = post(client, "/tasks", title="核对").json()["data"]["id"]
+
+    def link(pid, **fields):
+        return send(client, "link", id=pid, target_id=task, **fields)
+
+    def check(left_rev, right_rev, **roles):
+        page = view(client)
+        assert {p["id"]: int(p["revision"]) for p in page["projects"]} == {
+            left: left_rev,
+            right: right_rev,
+        }
+        ids = {"left": left, "right": right}
+        assert {(s["owner_id"], s["target_id"], s["role"]) for s in page["links"]} == {
+            (ids[k], task, role) for k, role in roles.items()
+        }
+
+    link(left)
+    check(2, 1, left="member")
+    sql_calls.clear()
+    link(left)
+    assert not any(q.startswith(("DELETE FROM project_links", "INSERT INTO project_links"))
+                   for q in sql_calls)
+    link(right, role="reference")
+    check(3, 2, left="member", right="reference")
+    link(right, error="TRANSFER_REQUIRED")
+    check(3, 2, left="member", right="reference")
+    transfer = dict(op=uid(), transfer=True, proof=view(client)["proof"])
+    receipt = link(right, **transfer)
+    check(4, 3, right="member")
+    link(right, role="reference")
+    link(left)
+    assert link(right, **transfer) == receipt
+    check(5, 4, left="member", right="reference")
+    link(left, remove=True)
+    link(right)
+    check(6, 5, right="member")
+
+
 def test_project_links_validate_targets_without_changing_materials(client, db, sql_calls):
     from sqlalchemy import update
     from app.core.types import now
@@ -112,6 +152,8 @@ def test_project_links_validate_targets_without_changing_materials(client, db, s
         proof = view(c)["proof"]
         sql_calls.clear()
         assert send(c, "link", proof=proof, id=pid, kind=kind, target_id=target)["target_id"] == target
+        assert not any(q.startswith("DELETE FROM project_links") for q in sql_calls)
+        assert not any(q.startswith("SELECT project_links.owner_id") for q in sql_calls)
         assert not any(field in statement for statement in sql_calls
                        for field in ("notes.markdown", "tasks.description", "clips.excerpt"))
     for kind in ("task", "note", "clip", "delivery", "card"):

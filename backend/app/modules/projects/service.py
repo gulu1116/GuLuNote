@@ -19,15 +19,17 @@ from .commands import ProjectChange
 from .schema import areas, projects, project_links as links, values
 
 
-def require_target(tx, kind, id):
+def require_target(tx, kind, id, *, with_owner=False):
     if kind == "note":
         note_service.require_notes(tx.conn, tx.lid, id)
     elif kind == "card":
         row = card(tx, id, cards.c.kind)
         require(row["kind"] == "project", "NOT_FOUND", "Not a project card", 404)
     elif kind == "task":
-        row = find(tx.conn, tx.lid, id, tasks.c.trashed_at, tasks.c.promoted_project_id)
-        graph.require_active(row)
+        fields = [tasks.c.trashed_at, tasks.c.promoted_project_id]
+        if with_owner:
+            fields.append(edges.owner_column(tx))
+        return graph.require_active(find(tx.conn, tx.lid, id, *fields)).get("owner")
     elif kind in ("project", "area"):
         edges.subject(tx, kind, id, "id")
     else:
@@ -292,9 +294,10 @@ def execute(tx, cmd, enabled):
             edges.insert_links(tx, kind, cmd.kind, [(id, target)], cmd.role)
         else:
             require(target, "INVALID_INPUT", "Choose a target", 422)
-            if not cmd.remove:
-                require_target(tx, cmd.kind, target)
-            edges.attach(tx, kind, id, cmd.kind, target, cmd.role, cmd.remove, cmd.transfer)
+            previous = None if cmd.remove else require_target(
+                tx, cmd.kind, target, with_owner=kind == "project" and cmd.role == "member"
+            )
+            edges.attach(tx, cmd, previous)
         fields = {}
     edges.modify(tx, kind, old, action, **fields)
     return {"id": id, "target_id": target}
