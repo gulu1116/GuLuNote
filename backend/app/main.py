@@ -152,20 +152,24 @@ def _build_app(db, management, lan):
 
     @app.get("/api/v1/jobs")
     def list_jobs(request: Request, cursor: str | None = None, limit: int = 30):
-        from app.infrastructure.pagination import query_page
+        from app.infrastructure.pagination import offset_page
         from app.modules.ai.history import summarize_jobs
 
         with db.read_library() as (c, lib):
-            query = (
-                select(
-                    jobs.c.id, jobs.c.type, jobs.c.state, jobs.c.phase, jobs.c.last_error,
-                    jobs.c.result_json, jobs.c.created_at,
-                    case((jobs.c.type == "provider_test", jobs.c.payload_json)).label("provider"),
-                )
-                .where(jobs.c.library_id == lib["id"], jobs.c.epoch == lib["epoch"])
-                .order_by(jobs.c.created_at.desc(), jobs.c.id)
-            )
-            result = query_page(c, query, cursor, limit, "jobs", session_secret(config.root))
+            def fetch(start, count):
+                j = jobs.c
+                # Sort small keys first. MySQL may otherwise try to fit an entire JSON result in sort_buffer.
+                page = (select(j.id).where(j.library_id == lib["id"], j.epoch == lib["epoch"])
+                        .order_by(j.created_at.desc(), j.id).offset(start).limit(count).subquery())
+                records = c.execute(select(
+                    j.id, j.type, j.state, j.phase, j.last_error, j.result_json, j.created_at,
+                    case((j.type == "provider_test", j.payload_json)).label("provider"),
+                ).join(page, j.id == page.c.id)).mappings().all()
+                records.sort(key=lambda r: r.id)
+                records.sort(key=lambda r: r.created_at, reverse=True)
+                return records
+
+            result = offset_page(fetch, cursor, limit, "jobs", session_secret(config.root))
             rows = [dict(row, created_at=iso(row.created_at)) for row in result["items"]]
             summarize_jobs(c, lib, rows)
         return response(request, {**result, "items": rows}, lib["epoch"])

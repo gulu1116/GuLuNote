@@ -138,6 +138,34 @@ def test_job_summary_cannot_reveal_an_unreadable_request(client, db, broken):
     assert (job["summary"], job.get("result_url")) == (prefix + "已失效的资料", None)
 
 
+def test_job_poll_paginates_large_results_in_creation_and_id_order(client, db):
+    from datetime import datetime
+    from app.infrastructure.schema import jobs
+
+    enable(client)
+    pid = post(client, "/providers", display_name="本地测试", kind="mock").json()["data"]["id"]
+    path = f"/providers/{pid}/test"
+    ids = sorted(post(client, path, expected_revision="1").json()["data"]["job_id"] for _ in range(4))
+    order = [ids[-1], *ids[:-1]]
+    large = {"report": "回读核对" * 120000}
+    with db.engine.begin() as conn:
+        for i, jid in enumerate(order):
+            conn.execute(jobs.update().where(jobs.c.id == jid).values(
+                created_at=datetime(2026, 11, 24 if not i else 23),
+                result_json=large if i == 2 else {"row": i}, state="succeeded",
+            ))
+    cursor = None
+    for index, jid in enumerate(order):
+        page = client.get("/api/v1/jobs", params={"cursor": cursor or "", "limit": 1})
+        assert page.status_code == 200
+        data = page.json()["data"]
+        row, = data["items"]
+        assert row["id"] == jid
+        assert row["result_json"] == (large if index == 2 else {"row": index})
+        assert data["has_more"] == bool(data["next_cursor"]) == (index < 3)
+        cursor = data["next_cursor"]
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]

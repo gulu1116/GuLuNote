@@ -37,9 +37,15 @@ def offset_for(cursor, limit, binding, secret):
 
 def query_page(conn, query, cursor, limit, binding, secret, *, project=None):
     """Apply any projection after limiting the SQL page. Cursors remain bound to the original query."""
+    def fetch(start, count):
+        window = query.offset(start).limit(count)
+        return conn.execute(project(window) if project is not None else window).mappings().all()
+    return offset_page(fetch, cursor, limit, binding, secret)
+
+
+def offset_page(fetch, cursor, limit, binding, secret):
     offset = offset_for(cursor, limit, binding, secret)
-    window = query.offset(offset).limit(limit + 1)
-    rows = conn.execute(project(window) if project is not None else window).mappings().all()
+    rows = fetch(offset, limit + 1)
     more = len(rows) > limit
     token = None
     if more:
