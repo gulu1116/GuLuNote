@@ -56,34 +56,34 @@ def token(key, binding, clock, last):
 
 
 class Page:
-    """Count the full group, retaining only the first page of keys after the cursor."""
+    """Keep only this page's sort keys and placements while counting the whole group."""
 
     def __init__(self, limit, last):
         self.limit, self.last = limit, last
         self.total = self.done = 0
-        self.keys = []
+        self.entries = []
         self.more = False
 
-    def add(self, key, completed):
+    def add(self, key, completed, placement=None):
         self.total += 1
         self.done += bool(completed)
         if not self.limit or (self.last and key <= self.last):
             return
-        if len(self.keys) == self.limit:
+        if len(self.entries) == self.limit:
             self.more = True
-            if key >= self.keys[-1]:
+            if key >= self.entries[-1][0]:
                 return
-            self.keys.pop()
-        insort(self.keys, key)
+            self.entries.pop()
+        insort(self.entries, (key, placement))
 
 
 def pages(groups, names, secret, binding, clock):
     result, ids = {}, set()
     for name in names:
         group = groups[name]
-        items = [key[-1] for key in group.keys]
+        items = {key[-1]: placement for key, placement in group.entries}
         ids.update(items)
-        more = token(secret, [*binding, name], clock, group.keys[-1]) if group.more else None
+        more = token(secret, [*binding, name], clock, group.entries[-1][0]) if group.more else None
         result[name] = dict(items=items, total=group.total, done=group.done, next_cursor=more)
     return result, ids
 
@@ -200,7 +200,7 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         **{n: remaining[n] for n in REVIEW},
     )
     if summary:
-        ids = [k[-1] for n in MAIN for k in groups[n].keys][:5]
+        ids = [k[-1] for n in MAIN for k, _ in groups[n].entries][:5]
         rows = materialize(db, conn, lib, ids, clock)
         return dict(result, items=[rows[i] for i in ids])
     selected, ids = pages(groups, requested, secret, binding, clock)

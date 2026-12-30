@@ -97,7 +97,7 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     cells = {n: actions.Page(limit if not page or n == page else 0, last) for n in names}
     require(not page or page in cells, "SEARCH_CHANGED", "Check day")
     timed = defaultdict(list)
-    moved = {}
+    total = 0
     conflicts = set()
     reschedule = done = 0
     scope = dates.Window(start, stop, clock.timezone, view) if view in ("week", "month", "year") else None
@@ -118,9 +118,10 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
                 and facts["group"] != "overdue"
                 and not (facts["start_day"] or facts["end_day"])
             ):
-                cells["goals"].add([str(a), task["plan_kind"], tid], completed)
+                cells["goals"].add([str(a), task["plan_kind"], tid], completed, "goal")
         if not positions:
             continue
+        total += 1
         done += bool(completed)
         if not completed and facts["conflict"]:
             conflicts.add(tid)
@@ -140,22 +141,17 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
             tid,
         ]
         for day, kind in positions:
-            moved[tid] = kind
             if interval:
                 timed[day].append(interval)
-            cells[str(day)].add(order, completed)
+            cells[str(day)].add(order, completed, kind)
     for ranges in timed.values():
         conflicts.update(overlaps(ranges))
     pages, ids = actions.pages(cells, [page] if page else names, secret, key, clock)
     rows = actions.materialize(db, conn, lib, ids, clock)
-    for name, cell in pages.items():
+    for cell in pages.values():
         cell["items"] = [
-            dict(
-                rows[tid],
-                placement="goal" if name == "goals" else moved[tid],
-                time_conflict=tid in conflicts,
-            )
-            for tid in cell["items"]
+            dict(rows[tid], placement=kind, time_conflict=tid in conflicts)
+            for tid, kind in cell["items"].items()
         ]
     goals = cells.get("goals")
     return dict(
@@ -166,8 +162,8 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         view=view,
         start=str(start),
         stop=str(stop),
-        total=len(moved),
-        visible=len(moved) + (goals.total if goals else 0),
+        total=total,
+        visible=total + (goals.total if goals else 0),
         done=done + (goals.done if goals else 0),
         conflicts=len(conflicts),
         reschedule=reschedule,
