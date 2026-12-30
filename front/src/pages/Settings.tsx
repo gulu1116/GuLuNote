@@ -24,15 +24,12 @@ import {
   SupersededSettings,
   settleSettings,
 } from "../data/settings";
-import {
-  api, capabilities, write, recoveryScope, subscribeSession,
-} from "../data/session";
-import { type JobSummary, jobFailed, transferUrl } from "../data/jobs";
+import { api, capabilities, write } from "../data/session";
+import { type JobSummary, jobActive, jobFailed, transferUrl } from "../data/jobs";
+import { useItemPoll } from "../hooks/item-poll";
 import { ProviderSettings } from "../components/ServerSettings";
 import { RuntimeAccess } from "../components/RuntimeAccess";
-import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
@@ -701,12 +698,6 @@ const jobNames: Record<string, string> = {
 export function Activity() {
   const { mode, data } = useLibrary();
   const scope = data?.preferences.settingsScope || "";
-  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
-  const view = useMemo(
-    () => ({ active: false, issued: 0, shown: 0 }),
-    [mode, access],
-  );
-  const current = () => view.active && access === recoveryScope();
   const [reviewing, setReviewing] = useState(false);
   const [notice, setNotice] = useState("");
   const historyPending = pendingSettings(
@@ -734,43 +725,25 @@ export function Activity() {
   const [jobs, setJobs] = useState<JobSummary[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
+  const { access, current, refresh: load, poll } = useItemPoll<JobSummary>(
+    "/jobs?limit=100",
+    (items, message) => {
+      if (items) setJobs(items);
+      setError(message);
+      setLoading(false);
+    },
+  );
   useLayoutEffect(() => {
-    view.active = true;
-    setJobs((old) => old.length ? [] : old);
+    setJobs((old) => (old.length ? [] : old));
     setLoading(true);
     setNotice("");
     setReviewing(false);
     setError("");
-    return () => {
-      view.active = false;
-    };
-  }, [view]);
-  const load = async () => {
-    if (!current()) return;
-    const request = ++view.issued;
-    let items: JobSummary[] | undefined;
-    let message = "";
-    try {
-      items = (await api<{ items: JobSummary[] }>("/jobs?limit=100")).items;
-    } catch (e) {
-      message = (e as Error).message;
-    }
-    // A slow poll can still advance the list until a newer result has actually arrived.
-    if (!current() || request <= view.shown) return;
-    view.shown = request;
-    if (items) setJobs(items);
-    setError(message);
-    setLoading(false);
-  };
+  }, [mode, access]);
   useEffect(() => {
-    if (mode === "demo") {
-      setLoading(false);
-      return;
-    }
-    void load();
-    const timer = setInterval(load, 2000);
-    return () => clearInterval(timer);
-  }, [view]);
+    if (mode === "demo") setLoading(false);
+    else return poll();
+  }, [mode, access]);
   return (
     <section className="content-panel manage-page activity-page">
       <PageHead
@@ -842,7 +815,7 @@ export function Activity() {
                 查看分析结果
               </a>
             )}
-            {["pending", "running", "retry_wait"].includes(j.state) &&
+            {jobActive(j.state) &&
               secondaryButton(
                 "停止任务",
                 () => {

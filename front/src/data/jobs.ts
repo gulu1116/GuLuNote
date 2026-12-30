@@ -11,6 +11,9 @@ export type JobSummary = JobStatus & {
   result_json?: { skipped?: string; transfer_id?: string } | null;
 };
 
+export const jobActive = (state?: string) =>
+  state === "pending" || state === "running" || state === "retry_wait";
+
 export const jobFailed = (state?: string) =>
   state === "failed" || state === "cancelled" || state === "needs_confirmation";
 

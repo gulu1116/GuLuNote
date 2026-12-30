@@ -54,6 +54,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  expect(session.listeners.size).toBe(0);
 });
 
 it.each(["status", "error"])("keeps a newly ready PDF when an older poll returns %s", async (kind) => {
@@ -212,4 +213,17 @@ it("keeps observing an unchanged file selection when permission changes mid-poll
   api.mockClear();
   await act(async () => vi.advanceTimersByTimeAsync(4000));
   expect(api).not.toHaveBeenCalled();
+});
+
+it("keeps retrying PDFs on the two-second clock and drops the clock when cleared", async () => {
+  api.mockResolvedValue({ items: [pdfState("a", "retry_wait")] });
+  await render("a");
+  api.mockClear();
+  await act(async () => vi.advanceTimersByTimeAsync(1999));
+  expect(api).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(api).toHaveBeenCalledExactlyOnceWith("/ai/documents?asset_ids=a");
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(api).toHaveBeenCalledTimes(1);
 });

@@ -27,6 +27,7 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  expect(session.listeners.size).toBe(0);
 });
 
 async function start(paused = false) {
@@ -169,4 +170,14 @@ it.each(["cancel", "review"])("drops old %s results after returning to the same 
   expect(error()).toBe("");
   expect(list()).not.toContain("old review");
   expect(api).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["pending", true], ["running", true], ["retry_wait", true],
+  ["succeeded", false], ["failed", false], ["needs_confirmation", false],
+  ["cancelled", false], ["unknown", false],
+] as const)("preserves cancellation for %s", async (state, allowed) => {
+  const { reply, list } = await start();
+  await reply(2, state);
+  expect(list().includes("停止任务")).toBe(allowed);
 });

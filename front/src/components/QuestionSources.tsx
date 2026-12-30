@@ -1,8 +1,10 @@
 import { secondaryButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useItemPoll } from "../hooks/item-poll";
 import { useSubmission } from "../hooks/submission";
-import { api, recoveryScope, subscribeSession, write } from "../data/session";
+import { write } from "../data/session";
+import { jobActive } from "../data/jobs";
 import { type Asset } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ErrorMessage } from "./Primitives";
@@ -64,7 +66,6 @@ export function TaskSourcesPicker({
   );
 }
 
-const processing = new Set(["pending", "running", "retry_wait"]);
 
 type Document = {
   asset_id: string;
@@ -93,52 +94,22 @@ export function PdfSources({
   const key = pdfs.map((a) => a.id).join(",");
   const [items, setItems] = useState<Document[]>([]);
   const { busy, active: reading, error, setError, submit } = useSubmission();
-  const polling = items.some((d) => processing.has(d.state));
-  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
-  const scope = useMemo(
-    () => ({ key, access, active: false, issued: 0, shown: 0 }),
-    [key, access],
+  const polling = items.some((d) => jobActive(d.state));
+  const { access, current, refresh, poll } = useItemPoll<Document>(
+    `/ai/documents?asset_ids=${key}`,
+    (next, message) => {
+      if (next) setItems(next);
+      else setError(message);
+    },
   );
   useLayoutEffect(() => {
     setItems((old) => (old.length ? [] : old));
   }, [access]);
-  useLayoutEffect(() => {
-    scope.active = true;
-    setError("");
-    return () => {
-      scope.active = false;
-    };
-  }, [scope]);
-  const current = () => scope.active && scope.access === recoveryScope();
-  const refresh = async (active?: () => boolean) => {
-    if (!current()) return;
-    const request = ++scope.issued;
-    let next: Document[] | undefined;
-    let message = "";
-    try {
-      next = (await api(`/ai/documents?asset_ids=${scope.key}`)).items;
-    } catch (e) {
-      message = (e as Error).message;
-    }
-    if (!current() || (active && !active()) || request <= scope.shown) return;
-    scope.shown = request;
-    if (next) setItems(next);
-    else setError(message);
-  };
+  useLayoutEffect(() => setError(""), [key, access]);
   useEffect(() => {
-    if (!key) {
-      setItems([]);
-      return;
-    }
-    let active = true;
-    const load = () => refresh(() => active);
-    void load();
-    const timer = polling || reading ? setInterval(load, 2000) : undefined;
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [scope, polling, reading]);
+    if (key) return poll(polling || !!reading);
+    setItems([]);
+  }, [key, access, polling, reading]);
   if (!pdfs.length) return null;
   return (
     <details className="pdf-sources">
@@ -155,7 +126,7 @@ export function PdfSources({
       {pdfs.map((a) => {
         const doc = items.find((d) => d.asset_id === a.id);
         const ready = doc?.state === "ready";
-        const waiting = processing.has(doc?.state || "");
+        const waiting = jobActive(doc?.state);
         return (
           <div className="ai-action-card" key={a.id}>
             <label className="checkline">
