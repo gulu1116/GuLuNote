@@ -89,7 +89,7 @@ def summarize_jobs(conn, library, rows):
                 row["result_url"] = "/notes/" + note_id + "?analysis=1"
         elif kind == "provider_test":
             prefix = "知识库能力测试：" if provider.get("agent_test") else "连接测试："
-            row["summary"] = prefix + (names.get(provider.get("provider_id")) or "已删除的服务")
+            row["summary"] = prefix + (names.get(id_key(provider.get("provider_id"))) or "已删除的服务")
 
 
 def _snapshot_hashes(tx, found, evidence, note):

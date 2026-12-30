@@ -3,7 +3,7 @@
 from sqlalchemy import String, cast, func, select, tuple_, update
 from app.core.errors import require
 from app.infrastructure.db import library_row
-from app.infrastructure.schema import jobs
+from app.infrastructure.schema import id_key, jobs
 from . import ACTIVE_REQUESTS
 from .schema import providers, requests
 
@@ -46,7 +46,7 @@ def test_statuses(conn, library, rows, *, completed_only=False):
         ranked.position <= (1 if completed_only else 50)
     ).order_by(ranked.created_at.desc(), ranked.id.desc())
     for id, state, agent in conn.execute(query):
-        result[id].setdefault(bool(agent), state)
+        result[id_key(id)].setdefault(bool(agent), state)
     return result
 
 

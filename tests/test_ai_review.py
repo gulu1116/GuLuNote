@@ -166,6 +166,35 @@ def test_job_poll_paginates_large_results_in_creation_and_id_order(client, db):
         cursor = data["next_cursor"]
 
 
+@pytest.mark.parametrize("foreign", [False, True])
+def test_job_title_resolves_provider_ids_only_in_the_current_library(client, db, foreign):
+    from app.modules.ai.schema import providers
+
+    enable(client)
+    pid = post(client, "/providers", display_name="原模型", kind="mock").json()["data"]["id"]
+    # A legacy client can supply a trailing space. MySQL CHAR matches the stored ID on submit.
+    suffix = "" if foreign else "%20"
+    job = post(client, f"/providers/{pid}{suffix}/test", expected_revision="1").json()["data"]
+    if foreign:
+        with db.engine.begin() as conn:
+            conn.execute(providers.update().where(providers.c.id == pid).values(library_id=uid()))
+    listing = client.get("/api/v1/jobs").json()["data"]["items"]
+    item = next(r for r in listing if r["id"] == job["job_id"])
+    assert item["summary"] == "连接测试：" + ("已删除的服务" if foreign else "原模型")
+    if not foreign:
+        from app.modules import features
+
+        for status in ("pending", "succeeded"):
+            if status == "succeeded":
+                assert run_once(db)
+            provider, = client.get("/api/v1/providers").json()["data"]["items"]
+            assert provider["last_test_status"] == status
+            with db.engine.connect() as conn:
+                assert features.read(conn, db.identity(conn))[1]["verified"] == (
+                    [pid] if status == "succeeded" else []
+                )
+
+
 def test_provider_edit_test_delete_and_job_listing(client, db):
     enable(client)
     p = post(client, "/providers", display_name="测试", kind="mock").json()["data"]
