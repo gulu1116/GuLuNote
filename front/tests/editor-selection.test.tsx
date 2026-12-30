@@ -95,10 +95,13 @@ function Source(props: Parameters<typeof SourceEditor>[0]) {
   return null;
 }
 let saving: boolean;
+let openHistory: () => void, restore: (id: string) => Promise<void>;
 let grid: any, rich: any, source: any, tabs: any[], warning: boolean;
 function Page() {
   const slot = elements(Editor()).find((e) => e.props.onAssistantChange);
   const tree = elements(slot.type(slot.props));
+  openHistory = tree.find((e) => e.props.children === "版本历史")?.props.onClick;
+  restore = tree.find((e) => e.props.onRestore)?.props.onRestore;
   saving = tree.find((e) => e.props.save && e.props.link).props.disabled;
   grid = tree.find((e) => e.props.className === "writing-grid").props;
   warning = tree.some(
@@ -140,6 +143,28 @@ it.each([
   await open(body, new URLSearchParams(query));
   expect(grid["data-mode"]).toBe(mode);
   expect(testPage.drafts).toHaveLength(0);
+});
+it("still autosaves at the original deadline after refusing to restore over edits", async () => {
+  await open("");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await enter("正在编辑");
+    await act(async () => openHistory());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1250);
+      await expect(restore("old")).rejects.toThrow("请先处理本机修改");
+      await vi.advanceTimersByTimeAsync(1749);
+    });
+    expect(testPage.run).not.toHaveBeenCalled();
+    expect(testPage.drafts).toEqual(["正在编辑"]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(testPage.run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: "note.content", body: "正在编辑", manual: false,
+    }));
+    expect(testPage.cleared).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 it("首次输入和重新渲染都不会切走当前编辑模式", async () => {
   await open("");

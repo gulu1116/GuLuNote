@@ -1605,9 +1605,9 @@ function NoteEditor({
             note={note}
             onClose={() => setPanel("")}
             onRestore={async (id, v) => {
+              if (dirty.current || composing) throw Error("请先处理本机修改");
               clearTimeout(timer.current);
               clearTimeout(draftTimer.current);
-              if (dirty.current || composing) throw Error("请先处理本机修改");
               await queue.current;
               const token = demoMode
                 ? undefined
