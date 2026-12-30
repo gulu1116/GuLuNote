@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { useLazyRef } from "../hooks/latest";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -486,13 +487,11 @@ export function NoteTasks({
             <p role={blockedUndo ? "alert" : "status"}>{feedback.status}</p>
           )}
           <div className="action-row">
-            <button
-              className="primary"
-              disabled={busy || !selected.length || !!unavailable}
-              onClick={() => void apply(selected)}
-            >
-              确认关联变更
-            </button>
+            {primaryButton(
+              "确认关联变更",
+              () => void apply(selected),
+              busy || !selected.length || !!unavailable,
+            )}
             {!!undo.length && (
               <button
                 disabled={busy || !!selected.length || blockedUndo}

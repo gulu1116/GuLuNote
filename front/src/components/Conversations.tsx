@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { groupBy, withoutExisting } from "../lib/group-by";
 import { today } from "../data/types";
@@ -212,15 +213,12 @@ export function Conversations({
                 : "发出第一个问题后，对话会保存在这里。"}
           </p>
         )}
-        {next !== null && (
-          <button
-            className="secondary"
-            disabled={loading}
-            onClick={() => void load(next)}
-          >
-            {loading ? "正在读取…" : "加载更多对话"}
-          </button>
-        )}
+        {next !== null &&
+          secondaryButton(
+            loading ? "正在读取…" : "加载更多对话",
+            () => void load(next),
+            loading,
+          )}
       </nav>
       <small className="conversation-caption">
         对话保留原来的账号与资料范围

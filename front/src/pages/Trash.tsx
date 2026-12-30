@@ -1,3 +1,8 @@
+import {
+  dangerButton,
+  primaryButton,
+  secondaryButton,
+} from "../components/buttons";
 import { selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
 import { receiptPath, validCounter } from "../data/operations";
@@ -178,10 +183,9 @@ export function Trash() {
             </p>
           </div>
           <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy || !!recover}
-              onClick={() => {
+            {secondaryButton(
+              "恢复",
+              () => {
                 if (
                   item.library_id + "." + item.library_epoch !==
                   libraryScope()
@@ -195,10 +199,9 @@ export function Trash() {
                   listedRevision: item.revision,
                   scope: recoveryScope(),
                 });
-              }}
-            >
-              恢复
-            </button>
+              },
+              busy || !!recover,
+            )}
             <button
               className="text-button danger"
               disabled={busy}
@@ -235,20 +238,17 @@ export function Trash() {
             将永久删除“{preview.item.title}”，包含 {preview.folders} 个文件夹、
             {preview.notes} 篇笔记及其附件和历史。此操作无法恢复。
           </p>
-          <button
-            className="danger-button"
-            disabled={busy}
-            onClick={() =>
+          {dangerButton(
+            "确认永久删除",
+            () =>
               void act(async () => {
                 await write("/deletions", {
                   preview_token: preview.preview_token,
                 });
                 setPreview(null);
-              })
-            }
-          >
-            确认永久删除
-          </button>
+              }),
+            busy,
+          )}
         </Modal>
       )}
     </section>
@@ -324,22 +324,16 @@ function RestoreDialog({
           onChange={(e) => setName(e.target.value)}
         />
       )}
-      <button
-        disabled={busy}
-        className="primary"
-        onClick={() => onConfirm(restore)}
-      >
-        {reconfirm
+      {primaryButton(
+        reconfirm
           ? "重新确认恢复"
           : recover.newRound
             ? "确认本次恢复"
-            : "确认恢复"}
-      </button>
-      {reconfirm && (
-        <button className="secondary" disabled={busy} onClick={onClose}>
-          取消恢复
-        </button>
+            : "确认恢复",
+        () => onConfirm(restore),
+        busy,
       )}
+      {reconfirm && secondaryButton("取消恢复", onClose, busy)}
     </Modal>
   );
 }
@@ -882,13 +876,7 @@ export function RecoverNote({
             <p>
               如果恢复请求尚未发送，可以取消本次操作。取消后请重新选择位置并确认。
             </p>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void cancel()}
-            >
-              取消未发送的恢复
-            </button>
+            {secondaryButton("取消未发送的恢复", () => void cancel(), busy)}
           </>
         )}
         {cancelFailed && <p role="alert">未能取消，请核对原恢复回执。</p>}
@@ -921,13 +909,11 @@ export function RecoverNote({
               ? "这篇笔记随文件夹移入了回收站，恢复将包含同组资料。"
               : "这篇笔记在回收站中。"}
           </p>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => void review()}
-          >
-            {group.kind === "folder" ? "恢复所在文件夹…" : "恢复原笔记…"}
-          </button>
+          {primaryButton(
+            group.kind === "folder" ? "恢复所在文件夹…" : "恢复原笔记…",
+            () => void review(),
+            busy,
+          )}
         </>
       )}
       {item && (

@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
@@ -71,10 +72,9 @@ export function ReadingSettings() {
         </label>
       </div>
       <ErrorMessage message={error} />
-      <button
-        className="primary"
-        disabled={busy}
-        onClick={() =>
+      {primaryButton(
+        "保存阅读设置",
+        () =>
           submit(
             () =>
               run({
@@ -86,11 +86,9 @@ export function ReadingSettings() {
               setPending(null);
               notify("阅读设置已保存");
             },
-          )
-        }
-      >
-        保存阅读设置
-      </button>
+          ),
+        busy,
+      )}
     </div>
   );
 }

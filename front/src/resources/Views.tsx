@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "../components/buttons";
 import { findById, groupBy } from "../lib/group-by";
 import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
@@ -426,15 +427,14 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           {d.enabled.projects &&
             ownerFilters(d, { project, area }, update, owner)}
           {!!(
-            status || collection || (!owner.project && project) || (!owner.area && area)
-          ) && (
-            <button
-              className="text-button"
-              onClick={() => update({ collection: "", status: "", ...owner })}
-            >
-              重置筛选
-            </button>
-          )}
+            status ||
+            collection ||
+            (!owner.project && project) ||
+            (!owner.area && area)
+          ) &&
+            textButton("重置筛选", () =>
+              update({ collection: "", status: "", ...owner }),
+            )}
         </div>
       )}
       {restricted && (
@@ -444,14 +444,9 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
       {undo && kind === "task" && (
         <p role="status">
           任务已完成{" "}
-          <button
-            className="text-button"
-            onClick={() =>
-              move({ ...undo, title: "", status: "Done" }, "Doing", true)
-            }
-          >
-            撤销
-          </button>
+          {textButton("撤销", () =>
+            move({ ...undo, title: "", status: "Done" }, "Doing", true),
+          )}
         </p>
       )}
       {layout === "board" ? (
@@ -559,20 +554,15 @@ export function Favorites({ c }: { c: Controls }) {
   }
   return (
     <>
-      <button
-        className="secondary"
-        onClick={async () => {
-          const title = await askText({
-            title: "新建收藏组",
-            message: "为收藏组取一个名称。",
-            input: { label: "组名", maxLength: 128 },
-            confirm: "创建",
-          });
-          if (title) void c.save("groups", { title }).catch(() => {});
-        }}
-      >
-        ＋ 新建组
-      </button>
+      {secondaryButton("＋ 新建组", async () => {
+        const title = await askText({
+          title: "新建收藏组",
+          message: "为收藏组取一个名称。",
+          input: { label: "组名", maxLength: 128 },
+          confirm: "创建",
+        });
+        if (title) void c.save("groups", { title }).catch(() => {});
+      })}
       {[{ id: "", title: "未分组", revision: 0 }, ...d.groups].map((g) => (
         <section
           className="resource-group"
@@ -584,23 +574,21 @@ export function Favorites({ c }: { c: Controls }) {
           }}
         >
           <b>{g.title}</b>{" "}
-          {g.id && (
-            <button
-              className="text-button"
-              onClick={async () => {
-                if (
-                  await confirmDanger("删除收藏组", "组内的收藏会移回未分组，不会被删除。", "删除组")
+          {g.id &&
+            textButton("删除组", async () => {
+              if (
+                await confirmDanger(
+                  "删除收藏组",
+                  "组内的收藏会移回未分组，不会被删除。",
+                  "删除组",
                 )
-                  void c
-                    .save("groups/" + g.id + "/delete", {
-                      expected_revision: String(g.revision),
-                    })
-                    .catch(() => {});
-              }}
-            >
-              删除组
-            </button>
-          )}
+              )
+                void c
+                  .save("groups/" + g.id + "/delete", {
+                    expected_revision: String(g.revision),
+                  })
+                  .catch(() => {});
+            })}
           {byGroup.get(g.id)?.map(({ kind, x }) => (
             <div
               className="resource-row"
@@ -628,27 +616,14 @@ export function Favorites({ c }: { c: Controls }) {
       ))}
       <div className="resource-tools">
         <b>最近打开的笔记</b>
-        <button
-          className="secondary"
-          onClick={() => {
-            localStorage.setItem(
-              historyKey() + ".paused",
-              paused ? "no" : "yes",
-            );
-            pause(!paused);
-          }}
-        >
-          {paused ? "恢复记录" : "停止记录"}
-        </button>
-        <button
-          className="text-button"
-          onClick={() => {
-            localStorage.removeItem(historyKey());
-            update([]);
-          }}
-        >
-          清空
-        </button>
+        {secondaryButton(paused ? "恢复记录" : "停止记录", () => {
+          localStorage.setItem(historyKey() + ".paused", paused ? "no" : "yes");
+          pause(!paused);
+        })}
+        {textButton("清空", () => {
+          localStorage.removeItem(historyKey());
+          update([]);
+        })}
       </div>
       {history.map((id) => {
         const n = findById(d.notes, id);

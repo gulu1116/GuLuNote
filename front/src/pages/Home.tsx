@@ -1,3 +1,8 @@
+import {
+  primaryButton,
+  secondaryButton,
+  textButton,
+} from "../components/buttons";
 import { checkbox, toggleOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { WeekStrip } from "../components/WeekStrip";
@@ -390,22 +395,13 @@ export function HomeContent({
         <section className="glass home-blank">
           <h2>工作台已清空</h2>
           <div className="task-tools">
-            <button className="secondary" onClick={() => navigate("/search")}>
-              搜索
-            </button>
-            <button
-              className="primary"
-              disabled={shell?.creating}
-              onClick={() => void shell?.createNote()}
-            >
-              新建笔记
-            </button>
-            <button
-              className="text-button"
-              onClick={() => update(Object.keys(cards))}
-            >
-              恢复默认布局
-            </button>
+            {secondaryButton("搜索", () => navigate("/search"))}
+            {primaryButton(
+              "新建笔记",
+              () => void shell?.createNote(),
+              shell?.creating,
+            )}
+            {textButton("恢复默认布局", () => update(Object.keys(cards)))}
           </div>
         </section>
       )}
@@ -415,24 +411,12 @@ export function HomeContent({
           onClose={() => adjust(undefined)}
           footer={
             <>
-              <button
-                className="text-button"
-                onClick={() => adjust(Object.keys(cards))}
-              >
-                恢复默认布局
-              </button>
-              <button className="secondary" onClick={() => adjust(undefined)}>
-                取消
-              </button>
-              <button
-                className="primary"
-                onClick={() => {
-                  update(draft);
-                  adjust(undefined);
-                }}
-              >
-                完成
-              </button>
+              {textButton("恢复默认布局", () => adjust(Object.keys(cards)))}
+              {secondaryButton("取消", () => adjust(undefined))}
+              {primaryButton("完成", () => {
+                update(draft);
+                adjust(undefined);
+              })}
             </>
           }
         >

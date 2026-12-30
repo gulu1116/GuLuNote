@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "./buttons";
 import { preventComposingEnter } from "../lib/keyboard";
 import { ask, discard } from "../lib/confirm";
 import {
@@ -438,16 +439,14 @@ export function Planning({
           {year ? (
             <Link to={"/planner?view=month&date=" + day}>查看月历</Link>
           ) : adding === day ? (
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() => {
+            textButton(
+              "取消",
+              () => {
                 type("");
                 add("");
-              }}
-            >
-              取消
-            </button>
+              },
+              disabled,
+            )
           ) : (
             <button
               className="text-button plan-create"
@@ -706,20 +705,14 @@ export function Planning({
               onChange={(e) => go(e.target.value)}
             />
           </label>
-          {selected !== (year ? planDate("month", now) : now) && (
-            <button className="text-button" onClick={() => go(now)}>
-              {year ? "回到本月" : "回到今天"}
-            </button>
-          )}
+          {selected !== (year ? planDate("month", now) : now) &&
+            textButton(year ? "回到本月" : "回到今天", () => go(now))}
         </nav>
         {toolbar}
       </div>
       {error && (
         <p role="alert">
-          {error}{" "}
-          <button className="text-button" onClick={refresh}>
-            重试
-          </button>
+          {error} {textButton("重试", refresh)}
         </p>
       )}
       {loading && !currentPeriod && <small role="status">正在更新…</small>}
@@ -764,10 +757,11 @@ export function Planning({
                 </p>
               )}
               <div className="plan-tools">
-                {editing.item.period === "day" && !!endOf(editing.item) && (
-                  <button
-                    className="text-button"
-                    onClick={() => {
+                {editing.item.period === "day" &&
+                  !!endOf(editing.item) &&
+                  textButton(
+                    editing.intent === "deadline" ? "仅改安排" : "仅改截止",
+                    () => {
                       const deadline = editing.intent !== "deadline";
                       const from = deadline
                         ? dayOf(endOf(editing.item))
@@ -778,11 +772,8 @@ export function Planning({
                         to: from,
                         intent: deadline ? "deadline" : "arrange",
                       });
-                    }}
-                  >
-                    {editing.intent === "deadline" ? "仅改安排" : "仅改截止"}
-                  </button>
-                )}
+                    },
+                  )}
 
                 <input
                   type="date"
@@ -792,18 +783,12 @@ export function Planning({
                   value={editing.to}
                   onChange={(e) => edit({ ...editing, to: e.target.value })}
                 />
-                <button
-                  className="primary"
-                  disabled={
-                    disabled || !editing.to || editing.to === editing.from
-                  }
-                  onClick={() => void move(editing)}
-                >
-                  {editing.current ? "重新应用" : "确认改期"}
-                </button>
-                <button className="text-button" onClick={() => edit(undefined)}>
-                  取消
-                </button>
+                {primaryButton(
+                  editing.current ? "重新应用" : "确认改期",
+                  () => void move(editing),
+                  disabled || !editing.to || editing.to === editing.from,
+                )}
+                {textButton("取消", () => edit(undefined))}
               </div>
             </div>
           )}

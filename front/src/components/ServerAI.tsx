@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
@@ -141,35 +142,28 @@ export function ServerAnalysis({
               {provider
                 ? `${providerStatus(provider, mode === "agent")}。请完成对应设置后继续。`
                 : "请选择 AI 服务。"}
-              <button
-                className="text-button"
-                onClick={() =>
-                  navigate(
-                    `/settings/ai?returnTo=${encodeURIComponent(`/notes/${note.id}?analysis=1`)}`,
-                  )
-                }
-              >
-                完成 AI 设置
-              </button>
+              {textButton("完成 AI 设置", () =>
+                navigate(
+                  `/settings/ai?returnTo=${encodeURIComponent(`/notes/${note.id}?analysis=1`)}`,
+                ),
+              )}
             </p>
           )}
           <ErrorMessage
             message={error || loadError}
             retry={() => void refresh().catch((e) => setError(e.message))}
           />
-          <button
-            className="primary"
-            disabled={busy || !ready}
-            onClick={() => void start()}
-          >
-            {submitting
+          {primaryButton(
+            submitting
               ? "正在提交"
               : active
                 ? "正在分析"
                 : output
                   ? "重新分析"
-                  : "确认分析"}
-          </button>
+                  : "确认分析",
+            () => void start(),
+            busy || !ready,
+          )}
           {active && (
             <div role="status" className="inline-note">
               <p>
@@ -189,16 +183,13 @@ export function ServerAnalysis({
                 </p>
               )}
               <p>关闭后可继续查看同一项任务。</p>
-              <button
-                className="secondary"
-                onClick={() =>
+              {secondaryButton(
+                "停止分析",
+                () =>
                   void write(`/ai/requests/${active.id}/cancel`)
                     .then(refresh)
-                    .catch((e) => setError(e.message))
-                }
-              >
-                停止分析
-              </button>
+                    .catch((e) => setError(e.message)),
+              )}
             </div>
           )}
           {current && !active && current.state !== "completed" && (

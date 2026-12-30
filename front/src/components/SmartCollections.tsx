@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { fixedSelect, entryOption } from "./options";
 import { findById } from "../lib/group-by";
@@ -242,15 +243,12 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
                     </p>
                   )}
                   <p>{describe(job.result_json?.filters as SmartFilters)}</p>
-                  <button
-                    className="secondary"
-                    disabled={!!job.result_json?.unsupported}
-                    onClick={() =>
-                      change((job.result_json?.filters as SmartFilters) || {})
-                    }
-                  >
-                    采用条件
-                  </button>
+                  {secondaryButton(
+                    "采用条件",
+                    () =>
+                      change((job.result_json?.filters as SmartFilters) || {}),
+                    !!job.result_json?.unsupported,
+                  )}
                 </div>
               )}
             </WorkflowRunner>
@@ -352,37 +350,21 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
           </div>
 
           <div className="action-row">
-            {id && (
-              <button className="text-button" onClick={() => void remove()}>
-                删除合集
-              </button>
-            )}
-            <button
-              className="secondary"
-              onClick={() => {
-                const original = items.find((item) => item.id === id);
-                choose(original);
-                setEditing(false);
-                if (original) void preview(original.filters_json);
-              }}
-            >
-              取消
-            </button>
+            {id && textButton("删除合集", () => void remove())}
+            {secondaryButton("取消", () => {
+              const original = items.find((item) => item.id === id);
+              choose(original);
+              setEditing(false);
+              if (original) void preview(original.filters_json);
+            })}
             <button
               className={matches ? "secondary" : "primary"}
               onClick={() => void preview()}
             >
               预览匹配笔记
             </button>
-            {matches && (
-              <button
-                className="primary"
-                disabled={!name.trim()}
-                onClick={() => void save()}
-              >
-                保存合集
-              </button>
-            )}
+            {matches &&
+              primaryButton("保存合集", () => void save(), !name.trim())}
           </div>
         </fieldset>
       ) : (
@@ -449,11 +431,8 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
               </Link>
             );
           })}
-          {matches.length > limit && (
-            <button className="secondary" onClick={() => setLimit(limit + 50)}>
-              加载更多
-            </button>
-          )}
+          {matches.length > limit &&
+            secondaryButton("加载更多", () => setLimit(limit + 50))}
         </>
       )}
     </section>

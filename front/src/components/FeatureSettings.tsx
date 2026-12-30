@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { observeResult } from "../lib/observe";
 import { useState, useEffect } from "react";
@@ -314,14 +315,11 @@ export function FeatureSettings({
                   {name}
                 </button>
               ))}
-              {local.undo && Object.keys(local.undo).length > 0 && (
-                <button
-                  className="text-button"
-                  onClick={() => change({ ...local.undo, undo: undefined })}
-                >
-                  撤销上次预设
-                </button>
-              )}
+              {local.undo &&
+                Object.keys(local.undo).length > 0 &&
+                textButton("撤销上次预设", () =>
+                  change({ ...local.undo, undo: undefined }),
+                )}
             </div>
           )}
         </section>
@@ -329,24 +327,17 @@ export function FeatureSettings({
       {!visible.length && !showAI && !showStart && !rows.length && (
         <p className="feature-empty">
           没有匹配的设置{" "}
-          <button
-            className="text-button"
-            onClick={() => {
-              setFilter("");
-              setQuery("");
-              setGroup("全部");
-            }}
-          >
-            清除筛选
-          </button>
+          {textButton("清除筛选", () => {
+            setFilter("");
+            setQuery("");
+            setGroup("全部");
+          })}
         </p>
       )}
       {pending.length > 0 && (
         <div className="feature-save">
           <span role="status">{pending.length} 项待保存</span>
-          <button className="text-button" disabled={busy} onClick={reset}>
-            还原
-          </button>
+          {textButton("还原", reset, busy)}
           <button
             ref={saveRef}
             className="primary"

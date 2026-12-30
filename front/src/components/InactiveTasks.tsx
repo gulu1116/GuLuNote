@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { useState, useEffect } from "react";
 import { useSubmission } from "../hooks/submission";
 import { useLibrary } from "../data/context";
@@ -61,22 +62,21 @@ export function InactiveTasks({
             {t.title}
             <small> {t.cancelReason || t.completedAt || ""}</small>
           </div>
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() =>
+          {secondaryButton(
+            trash ? "恢复任务" : "重开为待处理",
+            () =>
               submit(
-                () => runTask({
-                  type: "task.transition",
-                  task: t,
-                  action: trash ? "restore" : "reopen",
-                }),
-                () => show((existing) => existing?.filter((x) => x.id !== t.id)),
-              )
-            }
-          >
-            {trash ? "恢复任务" : "重开为待处理"}
-          </button>
+                () =>
+                  runTask({
+                    type: "task.transition",
+                    task: t,
+                    action: trash ? "restore" : "reopen",
+                  }),
+                () =>
+                  show((existing) => existing?.filter((x) => x.id !== t.id)),
+              ),
+            busy,
+          )}
         </div>
       ))}
     </section>

@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { ReminderEditor, previewReminders } from "./Reminders";
@@ -260,15 +261,11 @@ export function CreateTask({
         if (!busy) close(false);
       }}
       confirmDiscard
-      footer={
-        <button
-          className="primary"
-          disabled={busy || !draft.title.trim() || preview.invalid}
-          onClick={() => void save()}
-        >
-          创建事项
-        </button>
-      }
+      footer={primaryButton(
+        "创建事项",
+        () => void save(),
+        busy || !draft.title.trim() || preview.invalid,
+      )}
     >
       <label>
         标题
@@ -290,13 +287,11 @@ export function CreateTask({
       {draft.period !== "none" && (
         <p>
           {displayPlanLabel(draft.period, draft.date)}目标{" "}
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() => set({ ...draft, period: "none", date: "" })}
-          >
-            移除目标日期
-          </button>
+          {textButton(
+            "移除目标日期",
+            () => set({ ...draft, period: "none", date: "" }),
+            busy,
+          )}
         </p>
       )}
       <details

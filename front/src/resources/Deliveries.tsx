@@ -1,3 +1,4 @@
+import { primaryButton } from "../components/buttons";
 import { entryOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -57,15 +58,10 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
   return (
     <>
       <div className="resource-tools">
-        <button
-          className="primary"
-          onClick={() => {
-            fail("");
-            set(true);
-          }}
-        >
-          ＋ 提交成果
-        </button>
+        {primaryButton("＋ 提交成果", () => {
+          fail("");
+          set(true);
+        })}
         <Link to="/knowledge?tab=project">项目接续卡 ↗</Link>
         <Link to="/knowledge?tab=study">学习回顾 ↗</Link>
       </div>

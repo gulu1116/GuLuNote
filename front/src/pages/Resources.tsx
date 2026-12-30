@@ -1,3 +1,4 @@
+import { textButton } from "../components/buttons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { api, write, libraryScope } from "../data/session";
@@ -69,9 +70,7 @@ export default function Resources() {
         title="剪藏与资料"
         action={
           <div className="resource-head-actions">
-            <button className="text-button" disabled={busy} onClick={refresh}>
-              刷新
-            </button>
+            {textButton("刷新", refresh, busy)}
             {tab === "clips" && data?.enabled.clips && (
               <button className="primary" onClick={() => collect(true)}>
                 <Icon name="plus" />

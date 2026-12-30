@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { connect, write } from "../data/session";
@@ -25,12 +26,8 @@ export function DesktopTools() {
     <div className="file-row">
       <h3>完整备份与恢复</h3>
       <p>备份前请确认笔记已保存。完整备份不包含浏览器未同步草稿或 AI 授权。</p>
-      <button className="secondary" onClick={() => open("open_backup")}>
-        创建完整备份
-      </button>{" "}
-      <button className="secondary" onClick={() => open("open_restore")}>
-        选择备份并恢复
-      </button>
+      {secondaryButton("创建完整备份", () => open("open_backup"))}{" "}
+      {secondaryButton("选择备份并恢复", () => open("open_restore"))}
       <ErrorMessage message={error} />
     </div>
   );

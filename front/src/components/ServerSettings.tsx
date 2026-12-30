@@ -1,3 +1,9 @@
+import {
+  menuItem,
+  primaryButton,
+  secondaryButton,
+  textButton,
+} from "./buttons";
 import { checkbox, selectOption } from "./options";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -197,35 +203,13 @@ export function ProviderSettings({
   const ready = providerReady(p);
   const actions = p && (
     <div className="action-row">
-      {ready ? (
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() => openAssistant(p)}
-        >
-          开始提问
-        </button>
-      ) : (
-        !!p.model &&
-        (codex || p.key_configured) && (
-          <button
-            className="primary"
-            disabled={busy || !local}
-            onClick={() => void setup(p)}
-          >
-            验证并开始提问
-          </button>
-        )
-      )}
-      {p.kind === "mock" && (
-        <button
-          className="secondary"
-          disabled={busy || !local}
-          onClick={() => void test(p)}
-        >
-          测试连接
-        </button>
-      )}
+      {ready
+        ? primaryButton("开始提问", () => openAssistant(p), busy)
+        : !!p.model &&
+          (codex || p.key_configured) &&
+          primaryButton("验证并开始提问", () => void setup(p), busy || !local)}
+      {p.kind === "mock" &&
+        secondaryButton("测试连接", () => void test(p), busy || !local)}
       {p.model && <span className="inline-note">{providerStatus(p)}</span>}
     </div>
   );
@@ -253,25 +237,16 @@ export function ProviderSettings({
           label="服务操作"
           onClose={() => setMenu(null)}
         >
-          {p.kind !== "mock" && (
-            <button role="menuitem" onClick={() => edit(p)}>
-              编辑配置
-            </button>
-          )}
+          {p.kind !== "mock" && menuItem("编辑配置", () => edit(p))}
           {enabled && !!p.model && p.kind !== "mock" && (
             <>
-              <button role="menuitem" onClick={() => void test(p)}>
-                测试连接
-              </button>
-              {!!p.parameters_json.agent_mode && (
-                <button
-                  role="menuitem"
-                  disabled={!p.verified}
-                  onClick={() => void test(p, true)}
-                >
-                  测试知识库能力
-                </button>
-              )}
+              {menuItem("测试连接", () => void test(p))}
+              {!!p.parameters_json.agent_mode &&
+                menuItem(
+                  "测试知识库能力",
+                  () => void test(p, true),
+                  !p.verified,
+                )}
             </>
           )}
           {p.key_configured && (
@@ -372,15 +347,7 @@ export function ProviderSettings({
                 开启后可登录 Codex 或连接
                 API。发送资料前会请你确认，自动整理需单独开启。
               </p>
-              {local && (
-                <button
-                  className="primary"
-                  disabled={saving}
-                  onClick={onEnable}
-                >
-                  开启 AI 调用
-                </button>
-              )}
+              {local && primaryButton("开启 AI 调用", onEnable, saving)}
             </section>
           )}
           {(items.length > 1 || (items.length > 0 && !p)) && (
@@ -431,13 +398,7 @@ export function ProviderSettings({
                       ) : !local ? (
                         <p>{p.model || "尚未配置模型"}</p>
                       ) : !p.key_configured ? (
-                        <button
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() => edit(p)}
-                        >
-                          填写 API Key
-                        </button>
+                        secondaryButton("填写 API Key", () => edit(p), busy)
                       ) : (
                         <APIModel
                           key={p.id + p.revision}
@@ -456,22 +417,14 @@ export function ProviderSettings({
               {message && <p role="status">{message}</p>}
               {job && (
                 <div className="action-row">
-                  <button
-                    className="secondary"
-                    onClick={() =>
+                  {secondaryButton(
+                    "停止测试",
+                    () =>
                       void write(`/jobs/${job}/cancel`).catch((e) =>
                         setError(e.message),
-                      )
-                    }
-                  >
-                    停止测试
-                  </button>
-                  <button
-                    className="text-button"
-                    onClick={() => navigate("/activity")}
-                  >
-                    查看后台任务
-                  </button>
+                      ),
+                  )}
+                  {textButton("查看后台任务", () => navigate("/activity"))}
                 </div>
               )}
             </section>
@@ -679,9 +632,7 @@ function APIModel({
     <>
       <div className="account-address">
         <span>{p.endpoint}</span>
-        <button className="text-button" disabled={disabled} onClick={edit}>
-          编辑配置
-        </button>
+        {textButton("编辑配置", edit, disabled)}
       </div>
       <ErrorMessage message={error} />
       <div className="action-row">
@@ -718,32 +669,19 @@ function APIModel({
             />
           )}
         </label>
-        {models.length ? (
-          <button
-            className="text-button"
-            disabled={disabled}
-            onClick={() => setModels([])}
-          >
-            手动填写
-          </button>
-        ) : (
-          <button
-            className="secondary"
-            disabled={disabled || loading}
-            onClick={() => void load()}
-          >
-            {loading ? "正在读取…" : "读取模型列表"}
-          </button>
-        )}
-        {changed && (
-          <button
-            className="primary"
-            disabled={disabled || loading || !value.trim()}
-            onClick={() => void onSave(value.trim())}
-          >
-            应用模型
-          </button>
-        )}
+        {models.length
+          ? textButton("手动填写", () => setModels([]), disabled)
+          : secondaryButton(
+              loading ? "正在读取…" : "读取模型列表",
+              () => void load(),
+              disabled || loading,
+            )}
+        {changed &&
+          primaryButton(
+            "应用模型",
+            () => void onSave(value.trim()),
+            disabled || loading || !value.trim(),
+          )}
       </div>
       {!changed && children}
     </>

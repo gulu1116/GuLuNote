@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "../components/buttons";
 import { checkbox, toggleOption } from "../components/options";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -158,29 +159,26 @@ export function Convert({
               <small>撤销关联可重新纳入</small>
             </>
           )}
-          <button
-            className="text-button"
-            disabled={undoing}
-            onClick={() => void undo(t)}
-          >
-            {broken === t.conversion_id ? "解除失效关联" : "撤销转化"}
-          </button>
+          {textButton(
+            broken === t.conversion_id ? "解除失效关联" : "撤销转化",
+            () => void undo(t),
+            undoing,
+          )}
         </span>
       ))}
-      {renderTrigger ? (
-        renderTrigger(
-          open,
-          targets.length
-            ? "再转一份…"
-            : flags().projects_enabled
-              ? "转为任务、笔记或项目…"
-              : "转为任务或笔记…",
-        )
-      ) : (
-        <button className="text-button" onClick={() => void open()}>
-          {targets.length ? "再转一份" : line ? "转为任务" : "转为"}
-        </button>
-      )}
+      {renderTrigger
+        ? renderTrigger(
+            open,
+            targets.length
+              ? "再转一份…"
+              : flags().projects_enabled
+                ? "转为任务、笔记或项目…"
+                : "转为任务或笔记…",
+          )
+        : textButton(
+            targets.length ? "再转一份" : line ? "转为任务" : "转为",
+            () => void open(),
+          )}
       {issue && <small role="alert">{issue}</small>}
       {selection && (
         <ConversionDialog
@@ -517,23 +515,19 @@ function ConversionDialog({
               {preview.view.existing ? (
                 <Link to={targetUrl(preview.view.existing)}>打开已有目标</Link>
               ) : (
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => void submit()}
-                >
-                  {uncertain ? "同号重试" : "确认转化"}
-                </button>
+                primaryButton(
+                  uncertain ? "同号重试" : "确认转化",
+                  () => void submit(),
+                  busy,
+                )
               )}
             </>
           ) : (
-            <button
-              className="primary"
-              disabled={busy || !title.trim() || title.length > 512}
-              onClick={() => void review()}
-            >
-              预览转化
-            </button>
+            primaryButton(
+              "预览转化",
+              () => void review(),
+              busy || !title.trim() || title.length > 512,
+            )
           )}
         </div>
       </div>

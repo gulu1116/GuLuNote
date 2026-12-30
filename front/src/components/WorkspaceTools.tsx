@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { toggleOption } from "./options";
 import { findNote } from "../lib/domain";
 import { observeResult } from "../lib/observe";
@@ -29,27 +30,18 @@ export function NoteTools({
   if (!slot) return null;
   return createPortal(
     <div className="action-row">
-      <button className="secondary" disabled={disabled} onClick={save}>
-        保存版本
-      </button>
-      <button className="secondary" onClick={link}>
-        关联笔记
-      </button>
+      {secondaryButton("保存版本", save, disabled)}
+      {secondaryButton("关联笔记", link)}
       {capabilities()?.focus_enabled && pathname.startsWith("/notes/") && (
         <Link to={"/tools/focus?note=" + pathname.split("/")[2]}>开始专注</Link>
       )}
-      <button
-        className="secondary"
-        onClick={() =>
-          document
-            .querySelector<HTMLElement>(
-              ".editor-detail .cm-content,.editor-detail [contenteditable=true],.editor-detail textarea",
-            )
-            ?.focus()
-        }
-      >
-        继续写作
-      </button>
+      {secondaryButton("继续写作", () =>
+        document
+          .querySelector<HTMLElement>(
+            ".editor-detail .cm-content,.editor-detail [contenteditable=true],.editor-detail textarea",
+          )
+          ?.focus(),
+      )}
     </div>,
     slot,
   );
@@ -129,9 +121,7 @@ function FavoriteNotes({
           在笔记菜单选择「收藏笔记」，就能在这里快速打开。
         </p>
       ) : !cached && next ? (
-        <button className="text-button" onClick={() => after(next)}>
-          加载更多收藏
-        </button>
+        textButton("加载更多收藏", () => after(next))
       ) : null}
       {prefs.recent && !!prefs.opened?.length && (
         <>
@@ -266,11 +256,10 @@ export function WorkspaceTools({
             {title}
             <Icon name={open ? "minus" : "plus"} />
           </button>
-          {title === "常用" && open && pinned.length > 1 && (
-            <button className="text-button" onClick={() => edit(!editing)}>
-              {editing ? "完成" : "排序"}
-            </button>
-          )}
+          {title === "常用" &&
+            open &&
+            pinned.length > 1 &&
+            textButton(editing ? "完成" : "排序", () => edit(!editing))}
         </div>
         <div hidden={!open}>{children}</div>
       </section>

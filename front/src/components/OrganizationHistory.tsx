@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSubmission } from "../hooks/submission";
@@ -59,22 +60,18 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
               {item.payload_json.added_tag_ids.length} 个标签
             </p>
           </div>
-          {item.can_undo && (
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
+          {item.can_undo &&
+            secondaryButton(
+              "撤销本次整理",
+              () =>
                 submit(async () => {
                   await write(`/ai/organization/operations/${item.id}/undo`);
                   await reload();
                   await load();
                   window.dispatchEvent(new Event("gulunote:organization"));
-                })
-              }
-            >
-              撤销本次整理
-            </button>
-          )}
+                }),
+              busy,
+            )}
         </article>
       ))}
     </section>

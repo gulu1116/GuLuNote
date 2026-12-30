@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton } from "../components/buttons";
 import { checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -394,20 +395,12 @@ export default function Focus() {
           <div className="rt-row rt-center">
             {active ? (
               <>
-                <button
-                  className="primary"
-                  disabled={disabled}
-                  onClick={() => control(paused ? "resume" : "pause")}
-                >
-                  {paused ? "继续" : "暂停"}
-                </button>
-                <button
-                  className="secondary"
-                  disabled={disabled}
-                  onClick={() => control("stop")}
-                >
-                  终止并保留
-                </button>
+                {primaryButton(
+                  paused ? "继续" : "暂停",
+                  () => control(paused ? "resume" : "pause"),
+                  disabled,
+                )}
+                {secondaryButton("终止并保留", () => control("stop"), disabled)}
                 <button
                   className="rt-plain"
                   disabled={disabled}
@@ -420,13 +413,11 @@ export default function Focus() {
               <button onClick={() => setRestUntil(0)}>结束休息</button>
             ) : (
               <>
-                <button
-                  className="primary"
-                  disabled={!valid || disabled}
-                  onClick={() => control("start")}
-                >
-                  开始专注
-                </button>
+                {primaryButton(
+                  "开始专注",
+                  () => control("start"),
+                  !valid || disabled,
+                )}
                 <button
                   disabled={rest < 1 || rest > 30 || !Number.isInteger(rest)}
                   onClick={() => {
@@ -653,18 +644,14 @@ export default function Focus() {
             <small>
               提示音和通知需要保留计时页或小窗。关闭小窗不会结束专注。
             </small>
-            <button
-              className="primary"
-              disabled={
-                !valid || rest < 1 || rest > 30 || !Number.isInteger(rest)
-              }
-              onClick={() => {
+            {primaryButton(
+              "完成",
+              () => {
                 localStorage.setItem(key() + "rest", String(rest));
                 setSettings(false);
-              }}
-            >
-              完成
-            </button>
+              },
+              !valid || rest < 1 || rest > 30 || !Number.isInteger(rest),
+            )}
           </div>
         </Modal>
       )}

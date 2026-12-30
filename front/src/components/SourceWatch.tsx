@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { readDenied } from "../lib/network-errors";
@@ -119,10 +120,9 @@ export function SourceWatch({ note }: { note: Note }) {
           {(job) => (
             <>
               <AnswerMarkdown body={job.result_json?.answer || ""} />
-              <button
-                className="primary"
-                disabled={saving}
-                onClick={() =>
+              {primaryButton(
+                "确认替换这篇总结并保留历史版本",
+                () =>
                   void submit(async () => {
                     await savePendingEditor(note.id);
                     await writeRecoverable(
@@ -136,11 +136,9 @@ export function SourceWatch({ note }: { note: Note }) {
                     await reload();
                     setRefreshing("");
                     notify("总结已更新，原内容保存在版本历史中");
-                  })
-                }
-              >
-                确认替换这篇总结并保留历史版本
-              </button>
+                  }),
+                saving,
+              )}
             </>
           )}
         </WorkflowRunner>
@@ -159,12 +157,9 @@ export function SourceWatch({ note }: { note: Note }) {
       {cards.map((c) => (
         <div key={c.id}>
           <SourceDetails sources={c.sources} />
-          <button
-            className="text-button"
-            onClick={() => setRefreshing(refreshing === c.id ? "" : c.id)}
-          >
-            重新核对并生成总结
-          </button>
+          {textButton("重新核对并生成总结", () =>
+            setRefreshing(refreshing === c.id ? "" : c.id),
+          )}
           {refreshing === c.id && refreshDraft(c)}
         </div>
       ))}

@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "../components/buttons";
 import { selectOption } from "../components/options";
 import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
@@ -342,17 +343,12 @@ export function WritingPanel({
                 )}
               </div>
             </form>
-            {undo && (
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() =>
-                  commit("undo", { offset: undo.draft.offset }, undo.draft)
-                }
-              >
-                撤销移入，恢复原文
-              </button>
-            )}
+            {undo &&
+              textButton(
+                "撤销移入，恢复原文",
+                () => commit("undo", { offset: undo.draft.offset }, undo.draft),
+                busy,
+              )}
             <label className="action-row">
               每条显示
               <select
@@ -390,20 +386,14 @@ export function WritingPanel({
                   >
                     插入并移出
                   </button>
-                  <button
-                    className="text-button"
-                    onClick={() =>
-                      copyText(x.body)
-                        .then(() => notify("已复制"))
-                        .catch((e) => fail(e.message))
-                    }
-                  >
-                    复制
-                  </button>
-                  <button
-                    className="text-button"
-                    disabled={busy}
-                    onClick={async () => {
+                  {textButton("复制", () =>
+                    copyText(x.body)
+                      .then(() => notify("已复制"))
+                      .catch((e) => fail(e.message)),
+                  )}
+                  {textButton(
+                    "编辑",
+                    async () => {
                       if (
                         !text.trim() ||
                         (await discard(
@@ -415,15 +405,14 @@ export function WritingPanel({
                         type(x.body);
                         title(x.title);
                       }
-                    }}
-                  >
-                    编辑
-                  </button>
-                  {x.original && x.original !== x.body && (
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      onClick={async () => {
+                    },
+                    busy,
+                  )}
+                  {x.original &&
+                    x.original !== x.body &&
+                    textButton(
+                      "对比替换",
+                      async () => {
                         if (
                           await confirmDanger(
                             "替换原文",
@@ -431,15 +420,12 @@ export function WritingPanel({
                           )
                         )
                           void commit("replace", { offset: x.offset }, x);
-                      }}
-                    >
-                      对比替换
-                    </button>
-                  )}
-                  <button
-                    className="text-button"
-                    disabled={busy}
-                    onClick={async () => {
+                      },
+                      busy,
+                    )}
+                  {textButton(
+                    "删除",
+                    async () => {
                       if (
                         await confirmDanger(
                           "删除草稿",
@@ -449,10 +435,9 @@ export function WritingPanel({
                         )
                       )
                         void commit("delete", {}, x);
-                    }}
-                  >
-                    删除
-                  </button>
+                    },
+                    busy,
+                  )}
                 </div>
               </section>
             ))}
@@ -532,14 +517,9 @@ export function WritingPanel({
                     剩余 {Math.floor(remaining / 60)}:
                     {String(remaining % 60).padStart(2, "0")}
                   </strong>
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      sprint.update({ ...s, status: "已放弃", final: count })
-                    }
-                  >
-                    放弃冲刺，保留正文
-                  </button>
+                  {secondaryButton("放弃冲刺，保留正文", () =>
+                    sprint.update({ ...s, status: "已放弃", final: count }),
+                  )}
                 </>
               ) : (
                 <form

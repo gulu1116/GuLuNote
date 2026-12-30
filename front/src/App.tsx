@@ -1,3 +1,4 @@
+import { primaryButton } from "./components/buttons";
 import { CapturePage } from "./captures";
 import { ArchiveRedirect, Startup, Target } from "./components/WorkspaceRoute";
 import { Component, type ComponentType, type ReactNode, useEffect } from "react";
@@ -32,9 +33,7 @@ function PageFailure({ moduleFailed = false }: { moduleFailed?: boolean }) {
           : "已经保存的笔记仍保留在当前存储中。请刷新页面重试。"}
       </p>
       <div className="action-row">
-        <button className="primary" onClick={() => location.reload()}>
-          重新加载
-        </button>
+        {primaryButton("重新加载", () => location.reload())}
         <a href="/home" className="secondary">
           返回工作台
         </a>

@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
@@ -164,20 +165,12 @@ export function AnalysisOptions({
         {value.folder === note.folderId && <p>当前位置合适，无需重复移动。</p>}
       </div>
       <div className="action-row">
-        <button
-          className="secondary"
-          disabled={disabled}
-          onClick={() => setEditing(!editing)}
-        >
-          修改位置
-        </button>
-        <button
-          className="text-button"
-          disabled={disabled}
-          onClick={() => change({ ...value, folder: "" })}
-        >
-          暂不整理位置
-        </button>
+        {secondaryButton("修改位置", () => setEditing(!editing), disabled)}
+        {textButton(
+          "暂不整理位置",
+          () => change({ ...value, folder: "" }),
+          disabled,
+        )}
       </div>
       {!!(
         output.folder_candidates.length || output.new_folder_proposals?.length
@@ -225,13 +218,9 @@ export function AnalysisOptions({
               maxLength={765}
             />
           </label>
-          <button
-            className="secondary"
-            disabled={
-              !roots[section] ||
-              segments.split("/").filter((s) => s.trim()).length > 3
-            }
-            onClick={() => {
+          {secondaryButton(
+            "使用这个位置",
+            () => {
               const parent = folder || roots[section],
                 names = (
                   folder
@@ -259,10 +248,10 @@ export function AnalysisOptions({
                   }),
               });
               setEditing(false);
-            }}
-          >
-            使用这个位置
-          </button>
+            },
+            !roots[section] ||
+              segments.split("/").filter((s) => s.trim()).length > 3,
+          )}
         </fieldset>
       )}
       <h3>标签建议</h3>

@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton } from "../components/buttons";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
@@ -44,20 +45,12 @@ export function useDiary(timeline?: { capture: boolean; current: string }) {
     <Modal title="新建日记" onClose={() => ask("")}>
       <p>{timeline ? calendarLabel(confirmDay, timeline.current) : confirmDay} 还没有日记。</p>
       <div className="action-row">
-        <button
-          className="primary"
-          disabled={opening}
-          onClick={() => void open(confirmDay, true)}
-        >
-          创建并打开
-        </button>
-        <button
-          className="secondary"
-          disabled={timeline && opening}
-          onClick={() => ask("")}
-        >
-          取消
-        </button>
+        {primaryButton(
+          "创建并打开",
+          () => void open(confirmDay, true),
+          opening,
+        )}
+        {secondaryButton("取消", () => ask(""), timeline && opening)}
       </div>
     </Modal>
   );

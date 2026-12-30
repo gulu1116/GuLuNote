@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { entryOption } from "./options";
 import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
@@ -108,11 +109,7 @@ export function PropertiesPanel<T extends Note | Task>({
           <Modal
             title="属性"
             onClose={close}
-            footer={
-              <button className="primary" disabled={!canSave} onClick={saveChanges}>
-                保存属性
-              </button>
-            }
+            footer={primaryButton("保存属性", saveChanges, !canSave)}
           >
             <ErrorMessage message={error} />
             {stale && (

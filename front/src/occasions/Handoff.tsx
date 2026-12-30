@@ -1,3 +1,8 @@
+import {
+  primaryButton,
+  secondaryButton,
+  textButton,
+} from "../components/buttons";
 import { checkbox, titleOption } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Primitives";
@@ -290,25 +295,21 @@ export default function Handoff() {
             <Link className="oc-grow" to={"/notes/" + source.proof.id}>
               {source.title} · 版本 {source.proof.revision}
             </Link>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => run(() => load(source.proof.id))}
-            >
-              重新读取
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
+            {textButton(
+              "重新读取",
+              () => run(() => load(source.proof.id)),
+              busy,
+            )}
+            {secondaryButton(
+              "换一篇",
+              () => {
                 show(undefined);
                 record([]);
                 fail("");
                 tell("");
-              }}
-            >
-              换一篇
-            </button>
+              },
+              busy,
+            )}
           </div>
           {message && <p role="status">{message}</p>}
           {!offline ? (
@@ -428,26 +429,20 @@ export default function Handoff() {
                 正文、来源清单和阅读说明，不包含附件或服务设置。下载前请检查正文中的私人信息。
               </p>
               <div className="oc-flex">
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => preview(await freshCopy(source)))
-                  }
-                >
-                  预览副本
-                </button>
-                {body !== undefined && (
-                  <button
-                    className="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => download(source, await freshCopy(source)))
-                    }
-                  >
-                    下载只读包
-                  </button>
+                {secondaryButton(
+                  "预览副本",
+                  () => run(async () => preview(await freshCopy(source))),
+                  busy,
                 )}
+                {body !== undefined &&
+                  primaryButton(
+                    "下载只读包",
+                    () =>
+                      run(async () =>
+                        download(source, await freshCopy(source)),
+                      ),
+                    busy,
+                  )}
               </div>
               {body !== undefined && <pre>{body}</pre>}
               <details>

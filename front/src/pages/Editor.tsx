@@ -1,3 +1,4 @@
+import { menuItem, secondaryButton, textButton } from "../components/buttons";
 import { noteFolderRoute } from "../lib/routes";
 import { isEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
@@ -146,19 +147,13 @@ export function Editor() {
     return (
       <section className="content-panel">
         <p>{loadError || "正在读取正文…"}</p>
-        {loadError && (
-          <button
-            className="secondary"
-            onClick={() => {
-              setLoadError("");
-              void ensureServerNote(id!)
-                .then(replace)
-                .catch((e) => setLoadError(e.message));
-            }}
-          >
-            联网后重试读取
-          </button>
-        )}
+        {loadError &&
+          secondaryButton("联网后重试读取", () => {
+            setLoadError("");
+            void ensureServerNote(id!)
+              .then(replace)
+              .catch((e) => setLoadError(e.message));
+          })}
       </section>
     );
 
@@ -1197,12 +1192,7 @@ function NoteEditor({
                 >
                   附件 {attachments.length}
                 </button>
-                <button
-                  className="secondary"
-                  onClick={() => setPanel("history")}
-                >
-                  版本历史
-                </button>
+                {secondaryButton("版本历史", () => setPanel("history"))}
               </>
             )}
             <button
@@ -1233,11 +1223,7 @@ function NoteEditor({
                 附件 {attachments.length}
               </button>
             )}
-            {!demoMode && (
-              <button role="menuitem" onClick={() => setPanel("structure")}>
-                结构变更
-              </button>
-            )}
+            {!demoMode && menuItem("结构变更", () => setPanel("structure"))}
             <button
               role="menuitem"
               disabled={busy || composing}
@@ -1246,49 +1232,32 @@ function NoteEditor({
             >
               创建历史版本
             </button>
-            {writingWidth < 860 && (
-              <button role="menuitem" onClick={() => setPanel("history")}>
-                版本历史
-              </button>
+            {writingWidth < 860 &&
+              menuItem("版本历史", () => setPanel("history"))}
+            {menuItem(
+              "AI 归类",
+              analyze,
+              busy || composing || (!demoMode && !capabilities()?.ai),
             )}
-            <button
-              role="menuitem"
-              disabled={busy || composing || (!demoMode && !capabilities()?.ai)}
-              onClick={analyze}
-            >
-              AI 归类
-            </button>
-            <button
-              role="menuitem"
-              onClick={() =>
+            {menuItem(
+              "导出 Markdown",
+              () =>
                 void (
                   demoMode
                     ? exportNote({ ...note, title, body }, data!)
                     : exportSaved("note_markdown")
-                ).catch(reportError)
+                ).catch(reportError),
+            )}
+            {menuItem("导出 PDF", () => {
+              if (!demoMode) {
+                void exportSaved("note_pdf").catch(reportError);
+                return;
               }
-            >
-              导出 Markdown
-            </button>
-            <button
-              role="menuitem"
-              onClick={() => {
-                if (!demoMode) {
-                  void exportSaved("note_pdf").catch(reportError);
-                  return;
-                }
-                setMode("read");
-                setTimeout(() => window.print(), 300);
-              }}
-            >
-              导出 PDF
-            </button>
-            <button role="menuitem" onClick={() => setPanel("tasks")}>
-              关联事项
-            </button>
-            <button role="menuitem" onClick={() => setPanel("meta")}>
-              移动、标签与删除
-            </button>
+              setMode("read");
+              setTimeout(() => window.print(), 300);
+            })}
+            {menuItem("关联事项", () => setPanel("tasks"))}
+            {menuItem("移动、标签与删除", () => setPanel("meta"))}
           </AnchoredMenu>
         )}
         {note.archivedAt && (
@@ -1513,16 +1482,10 @@ function NoteEditor({
             >
               内部引用
             </button>
-            {(error || unsafe || dirty.current) && (
-              <button
-                className="text-button"
-                onClick={() =>
-                  downloadMarkdown({ title, body }, "draft", "text/markdown")
-                }
-              >
-                下载草稿
-              </button>
-            )}
+            {(error || unsafe || dirty.current) &&
+              textButton("下载草稿", () =>
+                downloadMarkdown({ title, body }, "draft", "text/markdown"),
+              )}
           </div>
         </div>
         {command && (

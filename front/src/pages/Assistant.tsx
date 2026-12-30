@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "../components/buttons";
 import { fixedSelect, checkbox } from "../components/options";
 import {
   listCollections,
@@ -816,15 +817,8 @@ export function Assistant() {
                   </>
                 )}
             </p>
-            {!demoMode && (
-              <button
-                className="text-button"
-                disabled={locked}
-                onClick={() => setMaterialOpen(true)}
-              >
-                选择资料
-              </button>
-            )}
+            {!demoMode &&
+              textButton("选择资料", () => setMaterialOpen(true), locked)}
             <button
               className="icon-btn"
               aria-label="问答设置"
@@ -877,17 +871,15 @@ export function Assistant() {
         {unconfirmed.length > 0 && (
           <div className="assistant-tip" role="status">
             <span>后台问题未收到回执。请先检查历史对话，避免重复发送。</span>
-            <button
-              className="text-button"
-              disabled={!!question || locked}
-              onClick={() => {
+            {textButton(
+              "找回原问题",
+              () => {
                 setQuestion(unconfirmed[0]);
                 setUnconfirmed((old) => old.slice(1));
                 input.current?.focus();
-              }}
-            >
-              找回原问题
-            </button>
+              },
+              !!question || locked,
+            )}
             <button
               className="icon-btn"
               aria-label="忽略未确认的问题"
@@ -900,9 +892,7 @@ export function Assistant() {
         {enabled && sessionReadOnly && (
           <p className="ai-input-hint" role="status">
             这段对话的账号配置已变化，可以继续阅读。
-            <button className="text-button" onClick={startNew}>
-              用当前账号新建对话
-            </button>
+            {textButton("用当前账号新建对话", startNew)}
           </p>
         )}
         {settingsOpen && (
@@ -948,20 +938,8 @@ export function Assistant() {
             </div>
             <div className="scope-bar">
               <span className="tag">范围：{scopeName}</span>
-              <button
-                className="text-button"
-                disabled={locked}
-                onClick={() => editScope(false)}
-              >
-                调整范围
-              </button>
-              <button
-                className="text-button"
-                disabled={locked}
-                onClick={startNew}
-              >
-                新话题
-              </button>
+              {textButton("调整范围", () => editScope(false), locked)}
+              {textButton("新话题", startNew, locked)}
             </div>
             {includeGlobal ? (
               <p className="inline-note">
@@ -1055,9 +1033,7 @@ export function Assistant() {
                 每次发送前预览资料
               </label>
             )}
-            <button className="primary" onClick={() => setSettingsOpen(false)}>
-              完成设置
-            </button>
+            {primaryButton("完成设置", () => setSettingsOpen(false))}
           </Modal>
         )}
         <ErrorMessage message={error} />
@@ -1289,21 +1265,21 @@ export function Assistant() {
             onChange={(scope) => setDraft({ ...draft, scope })}
             onSelect={(selected) => setDraft({ ...draft, selected })}
           />
-          <button
-            className="primary"
-            disabled={draft.scope === "selected" && !draft.selected.length}
-            onClick={() => {
+          {primaryButton(
+            "确认范围",
+            () => {
               setAttached((current) =>
-                draft.reselect || exact ? attachments() : { ...current, collectionId: undefined },
+                draft.reselect || exact
+                  ? attachments()
+                  : { ...current, collectionId: undefined },
               );
               chooseGlobal(false);
               setRange({ scope: draft.scope, selected: draft.selected });
               newTopic();
               setDraft(undefined);
-            }}
-          >
-            确认范围
-          </button>
+            },
+            draft.scope === "selected" && !draft.selected.length,
+          )}
         </Modal>
       )}
       {evidence && !evidence.unavailable && (
@@ -1332,33 +1308,22 @@ export function Assistant() {
               打开 PDF 第 {evidence.page} 页
             </a>
           ) : evidence.sourceKind === "project" ? (
-            <button
-              className="primary"
-              onClick={() => navigate(`/projects/${evidence.projectId}`)}
-            >
-              打开来源项目
-            </button>
+            primaryButton("打开来源项目", () =>
+              navigate(`/projects/${evidence.projectId}`),
+            )
           ) : evidence.sourceKind === "task" ? (
-            <button
-              className="primary"
-              onClick={() => navigate(`/planner?task=${evidence.taskId}`)}
-            >
-              打开来源待办
-            </button>
+            primaryButton("打开来源待办", () =>
+              navigate(`/planner?task=${evidence.taskId}`),
+            )
           ) : evidence.noteId &&
             (!evidence.sourceKind || evidence.sourceKind === "note") ? (
             <>
               <p className="inline-note">显示回答时引用的资料快照。</p>
-              <button
-                className="primary"
-                onClick={() =>
-                  navigate(
-                    `/notes/${evidence.noteId}?highlight=${encodeURIComponent(evidence.quote.slice(0, 40))}`,
-                  )
-                }
-              >
-                打开来源笔记
-              </button>
+              {primaryButton("打开来源笔记", () =>
+                navigate(
+                  `/notes/${evidence.noteId}?highlight=${encodeURIComponent(evidence.quote.slice(0, 40))}`,
+                ),
+              )}
             </>
           ) : (
             <p className="inline-note">这是本次回答引用的只读资料快照。</p>

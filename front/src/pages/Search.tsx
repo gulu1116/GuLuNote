@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "../components/buttons";
 import { fixedSelect, checkbox, entryOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
@@ -240,9 +241,7 @@ export function Search() {
       <section className="content-panel glass search-page">
         <p role="alert">原搜索条件暂不可用，未扩大范围。</p>
         <code>{params.toString()}</code>
-        <button className="secondary" onClick={() => setParams({ q })}>
-          只保留关键词
-        </button>
+        {secondaryButton("只保留关键词", () => setParams({ q }))}
       </section>
     );
   return (
@@ -323,14 +322,10 @@ export function Search() {
           {filterCount ? " · " + filterCount : ""}
           <Icon name={expanded ? "close" : "filter"} />
         </button>
-        {filterCount > 0 && (
-          <button
-            className="text-button"
-            onClick={() => setParams({ q: input }, { replace: true })}
-          >
-            重置筛选
-          </button>
-        )}
+        {filterCount > 0 &&
+          textButton("重置筛选", () =>
+            setParams({ q: input }, { replace: true }),
+          )}
       </div>
       <div id="search-filters" hidden={!expanded}>
         <div className="filter-row">
@@ -395,17 +390,12 @@ export function Search() {
               {t}
             </button>
           ))}
-          <button
-            className="text-button"
-            onClick={() => {
-              setRecent([]);
-              try {
-                localStorage.removeItem(searches);
-              } catch {}
-            }}
-          >
-            清空
-          </button>
+          {textButton("清空", () => {
+            setRecent([]);
+            try {
+              localStorage.removeItem(searches);
+            } catch {}
+          })}
         </div>
       )}
       <p className="inline-note" role="status">
@@ -481,36 +471,24 @@ export function Search() {
         })}
         {!searching && !searchError && !results.length && (
           <Empty
-            action={
-              <button
-                className="secondary"
-                onClick={() => {
-                  if (!filterCount) setInput("");
-                  setParams({ q: filterCount ? input : "" }, { replace: true });
-                }}
-              >
-                {filterCount ? "清空筛选" : "清空关键词"}
-              </button>
-            }
+            action={secondaryButton(
+              filterCount ? "清空筛选" : "清空关键词",
+              () => {
+                if (!filterCount) setInput("");
+                setParams({ q: filterCount ? input : "" }, { replace: true });
+              },
+            )}
           >
             没有找到符合条件的笔记，请检查关键词或放宽范围。
           </Empty>
         )}
       </div>
-      {next && !searchError && (
-        <button
-          className="text-button"
-          disabled={searching}
-          onClick={() => load(next)}
-        >
-          加载更多
-        </button>
-      )}
-      {demoMode && results.length > limit && (
-        <button className="text-button" onClick={() => setLimit(limit + 30)}>
-          加载更多
-        </button>
-      )}
+      {next &&
+        !searchError &&
+        textButton("加载更多", () => load(next), searching)}
+      {demoMode &&
+        results.length > limit &&
+        textButton("加载更多", () => setLimit(limit + 30))}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -32,18 +33,20 @@ function StudyPreview({
         </article>
       ))}
       <ErrorMessage message={error} />
-      <button
-        className="primary"
-        disabled={saved || busy}
-        onClick={() =>
+      {primaryButton(
+        saved ? "已加入回顾" : "确认加入学习回顾",
+        () =>
           submit(
-            () => writeRecoverable("/ai/cards", { request_id: jobId, kind: "study" }, jobId),
+            () =>
+              writeRecoverable(
+                "/ai/cards",
+                { request_id: jobId, kind: "study" },
+                jobId,
+              ),
             () => setSaved(true),
-          )
-        }
-      >
-        {saved ? "已加入回顾" : "确认加入学习回顾"}
-      </button>{" "}
+          ),
+        saved || busy,
+      )}{" "}
       <Link to="/knowledge?tab=study">查看学习回顾</Link>
     </div>
   );

@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
@@ -164,21 +165,17 @@ export function AnalysisActions({
                   />
                 </label>
               </div>
-              <button
-                className="secondary"
-                disabled={
-                  busy ||
-                  !item.title.trim() ||
-                  tasks.some((c) => c.item_index === i)
-                }
-                onClick={() => void save("task", i)}
-              >
-                {active === `task:${i}`
+              {secondaryButton(
+                active === `task:${i}`
                   ? "正在添加"
                   : tasks.some((c) => c.item_index === i)
                     ? "已添加这项待办"
-                    : "添加这项待办"}
-              </button>
+                    : "添加这项待办",
+                () => void save("task", i),
+                busy ||
+                  !item.title.trim() ||
+                  tasks.some((c) => c.item_index === i),
+              )}
             </div>
           ))}
         </>

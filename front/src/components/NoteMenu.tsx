@@ -1,3 +1,4 @@
+import { menuItem } from "./buttons";
 import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
@@ -91,58 +92,44 @@ function NoteMenu({
       closeOnSelect={false}
     >
       <ErrorMessage message={error} />
-      <button
-        role="menuitem"
-        onClick={() => {
-          navigate(`/notes/${note.id}`);
-          onClose();
-        }}
-      >
-        打开笔记
-      </button>
-      {reference && (
-        <button
-          role="menuitem"
-          disabled={busy}
-          onClick={() => {
+      {menuItem("打开笔记", () => {
+        navigate(`/notes/${note.id}`);
+        onClose();
+      })}
+      {reference &&
+        menuItem(
+          "并排阅读",
+          () => {
             onClose();
             reference(note.id, anchor);
-          }}
-        >
-          并排阅读
-        </button>
-      )}
-      <button
-        role="menuitem"
-        disabled={busy}
-        onClick={() => {
+          },
+          busy,
+        )}
+      {menuItem(
+        "用这篇笔记提问",
+        () => {
           onClose();
           navigate("/assistant?notes=" + encodeURIComponent(note.id));
-        }}
-      >
-        用这篇笔记提问
-      </button>
+        },
+        busy,
+      )}
       <hr className="menu-divider" />
-      <button
-        role="menuitem"
-        disabled={locked}
-        onClick={() => {
+      {menuItem(
+        "重命名",
+        () => {
           onRename(current);
           onClose();
-        }}
-      >
-        重命名
-      </button>
-      <button
-        role="menuitem"
-        disabled={locked}
-        onClick={() => {
+        },
+        locked,
+      )}
+      {menuItem(
+        "移动与标签…",
+        () => {
           onDetails(current);
           onClose();
-        }}
-      >
-        移动与标签…
-      </button>
+        },
+        locked,
+      )}
       <NoteFlags
         menu
         note={current}
@@ -150,53 +137,34 @@ function NoteMenu({
         change={(patch) => void act(() => run(patchNote(current, patch)))}
       />
       <hr className="menu-divider" />
-      <button
-        role="menuitem"
-        disabled={busy}
-        onClick={() => download("note_markdown")}
-      >
-        导出 Markdown / 附件包
-      </button>
-      {!demoMode && (
-        <button
-          role="menuitem"
-          disabled={busy}
-          onClick={() => download("note_pdf")}
-        >
-          导出 PDF
-        </button>
+      {menuItem(
+        "导出 Markdown / 附件包",
+        () => download("note_markdown"),
+        busy,
       )}
-      <button
-        role="menuitem"
-        onClick={() => {
-          navigate(`/notes/${note.id}?analysis=1`);
-          onClose();
-        }}
-      >
-        AI 归类
-      </button>
-      <button
-        role="menuitem"
-        onClick={() =>
+      {!demoMode && menuItem("导出 PDF", () => download("note_pdf"), busy)}
+      {menuItem("AI 归类", () => {
+        navigate(`/notes/${note.id}?analysis=1`);
+        onClose();
+      })}
+      {menuItem(
+        "复制笔记链接",
+        () =>
           void act(async () => {
             await copyText(`${location.origin}/notes/${note.id}`);
             notify("笔记链接已复制");
-          })
-        }
-      >
-        复制笔记链接
-      </button>
-      {treeAction && (
-        <button
-          role="menuitem"
-          onClick={() => {
+          }),
+      )}
+      {treeAction &&
+        menuItem(
+          treeAction.hidden.has(note.id)
+            ? "恢复在目录树显示"
+            : "在目录树中隐藏",
+          () => {
             onClose();
             treeAction.toggle(note.id);
-          }}
-        >
-          {treeAction.hidden.has(note.id) ? "恢复在目录树显示" : "在目录树中隐藏"}
-        </button>
-      )}
+          },
+        )}
       <hr className="menu-divider" />
       <button
         role="menuitem"

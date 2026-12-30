@@ -1,3 +1,4 @@
+import { menuItem, primaryButton, textButton } from "../components/buttons";
 import { checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -487,13 +488,11 @@ export function CaptureEntry({
                 {error} · 当前原文 {row.markdown}
               </p>
             )}
-            <button
-              className="primary"
-              disabled={busy || codePointLength(text) > CAPTURE_LIMIT}
-              onClick={() => void patch({ markdown: text })}
-            >
-              保存修改
-            </button>
+            {primaryButton(
+              "保存修改",
+              () => void patch({ markdown: text }),
+              busy || codePointLength(text) > CAPTURE_LIMIT,
+            )}
           </div>
         </Modal>
       )}
@@ -515,18 +514,15 @@ export function CaptureEntry({
                 {diff.before} → {diff.after} ·{" "}
                 {diff.target_id ? "写入已有日记" : "目标日记未建立"}
               </p>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
+              {primaryButton(
+                "确认更正",
+                () =>
                   void patch({
                     captured_at: at,
                     preview_token: diff.preview_token,
-                  })
-                }
-              >
-                确认更正
-              </button>
+                  }),
+                busy,
+              )}
             </>
           ) : (
             <button
@@ -704,60 +700,29 @@ export function CapturePage() {
             anchor={menu}
             onClose={() => setMenu(undefined)}
           >
-            <button
-              role="menuitem"
-              onClick={() => navigate("/planner?view=day&date=" + day)}
-            >
-              当日计划
-            </button>
-            {flags().habits_enabled && day <= current && (
-              <button
-                role="menuitem"
-                onClick={() => navigate("/tools/habits?day=" + day)}
-              >
-                当日打卡
-              </button>
+            {menuItem("当日计划", () =>
+              navigate("/planner?view=day&date=" + day),
             )}
-            {period && (
-              <button role="menuitem" onClick={() => setPeriods(true)}>
-                周期笔记
-              </button>
-            )}
+            {flags().habits_enabled &&
+              day <= current &&
+              menuItem("当日打卡", () => navigate("/tools/habits?day=" + day))}
+            {period && menuItem("周期笔记", () => setPeriods(true))}
             {capture && (
               <>
-                {flags().inline_todos_enabled && (
-                  <button
-                    role="menuitem"
-                    onClick={() => navigate("/planner?view=inline")}
-                  >
-                    文内待办
-                  </button>
-                )}
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    pick(current);
-                    management(!manage);
-                  }}
-                >
-                  {manage ? "返回最近记录" : "管理全部记录"}
-                </button>
-                {rows.length > 0 && (
-                  <button
-                    role="menuitem"
-                    onClick={() =>
-                      locate(
-                        "entry-" +
-                          rows[Math.floor(Math.random() * rows.length)].id,
-                      )
-                    }
-                  >
-                    随机回看
-                  </button>
-                )}
-                <button role="menuitem" onClick={() => navigate("/trash")}>
-                  回收站
-                </button>
+                {flags().inline_todos_enabled &&
+                  menuItem("文内待办", () => navigate("/planner?view=inline"))}
+                {menuItem(manage ? "返回最近记录" : "管理全部记录", () => {
+                  pick(current);
+                  management(!manage);
+                })}
+                {rows.length > 0 &&
+                  menuItem("随机回看", () =>
+                    locate(
+                      "entry-" +
+                        rows[Math.floor(Math.random() * rows.length)].id,
+                    ),
+                  )}
+                {menuItem("回收站", () => navigate("/trash"))}
               </>
             )}
           </AnchoredMenu>
@@ -777,11 +742,7 @@ export function CapturePage() {
           >
             <Icon name="journal" /> 打开日记
           </button>
-          {picked && (
-            <button className="text-button" onClick={() => pick(current)}>
-              回到今天
-            </button>
-          )}
+          {picked && textButton("回到今天", () => pick(current))}
         </section>
       ) : (
         <>
@@ -793,11 +754,7 @@ export function CapturePage() {
           </section>
           <div className="capture-timeline-head">
             <h2>{picked ? "当日速记" : manage ? "全部速记" : "速记时间线"}</h2>
-            {(picked || manage) && (
-              <button className="text-button" onClick={() => pick(current)}>
-                回到今天
-              </button>
-            )}
+            {(picked || manage) && textButton("回到今天", () => pick(current))}
             <button
               className="text-button"
               aria-expanded={filters}
@@ -852,9 +809,7 @@ export function CapturePage() {
           {error && (
             <p role="alert">
               {error}
-              <button className="text-button" onClick={() => void load()}>
-                重试
-              </button>
+              {textButton("重试", () => void load())}
             </p>
           )}
           {Array.from(groups, ([key, items]) => (
@@ -921,10 +876,7 @@ export function CaptureTrash({ search }: { search: string }) {
   if (error)
     return (
       <p role="alert">
-        {error}{" "}
-        <button className="text-button" onClick={() => void load()}>
-          重试
-        </button>
+        {error} {textButton("重试", () => void load())}
       </p>
     );
   if (!page) return <p role="status">正在读取速记…</p>;
@@ -959,9 +911,7 @@ export function CaptureCard() {
       </div>
       <Composer />
       {error ? (
-        <button className="text-button" onClick={() => void load()}>
-          重新加载
-        </button>
+        textButton("重新加载", () => void load())
       ) : (
         <div className="capture-mini">
           {page?.items.slice(0, 3).map((r) => (

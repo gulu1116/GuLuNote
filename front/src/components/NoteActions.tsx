@@ -1,3 +1,9 @@
+import {
+  dangerButton,
+  menuItem,
+  primaryButton,
+  secondaryButton,
+} from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -20,25 +26,20 @@ export function NoteFlags({
   change: (patch: NotePatch) => void;
   menu?: boolean;
 }) {
-  const props = menu ? { role: "menuitem" } : { className: "secondary" };
+  const flagButton = menu ? menuItem : secondaryButton;
   return (
     <>
-      <button
-        {...props}
-        disabled={disabled}
-        onClick={() => change({ pinned: !note.pinned })}
-      >
-        {note.pinned ? "取消置顶" : "置顶笔记"}
-      </button>
-      {note.section !== "inbox" && (
-        <button
-          {...props}
-          disabled={disabled}
-          onClick={() => change({ favorite: !note.favorite })}
-        >
-          {note.favorite ? "取消收藏" : "收藏笔记"}
-        </button>
+      {flagButton(
+        note.pinned ? "取消置顶" : "置顶笔记",
+        () => change({ pinned: !note.pinned }),
+        disabled,
       )}
+      {note.section !== "inbox" &&
+        flagButton(
+          note.favorite ? "取消收藏" : "收藏笔记",
+          () => change({ favorite: !note.favorite }),
+          disabled,
+        )}
     </>
   );
 }
@@ -76,13 +77,11 @@ export function NoteActions({
           >
             删除笔记
           </button>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => change({ section: s, folderId: f, tags })}
-          >
-            保存更改
-          </button>
+          {primaryButton(
+            "保存更改",
+            () => change({ section: s, folderId: f, tags }),
+            busy,
+          )}
         </>
       }
     >
@@ -91,37 +90,29 @@ export function NoteActions({
       {deleting ? (
         <div className="danger-zone">
           <p>删除“{note.title}”及其附件和手动历史？可从回收站恢复。</p>
-          <button className="secondary" onClick={() => setDeleting(false)}>
-            取消
-          </button>{" "}
-          <button
-            className="danger-button"
-            disabled={busy}
-            onClick={() =>
+          {secondaryButton("取消", () => setDeleting(false))}{" "}
+          {dangerButton(
+            "确认删除",
+            () =>
               void perform(async () => {
                 await run({ type: "note.delete", id: note.id });
                 notify("笔记已移入回收站");
                 navigate("/home");
-              })
-            }
-          >
-            确认删除
-          </button>
+              }),
+            busy,
+          )}
         </div>
       ) : (
         <>
           <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
+            {secondaryButton(
+              note.archivedAt ? "取消归档" : "归档笔记",
+              () =>
                 change({
                   archivedAt: note.archivedAt ? null : new Date().toISOString(),
-                })
-              }
-            >
-              {note.archivedAt ? "取消归档" : "归档笔记"}
-            </button>
+                }),
+              busy,
+            )}
             <NoteFlags note={note} disabled={busy} change={change} />
           </div>
           <hr />

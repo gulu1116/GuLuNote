@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
 import { useEffect, useMemo, useState } from "react";
 import { useSubmission } from "../hooks/submission";
@@ -149,23 +150,20 @@ export function PdfSources({
                 。仅选取指定页的片段。
               </p>
             ) : (
-              <button
-                className="secondary"
-                disabled={disabled || busy || waiting}
-                onClick={() =>
+              secondaryButton(
+                waiting || reading === a.id
+                  ? "正在读取文字"
+                  : "在本机读取 PDF 文字",
+                () =>
                   submit({
                     key: a.id,
                     async run() {
                       await write(`/assets/${a.id}/ai-text`);
                       setItems((await read()).items);
                     },
-                  })
-                }
-              >
-                {waiting || reading === a.id
-                  ? "正在读取文字"
-                  : "在本机读取 PDF 文字"}
-              </button>
+                  }),
+                disabled || busy || waiting,
+              )
             )}
             {doc?.error && <p role="alert">{aiErrorMessage(doc.error)}</p>}
           </div>

@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "./buttons";
 import { jobFailed } from "../data/jobs";
 import { useSubmission } from "../hooks/submission";
 import { useState, type ReactNode } from "react";
@@ -43,12 +44,9 @@ export function WorkflowRunner({
             : "请选择已有的 AI 服务。"}
         </p>
       )}
-      <button
-        className="primary"
-        disabled={
-          !ready || task.busy || preparing || disabled || !prompt.trim()
-        }
-        onClick={() =>
+      {primaryButton(
+        task.submitting ? "正在提交" : button,
+        () =>
           void submit(async () => {
             // 旧请求恢复键按 JSON 字段顺序生成，选段必须仍在 provider_id 之前。
             const { selection, ...extra } = (await prepare?.()) ?? {};
@@ -62,17 +60,13 @@ export function WorkflowRunner({
               mode: "basic",
               ...extra,
             });
-          })
-        }
-      >
-        {task.submitting ? "正在提交" : button}
-      </button>
+          }),
+        !ready || task.busy || preparing || disabled || !prompt.trim(),
+      )}
       {task.busy && (
         <p role="status">
           {aiPhase(task.job?.phase)}。关闭后可回到这里继续查看。
-          <button className="text-button" onClick={() => void task.cancel()}>
-            停止生成
-          </button>
+          {textButton("停止生成", () => void task.cancel())}
         </p>
       )}
       <ErrorMessage

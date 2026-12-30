@@ -1,3 +1,9 @@
+import {
+  dangerButton,
+  primaryButton,
+  secondaryButton,
+  textButton,
+} from "./buttons";
 import { checkbox } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
@@ -59,23 +65,19 @@ function AssetRow({
         {demoMode ? "保存在此浏览器" : "已就绪"}
       </small>
       <div className="action-row">
-        {url && canPreviewText(asset.name) && (
-          <button
-            className="text-button"
-            disabled={loading}
-            onClick={() => void read()}
-          >
-            {loading ? "正在读取…" : "只读查看"}
-          </button>
-        )}
+        {url &&
+          canPreviewText(asset.name) &&
+          textButton(
+            loading ? "正在读取…" : "只读查看",
+            () => void read(),
+            loading,
+          )}
         {url && (
           <a className="text-button" href={url} download={asset.name}>
             下载原文件
           </a>
         )}
-        <button className="text-button" onClick={onInsert}>
-          插入正文
-        </button>
+        {textButton("插入正文", onInsert)}
         <button
           className="text-button danger"
           onClick={() => setConfirm(!confirm)}
@@ -86,9 +88,7 @@ function AssetRow({
       <ErrorMessage message={previewError} />
       {preview !== null && (
         <div>
-          <button className="text-button" onClick={() => setPreview(null)}>
-            收起文本
-          </button>
+          {textButton("收起文本", () => setPreview(null))}
           <pre
             aria-label={`${asset.name} 只读内容`}
             style={{
@@ -107,12 +107,8 @@ function AssetRow({
           {demoMode
             ? "删除后此资源链接将无法打开。"
             : "只解除本笔记的附件关系，原件另行审核清理。"}
-          <button className="danger-button" onClick={onDelete}>
-            {demoMode ? "确认删除" : "确认解除"}
-          </button>{" "}
-          <button className="secondary" onClick={() => setConfirm(false)}>
-            取消
-          </button>
+          {dangerButton(demoMode ? "确认删除" : "确认解除", onDelete)}{" "}
+          {secondaryButton("取消", () => setConfirm(false))}
         </div>
       )}
     </div>
@@ -206,23 +202,15 @@ export function Attachments({
       </label>
       {!demoMode && canReviewOriginals() && (
         <div>
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => void releaseDevice()}
-          >
-            核对本设备离线占用
-          </button>
+          {secondaryButton(
+            "核对本设备离线占用",
+            () => void releaseDevice(),
+            busy,
+          )}
           {scan.map((line) => (
             <p key={line}>{line}</p>
           ))}
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => void review()}
-          >
-            核对无引用原件
-          </button>
+          {secondaryButton("核对无引用原件", () => void review(), busy)}
           {files?.length === 0 && <p>暂无可清理原件</p>}
           {files?.map((f) => (
             <button
@@ -398,14 +386,9 @@ export function History({
             <pre>{note.body}</pre>
             <pre>{v.body}</pre>
           </details>
-          <button
-            className="text-button"
-            onClick={() =>
-              downloadMarkdown({ title: v.title, body: v.body! }, "note")
-            }
-          >
-            下载此版本
-          </button>
+          {textButton("下载此版本", () =>
+            downloadMarkdown({ title: v.title, body: v.body! }, "note"),
+          )}
           <div className="version-preview">
             <MarkdownView body={v.body} />
           </div>
@@ -416,26 +399,19 @@ export function History({
                 {!demoMode && "恢复前会把当前标题和正文另存为一个历史版本。"}
                 未保存编辑不会自动成为历史。
               </p>
-              <button className="secondary" onClick={() => setConfirm(false)}>
-                取消
-              </button>{" "}
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
+              {secondaryButton("取消", () => setConfirm(false))}{" "}
+              {primaryButton(
+                "确认恢复",
+                () =>
                   submit(
                     () => onRestore(v.id, { title: v.title, body: v.body! }),
                     onClose,
-                  )
-                }
-              >
-                确认恢复
-              </button>
+                  ),
+                busy,
+              )}
             </div>
           ) : (
-            <button className="secondary" onClick={() => setConfirm(true)}>
-              恢复此版本
-            </button>
+            secondaryButton("恢复此版本", () => setConfirm(true))
           )}
         </>
       )}
@@ -502,17 +478,15 @@ export function References({
             ))}
         </select>
       </label>
-      <button
-        className="secondary"
-        disabled={!id}
-        onClick={() => {
+      {secondaryButton(
+        "插入引用",
+        () => {
           const n = data!.notes.find((n) => n.id === id)!;
           onInsert(`[${n.title.replace(/[[\]]/g, "")}](note:${n.id})`);
           onClose();
-        }}
-      >
-        插入引用
-      </button>
+        },
+        !id,
+      )}
       <hr />
       <h3>引用这篇笔记</h3>
       <ErrorMessage message={referenceError} />
@@ -560,12 +534,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
       <p>服务：Mock · 演示分析</p>
       <ErrorMessage message={error} />
       {!result ? (
-        <button
-          className="primary"
-          onClick={() => setResult(true)}
-        >
-          确认分析当前笔记
-        </button>
+        primaryButton("确认分析当前笔记", () => setResult(true))
       ) : (
         <>
           <hr />
@@ -585,10 +554,9 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
           {stale && (
             <ErrorMessage message="笔记已变化，这份建议已过期，请关闭后重新分析。" />
           )}
-          <button
-            className="primary"
-            disabled={!tag || stale}
-            onClick={async () => {
+          {primaryButton(
+            "应用勾选建议",
+            async () => {
               try {
                 const tags = [...new Set([...note.tags, "知识管理"])];
                 await run(patchNote(note, { tags }));
@@ -596,10 +564,9 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
               } catch (e) {
                 setError((e as Error).message);
               }
-            }}
-          >
-            应用勾选建议
-          </button>
+            },
+            !tag || stale,
+          )}
         </>
       )}
     </Inspector>

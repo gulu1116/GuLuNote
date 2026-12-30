@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
 import { sectionRoute } from "../lib/routes";
 import { observeResult } from "../lib/observe";
@@ -150,15 +151,9 @@ export function Sidebar({
           onClose={() => edit(false)}
           footer={
             <>
-              <button className="text-button" onClick={() => setDraft([])}>
-                全部显示
-              </button>
-              <button className="secondary" onClick={() => edit(false)}>
-                取消
-              </button>
-              <button className="primary" onClick={save}>
-                保存
-              </button>
+              {textButton("全部显示", () => setDraft([]))}
+              {secondaryButton("取消", () => edit(false))}
+              {primaryButton("保存", save)}
             </>
           }
         >

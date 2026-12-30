@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -81,17 +82,14 @@ export function ProviderChoice({
           </option>
         ))}
       </select>
-      <button
-        className="text-button"
-        disabled={disabled}
-        onClick={() =>
+      {textButton(
+        items.length ? "管理 AI 服务" : "连接 AI",
+        () =>
           navigate(
             `/settings/ai?returnTo=${encodeURIComponent(location.pathname + location.search)}`,
-          )
-        }
-      >
-        {items.length ? "管理 AI 服务" : "连接 AI"}
-      </button>
+          ),
+        disabled,
+      )}
     </div>
   );
 }

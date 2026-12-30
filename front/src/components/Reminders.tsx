@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { editGrant, sameScope, type EditGrant } from "../data/operations";
 import { useEffect, useState } from "react";
@@ -325,15 +326,7 @@ function ProjectReminder({ id, close }: { id: string; close: () => void }) {
       onClose={() => {
         if (!busy) close();
       }}
-      footer={
-        <button
-          className="primary"
-          disabled={!row || busy || !!preview?.error}
-          onClick={save}
-        >
-          保存提醒
-        </button>
-      }
+      footer={primaryButton("保存提醒", save, !row || busy || !!preview?.error)}
     >
       {row && (
         <>
@@ -467,12 +460,8 @@ export function ReminderPanel() {
           {items?.some((i) => i.missed) && " · 有错过的提醒"}
         </summary>
         <div className="reminder-tools">
-          <button className="text-button" onClick={toggle}>
-            {system ? "关闭本机系统通知" : "启用本机系统通知"}
-          </button>
-          <button className="text-button" onClick={() => retry((n) => n + 1)}>
-            刷新提醒
-          </button>
+          {textButton(system ? "关闭本机系统通知" : "启用本机系统通知", toggle)}
+          {textButton("刷新提醒", () => retry((n) => n + 1))}
         </div>
         {(error || notice) && <p role="status">{error || notice}</p>}
         {items?.map((item) => (
@@ -487,29 +476,10 @@ export function ReminderPanel() {
                 .slice(0, 16)
                 .replace("T", " ")}
             </small>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => resolve(item, "snooze")}
-            >
-              稍后 10 分钟
-            </button>
-            {item.entity_type === "task" && (
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => resolve(item, "complete")}
-              >
-                完成
-              </button>
-            )}
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => resolve(item, "ignore")}
-            >
-              忽略
-            </button>
+            {textButton("稍后 10 分钟", () => resolve(item, "snooze"), busy)}
+            {item.entity_type === "task" &&
+              textButton("完成", () => resolve(item, "complete"), busy)}
+            {textButton("忽略", () => resolve(item, "ignore"), busy)}
           </div>
         ))}
       </details>

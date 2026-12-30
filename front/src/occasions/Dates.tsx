@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "../components/buttons";
 import { fixedSelect, checkbox, toggleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
@@ -270,57 +271,34 @@ export default function Dates() {
                     <div className="oc-flex oc-date-actions">
                       {filter === "active" ? (
                         <>
-                          {!current && (
-                            <button
-                              className="secondary"
-                              onClick={() => plan(r)}
-                            >
-                              加入日程
-                            </button>
+                          {!current &&
+                            secondaryButton("加入日程", () => plan(r))}
+                          {textButton("编辑", () => {
+                            change(values(r));
+                            edit(r);
+                          })}
+                          {textButton(r.pinned ? "取消置顶" : "置顶", () =>
+                            update(r, { pinned: !r.pinned }),
                           )}
-                          <button
-                            className="text-button"
-                            onClick={() => {
-                              change(values(r));
-                              edit(r);
-                            }}
-                          >
-                            编辑
-                          </button>
-                          <button
-                            className="text-button"
-                            onClick={() => update(r, { pinned: !r.pinned })}
-                          >
-                            {r.pinned ? "取消置顶" : "置顶"}
-                          </button>
-                          <button
-                            className="text-button"
-                            onClick={() => update(r, { state: "archived" })}
-                          >
-                            归档
-                          </button>
+                          {textButton("归档", () =>
+                            update(r, { state: "archived" }),
+                          )}
                         </>
                       ) : (
-                        <button
-                          className="secondary"
-                          onClick={() => update(r, { state: "active" })}
-                        >
-                          恢复
-                        </button>
+                        secondaryButton("恢复", () =>
+                          update(r, { state: "active" }),
+                        )
                       )}
-                      {filter !== "trash" && (
-                        <button
-                          className="text-button"
-                          onClick={async () => {
-                            if (
-                              await confirmDanger("移入回收区", "已创建的日程和提醒将保留。")
+                      {filter !== "trash" &&
+                        textButton("回收", async () => {
+                          if (
+                            await confirmDanger(
+                              "移入回收区",
+                              "已创建的日程和提醒将保留。",
                             )
-                              void update(r, { state: "trash" });
-                          }}
-                        >
-                          回收
-                        </button>
-                      )}
+                          )
+                            void update(r, { state: "trash" });
+                        })}
                     </div>
                   </details>
                 );

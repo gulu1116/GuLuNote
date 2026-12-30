@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
 import {
   useEffect,
@@ -276,11 +277,7 @@ export function ErrorMessage({
   return message ? (
     <div className="error-message" role="alert">
       {message}
-      {retry && (
-        <button className="text-button" onClick={retry}>
-          重试
-        </button>
-      )}
+      {retry && textButton("重试", retry)}
     </div>
   ) : null;
 }
@@ -405,9 +402,7 @@ export function Modal({
         {footer || (
           <>
             <span />
-            <button className="secondary" onClick={() => closeRef.current()}>
-              关闭
-            </button>
+            {secondaryButton("关闭", () => closeRef.current())}
           </>
         )}
       </div>

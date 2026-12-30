@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton } from "./buttons";
 import { checkbox } from "./options";
 import { codePointLength } from "../lib/unicode";
 import { useSubmission } from "../hooks/submission";
@@ -62,48 +63,37 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
         <p role="status">原文已变化，请重新选择并生成建议。</p>
       )}
       <div className="action-row">
-        <button
-          className="primary"
-          disabled={busy || stale || !!operation || !draft.trim()}
-          onClick={() => void apply("replace")}
-        >
-          确认替换选段
-        </button>
-        <button
-          className="secondary"
-          disabled={busy || stale || !!operation || !draft.trim()}
-          onClick={() => void apply("append")}
-        >
-          确认追加在选段后
-        </button>
-        <button
-          className="secondary"
-          onClick={() =>
+        {primaryButton(
+          "确认替换选段",
+          () => void apply("replace"),
+          busy || stale || !!operation || !draft.trim(),
+        )}
+        {secondaryButton(
+          "确认追加在选段后",
+          () => void apply("append"),
+          busy || stale || !!operation || !draft.trim(),
+        )}
+        {secondaryButton(
+          "复制建议稿",
+          () =>
             void copyText(draft).catch(() =>
               setError("复制失败，请手动选择建议稿复制"),
-            )
-          }
-        >
-          复制建议稿
-        </button>
+            ),
+        )}
       </div>
-      {operation && (
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() =>
+      {operation &&
+        secondaryButton(
+          "撤销这次选段整理",
+          () =>
             submit(async () => {
               await savePendingEditor(note.id);
               await write("/ai/selection/" + operation + "/undo");
               await reload();
               setOperation("");
               notify("已撤销这次选段整理");
-            })
-          }
-        >
-          撤销这次选段整理
-        </button>
-      )}
+            }),
+          busy,
+        )}
     </section>
   );
 }

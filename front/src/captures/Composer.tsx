@@ -1,3 +1,4 @@
+import { textButton } from "../components/buttons";
 import { checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
@@ -408,15 +409,8 @@ export function Composer({
                   </button>
                 </span>
               ))}
-              <button className="text-button" onClick={() => void sync(row)}>
-                重试同步
-              </button>
-              <button
-                className="text-button"
-                onClick={() => void copyText(row.markdown)}
-              >
-                复制原文
-              </button>
+              {textButton("重试同步", () => void sync(row))}
+              {textButton("复制原文", () => void copyText(row.markdown))}
             </div>
           ))}
         </details>
@@ -473,19 +467,14 @@ export function CaptureButton({ sourceId }: { sourceId?: string }) {
       {open && (
         <Modal title="快速记录" onClose={() => setOpen(false)}>
           <Composer sourceId={sourceId} modal />
-          <button
-            className="text-button"
-            onClick={() => {
-              const popup = window.open(
-                "/captures?quick=1" + (sourceId ? "&source=" + sourceId : ""),
-                "gulunote-capture",
-                "popup,width=480,height=680",
-              );
-              if (popup) setOpen(false);
-            }}
-          >
-            独立小窗
-          </button>
+          {textButton("独立小窗", () => {
+            const popup = window.open(
+              "/captures?quick=1" + (sourceId ? "&source=" + sourceId : ""),
+              "gulunote-capture",
+              "popup,width=480,height=680",
+            );
+            if (popup) setOpen(false);
+          })}
         </Modal>
       )}
     </>

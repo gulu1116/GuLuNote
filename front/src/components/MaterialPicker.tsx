@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { previewText } from "../lib/domain";
 import { useEffect, useState } from "react";
@@ -106,13 +107,7 @@ export function MaterialPicker({
       onClose={onClose}
       footer={
         <>
-          <button
-            className="text-button"
-            disabled={!picked.length}
-            onClick={() => setPicked([])}
-          >
-            清空选择
-          </button>
+          {textButton("清空选择", () => setPicked([]), !picked.length)}
           <button
             className="primary"
             disabled={

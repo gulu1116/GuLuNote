@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -99,13 +100,11 @@ export function KnowledgeCardView({
           ) : (
             <p>这个范围没有可显示的关联待办。</p>
           )}
-          <button
-            className="secondary"
-            disabled={offline || busy}
-            onClick={() => onRegenerate(card)}
-          >
-            重新生成接续草稿
-          </button>
+          {secondaryButton(
+            "重新生成接续草稿",
+            () => onRegenerate(card),
+            offline || busy,
+          )}
         </>
       )}
       {card.kind === "summary" && (
@@ -123,33 +122,22 @@ export function KnowledgeCardView({
             <p>{card.body}</p>
           </details>
           <div className="action-row">
-            <button
-              className="primary"
-              disabled={!canReview}
-              onClick={() => void modify({ review: "remembered" })}
-            >
-              记住了
-            </button>
-            <button
-              className="secondary"
-              disabled={!canReview}
-              onClick={() => void modify({ review: "again" })}
-            >
-              还要看
-            </button>
-            <button
-              className="secondary"
-              disabled={offline || busy}
-              onClick={() => void modify({ paused: !card.payload.paused })}
-            >
-              {card.payload.paused ? "恢复回顾" : "暂停回顾"}
-            </button>
-            <button
-              className="text-button"
-              onClick={() => setEditing(!editing)}
-            >
-              编辑卡片
-            </button>
+            {primaryButton(
+              "记住了",
+              () => void modify({ review: "remembered" }),
+              !canReview,
+            )}
+            {secondaryButton(
+              "还要看",
+              () => void modify({ review: "again" }),
+              !canReview,
+            )}
+            {secondaryButton(
+              card.payload.paused ? "恢复回顾" : "暂停回顾",
+              () => void modify({ paused: !card.payload.paused }),
+              offline || busy,
+            )}
+            {textButton("编辑卡片", () => setEditing(!editing))}
           </div>
           {card.state !== "current" && (
             <p>请打开原文复核，必要时生成新卡；旧卡可暂停或删除。</p>
@@ -178,18 +166,15 @@ export function KnowledgeCardView({
                   }}
                 />
               </label>
-              <button
-                className="secondary"
-                disabled={!question.trim() || !answer.trim()}
-                onClick={() =>
+              {secondaryButton(
+                "保存人工修改",
+                () =>
                   void modify(
                     { question, answer, user_notes: notes },
                     base.current,
-                  )
-                }
-              >
-                保存人工修改
-              </button>
+                  ),
+                !question.trim() || !answer.trim(),
+              )}
             </fieldset>
           )}
         </>
@@ -211,23 +196,19 @@ export function KnowledgeCardView({
         {dirty && base.current !== card.revision && (
           <p role="status">卡片已有新版本，请核对后保存；当前草稿保留。</p>
         )}
-        <button
-          className="secondary"
-          disabled={offline || busy || !dirty}
-          onClick={() => void modify({ user_notes: notes }, base.current)}
-        >
-          保存备注
-        </button>
-        <button
-          className="text-button"
-          disabled={!dirty}
-          onClick={() => {
+        {secondaryButton(
+          "保存备注",
+          () => void modify({ user_notes: notes }, base.current),
+          offline || busy || !dirty,
+        )}
+        {textButton(
+          "恢复已保存的备注",
+          () => {
             setDirty(false);
             setNotes(card.payload.user_notes || "");
-          }}
-        >
-          恢复已保存的备注
-        </button>
+          },
+          !dirty,
+        )}
       </details>
       <ErrorMessage message={error} />
       <button

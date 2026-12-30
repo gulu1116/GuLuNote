@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState } from "react";
@@ -65,41 +66,28 @@ export function RelatedNotes({
             <p>{n.reason}</p>
             <blockquote>{n.excerpt}</blockquote>
             <div className="action-row">
-              {onInsert && (
-                <button
-                  className="secondary"
-                  disabled={linked}
-                  onClick={() =>
+              {onInsert &&
+                secondaryButton(
+                  linked ? "已建立引用" : "在正文插入引用",
+                  () =>
                     onInsert(
                       `[${n.title.replace(/[\[\]\\\r\n]/g, " ")}](note:${n.id})`,
-                    )
-                  }
-                >
-                  {linked ? "已建立引用" : "在正文插入引用"}
-                </button>
+                    ),
+                  linked,
+                )}
+              {textButton(
+                n.duplicate ? "核对重复内容" : "比较两篇资料",
+                () => void compare(n.id, "compare"),
+                busy,
               )}
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => void compare(n.id, "compare")}
-              >
-                {n.duplicate ? "核对重复内容" : "比较两篇资料"}
-              </button>
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => void compare(n.id, "decisions")}
-              >
-                梳理决策变化
-              </button>
-              <button
-                className="text-button"
-                onClick={() =>
-                  setIgnored((old) => [...old, n.id + n.content_hash])
-                }
-              >
-                本次忽略
-              </button>
+              {textButton(
+                "梳理决策变化",
+                () => void compare(n.id, "decisions"),
+                busy,
+              )}
+              {textButton("本次忽略", () =>
+                setIgnored((old) => [...old, n.id + n.content_hash]),
+              )}
             </div>
           </article>
         );

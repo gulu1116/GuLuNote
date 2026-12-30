@@ -1,3 +1,8 @@
+import {
+  dangerButton,
+  primaryButton,
+  secondaryButton,
+} from "../components/buttons";
 import { checkbox, selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
@@ -266,12 +271,8 @@ function SettingsPanel({ tab }: { tab: string }) {
           onClose={() => finishReview(false)}
           footer={
             <>
-              <button className="secondary" onClick={() => finishReview(false)}>
-                继续编辑
-              </button>
-              <button className="primary" onClick={() => finishReview(true)}>
-                确认保存
-              </button>
+              {secondaryButton("继续编辑", () => finishReview(false))}
+              {primaryButton("确认保存", () => finishReview(true))}
             </>
           }
         >
@@ -293,11 +294,10 @@ function SettingsPanel({ tab }: { tab: string }) {
           <pre style={{ whiteSpace: "pre-wrap" }}>
             {JSON.stringify(row.values, null, 2)}
           </pre>
-          {row.operation && (
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
+          {row.operation &&
+            secondaryButton(
+              "查询此前的回执",
+              () =>
                 void action(async () => {
                   const operation = row.operation!;
                   const committed = await checkSettings(scope, operation);
@@ -307,12 +307,9 @@ function SettingsPanel({ tab }: { tab: string }) {
                   }
                   settleSettings(key, row, "已查到提交回执");
                   setHistory(settingsHistory(key));
-                })
-              }
-            >
-              查询此前的回执
-            </button>
-          )}
+                }),
+              busy,
+            )}
         </details>
       ))}
       {pending && (
@@ -350,57 +347,47 @@ function SettingsPanel({ tab }: { tab: string }) {
               查询原回执
             </button>
           ) : (
-            <button
-              className="secondary"
-              onClick={() => {
-                const p = pending.values;
-                const device = {
-                  fontSize: p.fontSize,
-                  readingWidth: p.readingWidth,
-                  footnotes: p.footnotes,
-                  toc: p.toc,
-                  html: p.html,
-                };
-                const fields = pending.deviceOnly
-                  ? device
-                  : tab === "features"
-                    ? featureValues(p)
-                    : tab === "storage"
-                      ? {
-                          attachmentLimit: p.attachmentLimit,
-                          videoExtensions: p.videoExtensions,
-                        }
-                      : {
-                          ...device,
-                          historyLimit: p.historyLimit,
-                          retentionDays: p.retentionDays,
-                          timezone: p.timezone,
-                        };
-                restoreValues({ ...data!.preferences, ...fields });
-                setDirty(true);
-              }}
-            >
-              取回输入并修正
-            </button>
+            secondaryButton("取回输入并修正", () => {
+              const p = pending.values;
+              const device = {
+                fontSize: p.fontSize,
+                readingWidth: p.readingWidth,
+                footnotes: p.footnotes,
+                toc: p.toc,
+                html: p.html,
+              };
+              const fields = pending.deviceOnly
+                ? device
+                : tab === "features"
+                  ? featureValues(p)
+                  : tab === "storage"
+                    ? {
+                        attachmentLimit: p.attachmentLimit,
+                        videoExtensions: p.videoExtensions,
+                      }
+                    : {
+                        ...device,
+                        historyLimit: p.historyLimit,
+                        retentionDays: p.retentionDays,
+                        timezone: p.timezone,
+                      };
+              restoreValues({ ...data!.preferences, ...fields });
+              setDirty(true);
+            })
           )}
-          <button
-            className="secondary"
-            onClick={async () => {
-              if (await discard("放弃这份未确认输入？", "放弃输入")) {
-                if (!settleSettings(key, pending, "已放弃原输入")) {
-                  setPending(pendingSettings(key));
-                  return;
-                }
-                setHistory(settingsHistory(key));
-                setPending(undefined);
-                restoreValues(data!.preferences);
-                setDirty(false);
-                featureSave.current?.focus();
+          {secondaryButton("放弃", async () => {
+            if (await discard("放弃这份未确认输入？", "放弃输入")) {
+              if (!settleSettings(key, pending, "已放弃原输入")) {
+                setPending(pendingSettings(key));
+                return;
               }
-            }}
-          >
-            放弃
-          </button>
+              setHistory(settingsHistory(key));
+              setPending(undefined);
+              restoreValues(data!.preferences);
+              setDirty(false);
+              featureSave.current?.focus();
+            }
+          })}
         </section>
       )}
       {tab === "features" && (
@@ -559,11 +546,8 @@ function SettingsPanel({ tab }: { tab: string }) {
           )}
         </>
       )}
-      {(tab === "editor" || tab === "storage") && (
-        <button className="primary" disabled={busy} onClick={save}>
-          保存设置
-        </button>
-      )}
+      {(tab === "editor" || tab === "storage") &&
+        primaryButton("保存设置", save, busy)}
       {tab === "connection" && (
         <>
           <p>
@@ -580,9 +564,7 @@ function SettingsPanel({ tab }: { tab: string }) {
             {location.origin}
           </p>
           {!demoMode && <RuntimeAccess />}
-          <button className="secondary" onClick={() => void reload()}>
-            重新检查
-          </button>
+          {secondaryButton("重新检查", () => void reload())}
         </>
       )}
       {tab === "ai" &&
@@ -632,13 +614,11 @@ function SettingsPanel({ tab }: { tab: string }) {
                 <p className="inline-note">
                   包含此浏览器的笔记、目录、任务、附件与手动版本。此包不是 MySQL 服务端备份。
                 </p>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void action(() => backupBrowser(data!))}
-                >
-                  创建备份
-                </button>
+                {secondaryButton(
+                  "创建备份",
+                  () => void action(() => backupBrowser(data!)),
+                  busy,
+                )}
               </div>
               <div className="file-row">
                 <h3>恢复浏览器备份</h3>
@@ -664,25 +644,17 @@ function SettingsPanel({ tab }: { tab: string }) {
                       {restore.tasks.length} 个事项、{restore.assets.length}{" "}
                       个附件。恢复将覆盖当前浏览器演示库。
                     </p>
-                    <button
-                      className="secondary"
-                      onClick={() => setRestore(null)}
-                    >
-                      取消
-                    </button>{" "}
-                    <button
-                      className="danger-button"
-                      disabled={busy}
-                      onClick={() =>
+                    {secondaryButton("取消", () => setRestore(null))}{" "}
+                    {dangerButton(
+                      "确认覆盖恢复",
+                      () =>
                         void action(async () => {
                           replace(await restoreDemo(restore));
                           setRestore(null);
                           notify("浏览器数据已恢复");
-                        })
-                      }
-                    >
-                      确认覆盖恢复
-                    </button>
+                        }),
+                      busy,
+                    )}
                   </div>
                 )}
               </div>
@@ -805,13 +777,11 @@ export function Activity() {
         (jobs.some(paused) || historyPending) && (
           <div>
             <p>库设置已保存。版本、依赖或上限发生变化时，相关清理会暂停。</p>
-            <button
-              className="secondary"
-              disabled={reviewing}
-              onClick={() => void review()}
-            >
-              {historyPending ? "核对清理回执" : "按当前上限重新预览清理"}
-            </button>
+            {secondaryButton(
+              historyPending ? "核对清理回执" : "按当前上限重新预览清理",
+              () => void review(),
+              reviewing,
+            )}
           </div>
         )}
       {notice && <p role="status">{notice}</p>}
@@ -852,19 +822,15 @@ export function Activity() {
                 查看分析结果
               </a>
             )}
-            {["pending", "running", "retry_wait"].includes(j.state) && (
-              <button
-                className="secondary"
-                onClick={() =>
+            {["pending", "running", "retry_wait"].includes(j.state) &&
+              secondaryButton(
+                "停止任务",
+                () =>
                   void import("../data/session")
                     .then((s) => s.write(`/jobs/${j.id}/cancel`))
                     .then(load)
-                    .catch((e) => setError(e.message))
-                }
-              >
-                停止任务
-              </button>
-            )}
+                    .catch((e) => setError(e.message)),
+              )}
             {j.state === "succeeded" && j.result_json?.transfer_id && (
               <a
                 className="secondary"

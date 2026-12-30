@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { copyText } from "../lib/clipboard";
 import { useState } from "react";
 export function BackupGuide() {
@@ -32,9 +33,7 @@ export function BackupGuide() {
         <pre>
           <code>{backup}</code>
         </pre>
-        <button className="secondary" onClick={() => void copy(backup)}>
-          复制备份命令
-        </button>
+        {secondaryButton("复制备份命令", () => void copy(backup))}
         <p className="inline-note">
           备份保存在数据目录的 backups
           文件夹。建议另存到其他磁盘。命令失败时保留错误输出，不要继续执行恢复。
@@ -52,9 +51,7 @@ export function BackupGuide() {
         <pre>
           <code>{restore}</code>
         </pre>
-        <button className="secondary" onClick={() => void copy(restore)}>
-          复制恢复命令
-        </button>
+        {secondaryButton("复制恢复命令", () => void copy(restore))}
       </details>
       <details>
         <summary>手动安装方式</summary>

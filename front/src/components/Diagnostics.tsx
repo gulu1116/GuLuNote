@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { useState } from "react";
 import { api } from "../data/session";
 import { downloadBlob } from "../lib/export";
@@ -16,10 +17,9 @@ export function Diagnostics() {
     [error, fail] = useState(false);
   return (
     <>
-      <button
-        className="secondary"
-        disabled={busy}
-        onClick={async () => {
+      {secondaryButton(
+        busy ? "正在检查…" : "只读体检",
+        async () => {
           lock(true);
           fail(false);
           try {
@@ -29,10 +29,9 @@ export function Diagnostics() {
           } finally {
             lock(false);
           }
-        }}
-      >
-        {busy ? "正在检查…" : "只读体检"}
-      </button>
+        },
+        busy,
+      )}
       {error && <p role="alert">体检未完成，请检查主机连接。</p>}
       {data && (
         <Modal title="只读体检" onClose={() => set(undefined)}>
@@ -42,19 +41,14 @@ export function Diagnostics() {
               {types[key as keyof typeof types]} · <strong>{value}</strong>
             </p>
           ))}
-          <button
-            className="secondary"
-            onClick={() =>
-              downloadBlob(
-                new Blob([JSON.stringify(data, null, 2)], {
-                  type: "application/json",
-                }),
-                "GuLuNote-diagnostics.json",
-              )
-            }
-          >
-            导出版本与计数
-          </button>
+          {secondaryButton("导出版本与计数", () =>
+            downloadBlob(
+              new Blob([JSON.stringify(data, null, 2)], {
+                type: "application/json",
+              }),
+              "GuLuNote-diagnostics.json",
+            ),
+          )}
         </Modal>
       )}
     </>

@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -177,13 +178,11 @@ export function OrganizationReview({
                     : aiErrorMessage(result.error || result.state)}
                 </p>
               )}
-              <button
-                className="secondary"
-                disabled={!!busy || !canRetry}
-                onClick={() => retry([item.note_id])}
-              >
-                重新分析这篇
-              </button>
+              {secondaryButton(
+                "重新分析这篇",
+                () => retry([item.note_id]),
+                !!busy || !canRetry,
+              )}
             </>
           )}
         </details>
@@ -249,15 +248,8 @@ export function OrganizationReview({
             {waiting.length ? "分析中" : "分析结束"} · {completed} /{" "}
             {items.length} 篇
           </strong>
-          {!!waiting.length && (
-            <button
-              className="text-button"
-              disabled={!!busy}
-              onClick={() => void execute(true)}
-            >
-              停止本批分析
-            </button>
-          )}
+          {!!waiting.length &&
+            textButton("停止本批分析", () => void execute(true), !!busy)}
         </div>
         <progress aria-label="分析进度" value={completed} max={items.length} />
       </section>
@@ -288,13 +280,11 @@ export function OrganizationReview({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <button
-              className="text-button"
-              disabled={!!busy || !eligible.length}
-              onClick={() => check(eligible, !allChecked)}
-            >
-              {allChecked ? "取消选择当前建议" : "选择当前可用建议"}
-            </button>
+            {textButton(
+              allChecked ? "取消选择当前建议" : "选择当前可用建议",
+              () => check(eligible, !allChecked),
+              !!busy || !eligible.length,
+            )}
           </div>
         </>
       )}
@@ -304,21 +294,15 @@ export function OrganizationReview({
       {rows}
       {(!!pending.length || hasChanges) && (
         <div className="organize-actions">
-          {!single && (
-            <button className="text-button" disabled={!!busy} onClick={clear}>
-              清空选择
-            </button>
-          )}
-          <button
-            className="primary"
-            disabled={!!busy || !enabled || !pending.length}
-            onClick={() => void execute(false)}
-          >
-            {busy ||
+          {!single && textButton("清空选择", clear, !!busy)}
+          {primaryButton(
+            busy ||
               (pending.length
                 ? `应用选中的 ${pending.length} 篇建议`
-                : "暂无可应用的建议")}
-          </button>
+                : "暂无可应用的建议"),
+            () => void execute(false),
+            !!busy || !enabled || !pending.length,
+          )}
         </div>
       )}
     </>

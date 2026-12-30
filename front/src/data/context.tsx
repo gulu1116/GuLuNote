@@ -1,3 +1,4 @@
+import { textButton } from "../components/buttons";
 import type { TaskCommand } from "./tasks";
 import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
@@ -191,12 +192,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
             {offlineNotice ? (
               <>
                 <span>连接中断，恢复后自动同步</span>
-                <button
-                  className="text-button"
-                  onClick={() => setRecovery(true)}
-                >
-                  同步与草稿
-                </button>
+                {textButton("同步与草稿", () => setRecovery(true))}
               </>
             ) : (
               syncMessage || (pendingCount ? "等待同步" : "内容已同步")

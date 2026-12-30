@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { toggleOption } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { Link } from "react-router-dom";
@@ -234,13 +235,11 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
             {confirm ? "确认" : ""}
             {action}事项
           </button>
-          <button
-            className="primary"
-            disabled={busy || stale || choice || invalid || !dirty}
-            onClick={() => void save()}
-          >
-            保存事项
-          </button>
+          {primaryButton(
+            "保存事项",
+            () => void save(),
+            busy || stale || choice || invalid || !dirty,
+          )}
         </>
       }
     >
@@ -410,15 +409,11 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
         </label>
         {!base.done && mode === "api" && (
           <div className="task-tools">
-            <button
-              className="secondary"
-              disabled={
-                stale || busy || dirty || dayOf(endOf(base)) === currentDay
-              }
-              onClick={() => void submit(dueToday(base, currentDay))}
-            >
-              今天
-            </button>
+            {secondaryButton(
+              "今天",
+              () => void submit(dueToday(base, currentDay)),
+              stale || busy || dirty || dayOf(endOf(base)) === currentDay,
+            )}
             <small>截止设为今天，保留独立安排。</small>
           </div>
         )}
@@ -475,11 +470,10 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
           </label>
         )}
         <div className="task-tools">
-          {!base.done && (
-            <button
-              className="secondary"
-              disabled={stale || dirty}
-              onClick={async () => {
+          {!base.done &&
+            secondaryButton(
+              "取消事项",
+              async () => {
                 const reason = await askText({
                   title: "取消事项",
                   message: "确认取消「" + base.title + "」？",
@@ -499,32 +493,31 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
                     action: "cancel",
                     reason,
                   });
-              }}
-            >
-              取消事项
-            </button>
-          )}
-          <button
-            className="secondary"
-            disabled={stale || dirty}
-            onClick={async () => {
+              },
+              stale || dirty,
+            )}
+          {secondaryButton(
+            "移到回收站",
+            async () => {
               if (
-                await confirmDanger("移到回收站", "事项会移到回收站并保留全部关联，可以在回收站恢复。")
+                await confirmDanger(
+                  "移到回收站",
+                  "事项会移到回收站并保留全部关联，可以在回收站恢复。",
+                )
               )
                 void submit({
                   type: "task.transition",
                   task: base,
                   action: "delete",
                 });
-            }}
-          >
-            移到回收站
-          </button>
-          {base.period === "none" && mode === "api" && (
-            <button
-              className="text-button"
-              disabled={stale || dirty}
-              onClick={async () => {
+            },
+            stale || dirty,
+          )}
+          {base.period === "none" &&
+            mode === "api" &&
+            textButton(
+              "恢复原安排日",
+              async () => {
                 try {
                   let cursor = "",
                     event;
@@ -553,11 +546,9 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
                 } catch (e) {
                   setError((e as Error).message);
                 }
-              }}
-            >
-              恢复原安排日
-            </button>
-          )}
+              },
+              stale || dirty,
+            )}
         </div>
         {!wrongScope && (
           <TaskSources

@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../data/session";
@@ -109,9 +110,7 @@ export function WeekRhythm() {
       {failed ? (
         <p className="chart-note">
           暂时无法读取本周统计。
-          <button className="text-button" onClick={() => retry((n) => n + 1)}>
-            重试
-          </button>
+          {textButton("重试", () => retry((n) => n + 1))}
         </p>
       ) : !report ? (
         <div className="rhythm-skeleton" role="status">

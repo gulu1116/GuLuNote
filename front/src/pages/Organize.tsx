@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "../components/buttons";
 import { checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -87,18 +88,12 @@ function Selection({
       </ul>
       <ErrorMessage message={error} />
       <div className="organize-actions">
-        {busy && (
-          <button className="text-button" onClick={stop}>
-            停止后续提交
-          </button>
+        {busy && textButton("停止后续提交", stop)}
+        {primaryButton(
+          busy || "生成整理建议",
+          () => submit(selected),
+          disabled || !!busy || !selected.length || !limit,
         )}
-        <button
-          className="primary"
-          disabled={disabled || !!busy || !selected.length || !limit}
-          onClick={() => submit(selected)}
-        >
-          {busy || "生成整理建议"}
-        </button>
       </div>
     </>
   );

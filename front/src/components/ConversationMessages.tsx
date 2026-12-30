@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { answerSources, answerPresentation } from "../lib/question-materials";
 import { useMemo } from "react";
 import { AnswerSources } from "./AnswerSources";
@@ -106,14 +107,11 @@ export function ConversationMessages({
           {item.answer &&
             retryGlobal &&
             !item.global &&
-            !item.answer.evidence.length && (
-              <button
-                className="text-button"
-                disabled={locked || !ready}
-                onClick={() => retryGlobal(item.question)}
-              >
-                用全局依据重试
-              </button>
+            !item.answer.evidence.length &&
+            textButton(
+              "用全局依据重试",
+              () => retryGlobal(item.question),
+              locked || !ready,
             )}
           {item.error && <ErrorMessage message={item.error} />}
           {item.status === "cancelled" && !item.error && (
@@ -126,12 +124,7 @@ export function ConversationMessages({
             <p role="status">
               {aiPhase(item.phase)}
               {item.id === busy ? ` · 已等待 ${elapsed} 秒` : ""}。
-              <button
-                className="text-button"
-                onClick={() => navigate("/activity")}
-              >
-                查看后台任务
-              </button>
+              {textButton("查看后台任务", () => navigate("/activity"))}
             </p>
           )}
           {item.status === "needs_confirmation" && (
@@ -139,24 +132,19 @@ export function ConversationMessages({
               <p role="status">
                 需要重新确认。请重新选择资料，核对发送预览后再确认发送。
               </p>
-              <button
-                className="secondary"
-                disabled={!ready || locked}
-                onClick={() => reselect(item.question)}
-              >
-                重新选择资料
-              </button>
+              {secondaryButton(
+                "重新选择资料",
+                () => reselect(item.question),
+                !ready || locked,
+              )}
             </>
           )}
-          {["failed", "cancelled"].includes(item.status) && (
-            <button
-              className="secondary"
-              disabled={!ready || locked}
-              onClick={() => void submit(item.question)}
-            >
-              用当前配置重试
-            </button>
-          )}
+          {["failed", "cancelled"].includes(item.status) &&
+            secondaryButton(
+              "用当前配置重试",
+              () => void submit(item.question),
+              !ready || locked,
+            )}
         </article>
       ))}
     </>
@@ -217,16 +205,11 @@ function Reply({
       {answer.mock && <p className="inline-note">模拟结果 · 未调用外部模型</p>}
       <AnswerSources answer={answer} global={global} onSelect={setEvidence} />
       <div className="answer-tools">
-        <button
-          className="text-button"
-          onClick={() =>
-            copyText(display.text).catch(() =>
-              setError("复制失败，请选中文字复制。"),
-            )
-          }
-        >
-          复制回答
-        </button>
+        {textButton("复制回答", () =>
+          copyText(display.text).catch(() =>
+            setError("复制失败，请选中文字复制。"),
+          ),
+        )}
         {!demoMode &&
           requestId &&
           evidence.length > 0 &&

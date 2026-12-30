@@ -1,3 +1,4 @@
+import { menuItem, textButton } from "./buttons";
 import { AnchoredMenu, CardIcon, Icon } from "./Primitives";
 import { ask } from "../lib/confirm";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -158,20 +159,17 @@ export function useTaskAction(inlineCompletion = false) {
       {undo && (
         <div className="action-undo" role="status">
           已更新「{undo.title}」{" "}
-          <button
-            disabled={busy}
-            className="text-button"
-            onClick={() =>
+          {textButton(
+            "撤销",
+            () =>
               void perform({
                 type: "task.transition",
                 task: undo,
                 action: "undo",
                 eventId: undo.eventId,
-              })
-            }
-          >
-            撤销
-          </button>
+              }),
+            busy,
+          )}
         </div>
       )}
     </>
@@ -431,10 +429,9 @@ export function Actions({
             >
               今天截止
             </button>
-            <button
-              role="menuitem"
-              disabled={disabled || !start}
-              onClick={async () => {
+            {menuItem(
+              "开始设为今天",
+              async () => {
                 const invalid = timingError({ ...t, startAt: start }, zone);
                 if (
                   invalid &&
@@ -455,22 +452,16 @@ export function Actions({
                   },
                   archive: t.period === "day" || undefined,
                 });
-              }}
-            >
-              开始设为今天
-            </button>
-            {review === "reschedule" && (
-              <button
-                role="menuitem"
-                disabled={disabled}
-                onClick={() => setSplit(newTask(t.title, date))}
-              >
-                拆出日任务，保留目标
-              </button>
+              },
+              disabled || !start,
             )}
-            <button role="menuitem" onClick={() => open?.(t)}>
-              详情 / 改期
-            </button>
+            {review === "reschedule" &&
+              menuItem(
+                "拆出日任务，保留目标",
+                () => setSplit(newTask(t.title, date)),
+                disabled,
+              )}
+            {menuItem("详情 / 改期", () => open?.(t))}
           </DateMenu>
         )}
       </div>
@@ -525,11 +516,7 @@ export function Actions({
             添加事项
           </button>
         )}
-        {(filters || error) && (
-          <button className="text-button" onClick={reload} disabled={loading}>
-            刷新
-          </button>
-        )}
+        {(filters || error) && textButton("刷新", reload, loading)}
       </div>
       {!compact && filters && (
         <div className="action-toolbar action-filters">
@@ -555,13 +542,7 @@ export function Actions({
               </label>
             ))}
           </div>
-          <button
-            className="text-button"
-            disabled={states === defaults}
-            onClick={() => toggle(defaults)}
-          >
-            恢复默认
-          </button>
+          {textButton("恢复默认", () => toggle(defaults), states === defaults)}
           <label>
             每组{" "}
             <select

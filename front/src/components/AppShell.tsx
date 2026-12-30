@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { useLazyRef } from "../hooks/latest";
 import { Sidebar, useSectionCounts } from "./Sidebar";
 import { ReminderCenter } from "./Reminders";
@@ -466,14 +467,9 @@ export function AppShell() {
                   : disconnected
                     ? "连接已中断，正在重试"
                     : "服务已连接"}
-              <button
-                className="text-button"
-                onClick={() =>
-                  window.dispatchEvent(new Event("gulunote:recovery"))
-                }
-              >
-                同步与草稿
-              </button>
+              {textButton("同步与草稿", () =>
+                window.dispatchEvent(new Event("gulunote:recovery")),
+              )}
               <div className="demo-caption">
                 {mode === "demo"
                   ? "演示数据 · 可编辑与保存"
@@ -551,12 +547,9 @@ export function AppShell() {
           {location.state?.startupFailed && (
             <p role="alert">
               启动目标不可用，已保留原选择。
-              <button
-                className="text-button"
-                onClick={() => navigate("/settings/features")}
-              >
-                重新选择启动页
-              </button>
+              {textButton("重新选择启动页", () =>
+                navigate("/settings/features"),
+              )}
             </p>
           )}
           {storageError && <ErrorMessage message={storageError} />}
@@ -581,9 +574,7 @@ export function AppShell() {
             <div className="content-panel glass">
               <h1>暂时没有读到内容</h1>
               <p>检查本地服务后重新连接，当前页面不会替换为演示数据。</p>
-              <button className="secondary" onClick={() => void reload()}>
-                重试连接
-              </button>
+              {secondaryButton("重试连接", () => void reload())}
             </div>
           )}
           <footer className="footer">

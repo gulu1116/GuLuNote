@@ -1,3 +1,4 @@
+import { textButton } from "../components/buttons";
 import { fixedSelect, checkbox, entryOption } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
@@ -543,18 +544,13 @@ export function Planner() {
                     });
                 }}
               />
-              <button
-                className="text-button"
-                onClick={() =>
-                  setParams({
-                    view,
-                    date: now,
-                    layout: calendar ? "week" : "list",
-                  })
-                }
-              >
-                回到今天
-              </button>
+              {textButton("回到今天", () =>
+                setParams({
+                  view,
+                  date: now,
+                  layout: calendar ? "week" : "list",
+                }),
+              )}
             </div>
           )}
           {quick && (
@@ -696,14 +692,8 @@ export function Planner() {
             <InlineTodos />
           ) : (
             <>
-              {view === "overdue" && (
-                <button
-                  className="text-button"
-                  onClick={() => changeView("missed")}
-                >
-                  查看错过安排
-                </button>
-              )}
+              {view === "overdue" &&
+                textButton("查看错过安排", () => changeView("missed"))}
               <div className="planner-summary">
                 <span>
                   {hasMore && "已加载 "} {todo.length} 项待完成

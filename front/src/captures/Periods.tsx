@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "../components/buttons";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -23,9 +24,7 @@ export function PeriodButton({ day }: { day: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className="secondary" onClick={() => setOpen(true)}>
-        周期笔记
-      </button>
+      {secondaryButton("周期笔记", () => setOpen(true))}
       {open && <Periods initial={day} close={() => setOpen(false)} />}
     </>
   );
@@ -126,10 +125,7 @@ export function Periods({
       </div>
       {error && (
         <p role="alert">
-          {error}{" "}
-          <button className="text-button" onClick={() => refresh((n) => n + 1)}>
-            重新读取
-          </button>
+          {error} {textButton("重新读取", () => refresh((n) => n + 1))}
         </p>
       )}
       {!info && !error && <p role="status">{day ? "读取中…" : "请选择日期"}</p>}
@@ -167,15 +163,12 @@ export function Periods({
             {info.state === "new" && action("blank", "创建空白笔记")}
             {info.state === "intact" && action("refresh", "刷新汇总")}
             {info.state === "missing" && action("insert", "插入汇总")}
-            {info.note_id && (
-              <button
-                disabled={busy}
-                className="text-button"
-                onClick={() => setConfirm(!confirm)}
-              >
-                {confirm ? "取消" : "解除绑定"}
-              </button>
-            )}
+            {info.note_id &&
+              textButton(
+                confirm ? "取消" : "解除绑定",
+                () => setConfirm(!confirm),
+                busy,
+              )}
           </div>
           {confirm && (
             <p>

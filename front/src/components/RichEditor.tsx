@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
 import type { ChainedCommands } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
@@ -47,15 +48,10 @@ function RawBlock({ node, updateAttributes }: NodeViewProps) {
             value={source}
             onChange={(e) => setSource(e.target.value)}
           />
-          <button
-            className="primary"
-            onClick={() => {
-              updateAttributes({ source });
-              setEditing(false);
-            }}
-          >
-            应用修改
-          </button>
+          {primaryButton("应用修改", () => {
+            updateAttributes({ source });
+            setEditing(false);
+          })}
         </Modal>
       )}
     </NodeViewWrapper>

@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { fixedSelect, checkbox, selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -235,11 +236,10 @@ export function AutoRules({
     <section className="automation-settings">
       <header>
         <h3>自动整理规则</h3>
-        {canManage && (
-          <button
-            className="secondary"
-            disabled={busy || !providers.length}
-            onClick={() => {
+        {canManage &&
+          secondaryButton(
+            "新建规则",
+            () => {
               setError("");
               setForm({
                 ...empty,
@@ -249,11 +249,9 @@ export function AutoRules({
                   providers[0]?.id ||
                   "",
               });
-            }}
-          >
-            新建规则
-          </button>
-        )}
+            },
+            busy || !providers.length,
+          )}
       </header>
       {!form && <ErrorMessage message={error} retry={() => void act()} />}
       {message && (
@@ -306,28 +304,21 @@ export function AutoRules({
           )}
           {canManage && (
             <div className="action-row">
-              {(!r.enabled || !r.approved) && (
-                <button
-                  className="secondary"
-                  disabled={busy || !ready(r.provider_id)}
-                  onClick={() => save({ ...fields(r), enabled: true })}
-                >
-                  {r.enabled ? "重新确认" : "启用规则"}
-                </button>
-              )}
-              {r.enabled && (
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => save({ ...fields(r), enabled: false })}
-                >
-                  暂停规则
-                </button>
-              )}
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => {
+              {(!r.enabled || !r.approved) &&
+                secondaryButton(
+                  r.enabled ? "重新确认" : "启用规则",
+                  () => save({ ...fields(r), enabled: true }),
+                  busy || !ready(r.provider_id),
+                )}
+              {r.enabled &&
+                secondaryButton(
+                  "暂停规则",
+                  () => save({ ...fields(r), enabled: false }),
+                  busy,
+                )}
+              {textButton(
+                "编辑规则",
+                () => {
                   setError("");
                   setForm({
                     ...fields(r),
@@ -335,19 +326,10 @@ export function AutoRules({
                     keywords: r.keywords_json.join("，"),
                     tag_names: r.tag_names_json.join("，"),
                   });
-                }}
-              >
-                编辑规则
-              </button>
-              {r.approved && (
-                <button
-                  className="text-button"
-                  disabled={busy}
-                  onClick={() => review(r)}
-                >
-                  预览匹配笔记
-                </button>
+                },
+                busy,
               )}
+              {r.approved && textButton("预览匹配笔记", () => review(r), busy)}
             </div>
           )}
         </article>
@@ -358,12 +340,7 @@ export function AutoRules({
           onClose={() => setPreview(undefined)}
           footer={
             <>
-              <button
-                className="secondary"
-                onClick={() => setPreview(undefined)}
-              >
-                取消
-              </button>
+              {secondaryButton("取消", () => setPreview(undefined))}
               <button
                 className="primary"
                 disabled={busy}
@@ -410,13 +387,7 @@ export function AutoRules({
           onClose={() => setForm(undefined)}
           footer={
             <>
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => setForm(undefined)}
-              >
-                取消
-              </button>
+              {secondaryButton("取消", () => setForm(undefined), busy)}
               <button
                 form="automation-form"
                 type="submit"

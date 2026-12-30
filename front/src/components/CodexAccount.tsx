@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { selectOption } from "./options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState } from "react";
@@ -142,38 +143,21 @@ export function CodexAccount({
                   打开设备授权页
                 </a>
                 <strong>{pending.userCode}</strong>
-                <button
-                  className="text-button"
-                  onClick={() =>
-                    copyText(pending.userCode || "").catch(() =>
-                      setError("请手动复制设备码"),
-                    )
-                  }
-                >
-                  复制设备码
-                </button>
+                {textButton("复制设备码", () =>
+                  copyText(pending.userCode || "").catch(() =>
+                    setError("请手动复制设备码"),
+                  ),
+                )}
               </>
             )}
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() => control("cancel-login")}
-            >
-              取消登录
-            </button>
+            {textButton("取消登录", () => control("cancel-login"), disabled)}
           </div>
         </div>
       ) : authenticated ? (
         <>
           <div className="account-address">
             <span>已登录 · {status?.account?.email || "ChatGPT 账号"}</span>
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() => control("logout")}
-            >
-              退出账号
-            </button>
+            {textButton("退出账号", () => control("logout"), disabled)}
           </div>
           <div className="action-row">
             <label>
@@ -198,13 +182,7 @@ export function CodexAccount({
                 )}
               </select>
             </label>
-            <button
-              className="text-button"
-              disabled={loadingModels || disabled}
-              onClick={retry}
-            >
-              刷新模型
-            </button>
+            {textButton("刷新模型", retry, loadingModels || disabled)}
           </div>
           {provider?.model &&
             models.length > 0 &&
@@ -222,20 +200,8 @@ export function CodexAccount({
           )}
           <p>用 ChatGPT 账号在官方页面授权，无需 API Key。</p>
           <div className="action-row">
-            <button
-              className="primary"
-              disabled={disabled}
-              onClick={() => login("browser")}
-            >
-              登录 Codex
-            </button>
-            <button
-              className="secondary"
-              disabled={disabled}
-              onClick={() => login("device")}
-            >
-              使用设备码
-            </button>
+            {primaryButton("登录 Codex", () => login("browser"), disabled)}
+            {secondaryButton("使用设备码", () => login("device"), disabled)}
           </div>
         </>
       )}

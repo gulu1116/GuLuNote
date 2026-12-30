@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { useEffect, useRef, useState } from "react";
 import { useTaskQuery } from "../hooks/task-query";
 import { useLibrary } from "../data/context";
@@ -71,9 +72,7 @@ export function useTaskWindow(
       {error && (
         <p role="alert">
           {error} {result ? "保留上次结果" : "仅显示本机缓存"}{" "}
-          <button className="text-button" onClick={refresh}>
-            重试
-          </button>
+          {textButton("重试", refresh)}
         </p>
       )}
       {loading && <span role="status">正在更新…</span>}

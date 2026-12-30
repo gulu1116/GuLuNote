@@ -1,3 +1,4 @@
+import { textButton } from "../components/buttons";
 import { selectOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
@@ -924,9 +925,7 @@ export default function Reports() {
       {error ? (
         <div className="error-message" role="alert">
           {error}
-          <button className="text-button" onClick={() => retry((a) => a + 1)}>
-            重试
-          </button>
+          {textButton("重试", () => retry((a) => a + 1))}
         </div>
       ) : !report ? (
         <div className="report-loading" role="status">

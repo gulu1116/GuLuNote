@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState } from "react";
@@ -80,36 +81,30 @@ export function ClassificationPreferences() {
                 </small>
               )}
             </span>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => {
+            {textButton(
+              "修改偏好",
+              () => {
                 setEditing(p);
                 setKeyword(p.keyword);
                 setFolder(p.folder_id);
-              }}
-            >
-              修改偏好
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
+              },
+              busy,
+            )}
+            {secondaryButton(
+              p.enabled ? "暂停" : "启用",
+              () =>
                 void act(() =>
                   write(
                     `${preferencesPath}/${p.id}/state`,
                     { enabled: !p.enabled, expected_revision: p.revision },
                     "PUT",
                   ),
-                )
-              }
-            >
-              {p.enabled ? "暂停" : "启用"}
-            </button>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={async () => {
+                ),
+              busy,
+            )}
+            {textButton(
+              "删除偏好",
+              async () => {
                 if (
                   await confirmDanger(
                     "删除分类偏好",
@@ -121,10 +116,9 @@ export function ClassificationPreferences() {
                     () => write(`${preferencesPath}/${p.id}/delete`),
                     editing?.id === p.id ? reset : undefined,
                   );
-              }}
-            >
-              删除偏好
-            </button>
+              },
+              busy,
+            )}
           </div>
         );
       })}
@@ -146,10 +140,9 @@ export function ClassificationPreferences() {
           请先在工作、学习或生活分区新建一个文件夹。
         </p>
       )}
-      <button
-        className="secondary"
-        disabled={busy || !keyword.trim() || !folder}
-        onClick={() =>
+      {secondaryButton(
+        editing ? "保存偏好修改" : "保存分类偏好",
+        () =>
           void act(
             () =>
               write(
@@ -162,16 +155,10 @@ export function ClassificationPreferences() {
                 editing ? "PUT" : "POST",
               ),
             reset,
-          )
-        }
-      >
-        {editing ? "保存偏好修改" : "保存分类偏好"}
-      </button>
-      {editing && (
-        <button className="text-button" onClick={reset}>
-          取消修改
-        </button>
+          ),
+        busy || !keyword.trim() || !folder,
       )}
+      {editing && textButton("取消修改", reset)}
     </details>
   );
 }
@@ -199,10 +186,9 @@ export function RememberClassification({
       <summary>以后这类笔记优先建议这里</summary>
       <p>只记录这个关键词和当前目录，不自动移动笔记。</p>
       {keywordField(keyword, setKeyword)}
-      <button
-        className="secondary"
-        disabled={busy || !keyword.trim()}
-        onClick={() => {
+      {secondaryButton(
+        "确认记住这个偏好",
+        () => {
           setBusy(true);
           void write(preferencesPath, {
             keyword,
@@ -211,10 +197,9 @@ export function RememberClassification({
             .then(() => setMessage("偏好已保存，可在设置中修改或关闭"))
             .catch((e) => setMessage(e.message))
             .finally(() => setBusy(false));
-        }}
-      >
-        确认记住这个偏好
-      </button>
+        },
+        busy || !keyword.trim(),
+      )}
       <p role="status">{message}</p>
     </details>
   );

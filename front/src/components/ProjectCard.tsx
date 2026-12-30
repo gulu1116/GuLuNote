@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { idSet } from "../lib/group-by";
@@ -53,10 +54,9 @@ export function ProjectCard({
           <>
             <AnswerMarkdown body={job.result_json?.answer || ""} />
             <ErrorMessage message={error} />
-            <button
-              className="primary"
-              disabled={saved === job.id}
-              onClick={() =>
+            {primaryButton(
+              saved === job.id ? "已保存接续卡" : "确认保存接续卡",
+              () =>
                 void writeRecoverable(
                   "/ai/cards",
                   {
@@ -73,11 +73,9 @@ export function ProjectCard({
                     setSaved(job.id);
                     onSaved();
                   })
-                  .catch((e) => setError(e.message))
-              }
-            >
-              {saved === job.id ? "已保存接续卡" : "确认保存接续卡"}
-            </button>
+                  .catch((e) => setError(e.message)),
+              saved === job.id,
+            )}
           </>
         )}
       </WorkflowRunner>

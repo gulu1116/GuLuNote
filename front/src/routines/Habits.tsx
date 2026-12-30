@@ -1,3 +1,4 @@
+import { primaryButton, secondaryButton } from "../components/buttons";
 import { fixedSelect } from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
@@ -685,18 +686,11 @@ export default function Habits() {
         >
           <p>{ask} 还没有日记。要为这一天创建日记并写入打卡记录吗？</p>
           <div className="rt-row">
-            <button
-              className="secondary"
-              onClick={() => {
-                setDeferred(ask);
-                setAsk("");
-              }}
-            >
-              只保存打卡
-            </button>
-            <button className="primary" onClick={() => journal(ask, true)}>
-              创建日记并写入
-            </button>
+            {secondaryButton("只保存打卡", () => {
+              setDeferred(ask);
+              setAsk("");
+            })}
+            {primaryButton("创建日记并写入", () => journal(ask, true))}
           </div>
         </Modal>
       )}

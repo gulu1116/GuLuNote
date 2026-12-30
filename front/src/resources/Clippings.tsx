@@ -1,3 +1,4 @@
+import { textButton } from "../components/buttons";
 import { findById } from "../lib/group-by";
 import { fixedSelect, selectOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
@@ -458,23 +459,16 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
                 (next) => sort(next === "old"),
                 { "aria-label": "排序" },
               )}
-              <button
-                className="text-button"
-                disabled={!unread.length}
-                onClick={() =>
+              {textButton(
+                "随机阅读",
+                () =>
                   navigate(
                     "/resources/clips/" +
                       unread[Math.floor(Math.random() * unread.length)].id,
-                  )
-                }
-              >
-                随机阅读
-              </button>
-              {filters > 0 && (
-                <button className="text-button" onClick={reset}>
-                  重置筛选
-                </button>
+                  ),
+                !unread.length,
               )}
+              {filters > 0 && textButton("重置筛选", reset)}
             </div>
           )}
         </>
@@ -539,18 +533,12 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
       {!rows.length && (
         <Empty
           action={
-            clips.length > 0 && (
-              <button
-                className="text-button"
-                onClick={() => {
-                  reset();
-                  set("全部");
-                  search("");
-                }}
-              >
-                查看全部剪藏
-              </button>
-            )
+            clips.length > 0 &&
+            textButton("查看全部剪藏", () => {
+              reset();
+              set("全部");
+              search("");
+            })
           }
         >
           {clips.length

@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { discard } from "../lib/confirm";
@@ -133,20 +134,17 @@ export function DirectoryTransfer({
           <p>
             导出此目录及所有子目录中的笔记、附件和内部引用，保存为 ZIP 笔记包。
           </p>
-          <button
-            className="primary"
-            disabled={busy || !target || demoMode}
-            onClick={() =>
+          {primaryButton(
+            busy ? "正在生成笔记包…" : "导出目录 ZIP",
+            () =>
               submit(async () => {
                 await savePendingEditors();
                 await exportServer("folder_zip", target);
                 notify("目录笔记包已生成");
                 onClose();
-              })
-            }
-          >
-            {busy ? "正在生成笔记包…" : "导出目录 ZIP"}
-          </button>
+              }),
+            busy || !target || demoMode,
+          )}
           {demoMode && <p>批量目录导出需要连接本机服务。</p>}
         </>
       ) : (
@@ -251,19 +249,13 @@ export function DirectoryTransfer({
                     {counts.skipped}{" "}
                     篇已跳过
                   </p>
-                  {pending ? (
-                    <button
-                      className="primary"
-                      disabled={busy || !target}
-                      onClick={() => void importFiles()}
-                    >
-                      {busy ? "正在导入…" : "确认导入"}
-                    </button>
-                  ) : (
-                    <button className="primary" onClick={onClose}>
-                      完成
-                    </button>
-                  )}
+                  {pending
+                    ? primaryButton(
+                        busy ? "正在导入…" : "确认导入",
+                        () => void importFiles(),
+                        busy || !target,
+                      )
+                    : primaryButton("完成", onClose)}
                 </>
               )}
             </>

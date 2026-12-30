@@ -1,3 +1,9 @@
+import {
+  menuItem,
+  primaryButton,
+  secondaryButton,
+  textButton,
+} from "../components/buttons";
 import { checkbox } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { useRef, useState } from "react";
@@ -29,13 +35,7 @@ function ProjectExport({ id }: { id: string }) {
     [error, fail] = useState("");
   return (
     <>
-      <button
-        className="text-button"
-        disabled={busy}
-        onClick={() => setOpen(true)}
-      >
-        {busy ? "导出中…" : "导出项目"}
-      </button>
+      {textButton(busy ? "导出中…" : "导出项目", () => setOpen(true), busy)}
       {open && (
         <Modal title="导出项目" onClose={() => setOpen(false)}>
           <p>
@@ -47,10 +47,9 @@ function ProjectExport({ id }: { id: string }) {
           </label>
           {error && <p role="alert">{error}</p>}
           <div className="action-row">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={async () => {
+            {primaryButton(
+              busy ? "正在打包…" : "下载 ZIP",
+              async () => {
                 lock(true);
                 fail("");
                 try {
@@ -61,10 +60,9 @@ function ProjectExport({ id }: { id: string }) {
                 } finally {
                   lock(false);
                 }
-              }}
-            >
-              {busy ? "正在打包…" : "下载 ZIP"}
-            </button>
+              },
+              busy,
+            )}
           </div>
         </Modal>
       )}
@@ -265,11 +263,7 @@ export function Detail({
         </Link>
         <span className="pj-grow" />
         <span className="pj-state">{states[p.status]}</span>
-        {can && (
-          <button className="secondary" onClick={edit}>
-            编辑
-          </button>
-        )}
+        {can && secondaryButton("编辑", edit)}
         {b.enabled && (
           <button
             className="icon-btn"
@@ -288,38 +282,21 @@ export function Detail({
             onClose={() => setMenu(undefined)}
           >
             {area ? (
-              <button
-                role="menuitem"
-                onClick={() => status(open(p) ? "Archived" : "Doing")}
-              >
-                {open(p) ? "归档" : "恢复"}
-              </button>
+              menuItem(open(p) ? "归档" : "恢复", () =>
+                status(open(p) ? "Archived" : "Doing"),
+              )
             ) : (
               <>
-                {can && (
-                  <button
-                    role="menuitem"
-                    onClick={() =>
-                      status(p.status === "Paused" ? "Doing" : "Paused")
-                    }
-                  >
-                    {p.status === "Paused" ? "继续" : "暂停"}
-                  </button>
+                {can &&
+                  menuItem(p.status === "Paused" ? "继续" : "暂停", () =>
+                    status(p.status === "Paused" ? "Doing" : "Paused"),
+                  )}
+                {menuItem(can ? "结项" : "重开项目", () =>
+                  can ? ask(true) : status("Doing"),
                 )}
-                <button
-                  role="menuitem"
-                  onClick={() => (can ? ask(true) : status("Doing"))}
-                >
-                  {can ? "结项" : "重开项目"}
-                </button>
-                {can && capabilities()?.reminders_enabled && (
-                  <button
-                    role="menuitem"
-                    onClick={() => go("/planner?remindProject=" + id)}
-                  >
-                    提醒
-                  </button>
-                )}
+                {can &&
+                  capabilities()?.reminders_enabled &&
+                  menuItem("提醒", () => go("/planner?remindProject=" + id))}
               </>
             )}
           </AnchoredMenu>
@@ -381,37 +358,27 @@ export function Detail({
           <Link to={href("task", origin.task_id)}>查看升级前任务</Link>
           {can && (
             <>
-              <button
-                className="text-button"
-                onClick={async () => {
-                  if (
-                    await confirmDanger(
-                      "撤销升级",
-                      "恢复原任务并移除这个项目。项目有后续修改时会阻止撤销。",
-                    )
+              {textButton("撤销升级", async () => {
+                if (
+                  await confirmDanger(
+                    "撤销升级",
+                    "恢复原任务并移除这个项目。项目有后续修改时会阻止撤销。",
                   )
-                    run({ action: "undo", id }, () =>
-                      go(href("task", origin.task_id)),
-                    );
-                }}
-              >
-                撤销升级
-              </button>
-              <button
-                className="text-button"
-                onClick={async () => {
-                  if (
-                    await askConfirm({
-                      title: "恢复原任务",
-                      message: "恢复原任务，同时保留本项目及之后的工作。",
-                      confirm: "恢复原任务",
-                    })
-                  )
-                    run({ action: "undo", id, keep: true });
-                }}
-              >
-                恢复原任务并保留项目
-              </button>
+                )
+                  run({ action: "undo", id }, () =>
+                    go(href("task", origin.task_id)),
+                  );
+              })}
+              {textButton("恢复原任务并保留项目", async () => {
+                if (
+                  await askConfirm({
+                    title: "恢复原任务",
+                    message: "恢复原任务，同时保留本项目及之后的工作。",
+                    confirm: "恢复原任务",
+                  })
+                )
+                  run({ action: "undo", id, keep: true });
+              })}
             </>
           )}
         </div>
@@ -428,31 +395,22 @@ export function Detail({
           ) : (
             <>
               <h3>已无未结事项，确认完成项目？</h3>
-              <button className="primary" onClick={() => status("Done")}>
-                确认完成
-              </button>
+              {primaryButton("确认完成", () => status("Done"))}
             </>
           )}
-          <button className="text-button" onClick={() => ask(false)}>
-            返回
-          </button>{" "}
-          <button
-            className="text-button"
-            onClick={async () => {
-              if (
-                await askConfirm({
-                  title: "取消项目",
-                  message: "项目会标记为已取消，全部任务、资料与成果都会保留。",
-                  confirm: "取消项目",
-                  cancel: "返回",
-                  danger: true,
-                })
-              )
-                status("Cancelled");
-            }}
-          >
-            取消项目
-          </button>
+          {textButton("返回", () => ask(false))}{" "}
+          {textButton("取消项目", async () => {
+            if (
+              await askConfirm({
+                title: "取消项目",
+                message: "项目会标记为已取消，全部任务、资料与成果都会保留。",
+                confirm: "取消项目",
+                cancel: "返回",
+                danger: true,
+              })
+            )
+              status("Cancelled");
+          })}
         </section>
       )}
       <nav className="pj-tabs" aria-label="关联内容">
@@ -481,11 +439,7 @@ export function Detail({
       </nav>
       {can && (
         <div key={tab}>
-          {tab === "project" && (
-            <button className="primary" onClick={create}>
-              新建项目
-            </button>
-          )}
+          {tab === "project" && primaryButton("新建项目", create)}
           {["task", "note", "milestone"].includes(tab) && (
             <form
               className="pj-row pj-add"
@@ -564,10 +518,9 @@ export function Detail({
                     </option>
                   ))}
                 </select>
-                <button
-                  disabled={!target}
-                  className="secondary"
-                  onClick={async () => {
+                {secondaryButton(
+                  "关联",
+                  async () => {
                     const prev =
                       tab === "task" &&
                       !area &&
@@ -594,24 +547,20 @@ export function Detail({
                     run({ ...link, target_id: target, transfer: !!prev }, () =>
                       pick(""),
                     );
-                  }}
-                >
-                  关联
-                </button>
-                {!area && kind === "task" && (
-                  <button
-                    className="text-button"
-                    disabled={!target}
-                    onClick={() =>
+                  },
+                  !target,
+                )}
+                {!area &&
+                  kind === "task" &&
+                  textButton(
+                    "仅引用",
+                    () =>
                       run(
                         { ...link, target_id: target, role: "reference" },
                         () => pick(""),
-                      )
-                    }
-                  >
-                    仅引用
-                  </button>
-                )}
+                      ),
+                    !target,
+                  )}
               </div>
             </details>
           )}
@@ -671,16 +620,11 @@ export function Detail({
                   hit.reasons[0] !== "直接关联") && (
                   <small>{hit.reasons.join(" · ")}</small>
                 )}
-                {can && hit.direct && (
-                  <button
-                    className="text-button"
-                    onClick={() =>
-                      run({ ...link, target_id: x.id, remove: true })
-                    }
-                  >
-                    解除
-                  </button>
-                )}
+                {can &&
+                  hit.direct &&
+                  textButton("解除", () =>
+                    run({ ...link, target_id: x.id, remove: true }),
+                  )}
               </div>
             );
           })}

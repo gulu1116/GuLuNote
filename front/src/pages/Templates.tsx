@@ -1,3 +1,4 @@
+import { secondaryButton, textButton } from "../components/buttons";
 import { fixedSelect, titleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
@@ -266,19 +267,17 @@ export default function Templates() {
               新建模板
             </button>
           ) : (
-            <button
-              disabled={busy}
-              className="secondary"
-              onClick={() => {
+            secondaryButton(
+              "返回模板库",
+              () => {
                 select(undefined);
                 fail("");
                 load()
                   .then(set)
                   .catch(() => fail("刷新失败"));
-              }}
-            >
-              返回模板库
-            </button>
+              },
+              busy,
+            )
           ))
         }
       />
@@ -330,12 +329,9 @@ export default function Templates() {
                         .slice(0, 120)}
                 </p>
                 <div>
-                  <button
-                    className="text-button"
-                    onClick={() => open(item, true, board)}
-                  >
-                    {item.id ? "编辑" : "复制编辑"}
-                  </button>
+                  {textButton(item.id ? "编辑" : "复制编辑", () =>
+                    open(item, true, board),
+                  )}
                   <button
                     className="secondary"
                     onClick={() => open(item, false, board)}

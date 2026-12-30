@@ -1,3 +1,4 @@
+import { secondaryButton } from "../components/buttons";
 import { checkbox } from "../components/options";
 import {
   listCollections,
@@ -220,12 +221,7 @@ export function Knowledge() {
                           : "可以从笔记助手生成学习卡。"}
                       </p>
                       {due ? (
-                        <button
-                          className="secondary"
-                          onClick={() => setDue(false)}
-                        >
-                          查看全部学习卡
-                        </button>
+                        secondaryButton("查看全部学习卡", () => setDue(false))
                       ) : (
                         <Link to="/library">选择笔记</Link>
                       )}
@@ -247,15 +243,8 @@ export function Knowledge() {
                   onRegenerate={(c) => void regenerate(c)}
                 />
               ))}
-              {next !== null && (
-                <button
-                  className="secondary"
-                  disabled={offline}
-                  onClick={() => void load(next)}
-                >
-                  加载更多卡片
-                </button>
-              )}
+              {next !== null &&
+                secondaryButton("加载更多卡片", () => void load(next), offline)}
             </>
           )}
         </>

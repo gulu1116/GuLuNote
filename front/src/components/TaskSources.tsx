@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { findNote } from "../lib/domain";
 import { fixedSelect, entryOption } from "./options";
 import { idSet } from "../lib/group-by";
@@ -67,10 +68,9 @@ export function MoreTasks() {
     <p className="inline-note">
       当前仅显示已加载事项（{data!.tasks.length} /{" "}
       {refresh ? "…" : (data!.taskTotal ?? "…")}）
-      <button
-        className="text-button"
-        disabled={busy}
-        onClick={async () => {
+      {textButton(
+        refresh ? "列表已变化或连接中断，刷新" : "加载更多事项",
+        async () => {
           setBusy(true);
           try {
             if (refresh) await reload();
@@ -81,10 +81,9 @@ export function MoreTasks() {
           } finally {
             setBusy(false);
           }
-        }}
-      >
-        {refresh ? "列表已变化或连接中断，刷新" : "加载更多事项"}
-      </button>
+        },
+        busy,
+      )}
     </p>
   );
 }

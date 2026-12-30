@@ -1,3 +1,4 @@
+import { primaryButton } from "./buttons";
 import { checkbox, toggleOption, entryOption, selectOption } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
@@ -188,13 +189,11 @@ export function NoteBatch({
           )}
         </>
       )}
-      <button
-        className="primary"
-        disabled={busy || (!!preview && !ids.length)}
-        onClick={processBatch}
-      >
-        {preview ? "确认选中 " + ids.length + " 篇" : "预览影响"}
-      </button>
+      {primaryButton(
+        preview ? "确认选中 " + ids.length + " 篇" : "预览影响",
+        processBatch,
+        busy || (!!preview && !ids.length),
+      )}
     </Modal>
   );
 }

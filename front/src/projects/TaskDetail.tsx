@@ -1,3 +1,4 @@
+import { primaryButton, textButton } from "../components/buttons";
 import { fixedSelect, titleOption } from "../components/options";
 import { discard } from "../lib/confirm";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -90,20 +91,15 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                           : "进行中"
                         : "需重新确认"}
                     </small>
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        run({
-                          action: "relation",
-                          id: t.id,
-                          target_id: x.id,
-                          relation: kind,
-                          remove: true,
-                        })
-                      }
-                    >
-                      解除
-                    </button>
+                    {textButton("解除", () =>
+                      run({
+                        action: "relation",
+                        id: t.id,
+                        target_id: x.id,
+                        relation: kind,
+                        remove: true,
+                      }),
+                    )}
                   </div>
                 ))}
                 <form
@@ -165,12 +161,9 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                 onChange={(e) => explain(e.target.value)}
               />
             )}
-            <button
-              className="primary"
-              onClick={() => run({ action: "complete", id: t.id, reason })}
-            >
-              {t.status === "Done" ? "重开任务" : "完成任务"}
-            </button>
+            {primaryButton(t.status === "Done" ? "重开任务" : "完成任务", () =>
+              run({ action: "complete", id: t.id, reason }),
+            )}
           </div>
           {b.enabled && t.status !== "Done" && (
             <details>
@@ -190,25 +183,20 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                     )}
                   </label>
                 ))}
-              <button
-                className="primary"
-                onClick={() =>
-                  run(
-                    {
-                      action: "upgrade",
-                      id: t.id,
-                      child_actions: Object.fromEntries(
-                        children
-                          .filter((x) => x.status !== "Done")
-                          .map((x) => [x.id, choices[x.id] || "move"]),
-                      ),
-                    },
-                    (r) => go(href("project", r.id)),
-                  )
-                }
-              >
-                确认改为项目
-              </button>
+              {primaryButton("确认改为项目", () =>
+                run(
+                  {
+                    action: "upgrade",
+                    id: t.id,
+                    child_actions: Object.fromEntries(
+                      children
+                        .filter((x) => x.status !== "Done")
+                        .map((x) => [x.id, choices[x.id] || "move"]),
+                    ),
+                  },
+                  (r) => go(href("project", r.id)),
+                ),
+              )}
             </details>
           )}
         </>

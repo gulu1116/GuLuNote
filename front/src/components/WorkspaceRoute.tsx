@@ -1,3 +1,4 @@
+import { secondaryButton } from "./buttons";
 import { folderRoute } from "../lib/routes";
 import { listCollections, requireCollection } from "../data/collections";
 import { observeResult } from "../lib/observe";
@@ -44,14 +45,11 @@ export function ConflictNotice() {
       () => {},
     );
   }, [mode, data]);
-  return blocked ? (
-    <button
-      className="secondary"
-      onClick={() => window.dispatchEvent(new Event("gulunote:recovery"))}
-    >
-      有待处理的编辑冲突 · 打开草稿
-    </button>
-  ) : null;
+  return blocked
+    ? secondaryButton("有待处理的编辑冲突 · 打开草稿", () =>
+        window.dispatchEvent(new Event("gulunote:recovery")),
+      )
+    : null;
 }
 
 export function ArchiveRedirect() {
@@ -278,9 +276,7 @@ export function Target({ children }: { children: ReactNode }) {
         )}
         <div className="action-row">
           {id && window.history.state?.idx > 0 ? (
-            <button className="secondary" onClick={() => navigate(-1)}>
-              返回上一页
-            </button>
+            secondaryButton("返回上一页", () => navigate(-1))
           ) : (
             <Link to="/home">返回工作台</Link>
           )}

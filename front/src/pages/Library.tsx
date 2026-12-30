@@ -1,3 +1,4 @@
+import { menuItem, textButton } from "../components/buttons";
 import { fixedSelect } from "../components/options";
 import { folderRoute } from "../lib/routes";
 import { ask, askText } from "../lib/confirm";
@@ -385,16 +386,12 @@ export function Library() {
                   anchor={folderMenu}
                   onClose={() => setFolderMenu(null)}
                 >
-                  <button role="menuitem" onClick={() => setTransfer("import")}>
-                    导入笔记
-                  </button>
-                  <button role="menuitem" onClick={() => setTransfer("export")}>
-                    导出目录
-                  </button>
-                  {section !== "inbox" && (
-                    <button
-                      role="menuitem"
-                      onClick={() =>
+                  {menuItem("导入笔记", () => setTransfer("import"))}
+                  {menuItem("导出目录", () => setTransfer("export"))}
+                  {section !== "inbox" &&
+                    menuItem(
+                      "接续这个目录",
+                      () =>
                         void api("/sections")
                           .then((r) => {
                             const root = r.items.find(
@@ -404,16 +401,15 @@ export function Library() {
                               "/knowledge?project=" + (current?.id || root),
                             );
                           })
-                          .catch((e) => notify(e.message))
-                      }
-                    >
-                      接续这个目录
-                    </button>
-                  )}
-                  <button
-                    role="menuitem"
-                    disabled={cacheBusy}
-                    onClick={() => {
+                          .catch((e) => notify(e.message)),
+                    )}
+                  {menuItem(
+                    cacheBusy
+                      ? "正在缓存正文…"
+                      : pinnedOffline
+                        ? "取消离线固定"
+                        : "固定离线缓存",
+                    () => {
                       setCacheBusy(true);
                       void (
                         pinnedOffline
@@ -433,14 +429,9 @@ export function Library() {
                       )
                         .catch((e) => notify(e.message))
                         .finally(() => setCacheBusy(false));
-                    }}
-                  >
-                    {cacheBusy
-                      ? "正在缓存正文…"
-                      : pinnedOffline
-                        ? "取消离线固定"
-                        : "固定离线缓存"}
-                  </button>
+                    },
+                    cacheBusy,
+                  )}
                 </AnchoredMenu>
               )}
             </div>
@@ -508,11 +499,7 @@ export function Library() {
             {selecting ? (
               <>
                 <span role="status">已选 {selected.length} 篇</span>
-                {more && (
-                  <button className="text-button" onClick={selectPage}>
-                    选择当前页
-                  </button>
-                )}
+                {more && textButton("选择当前页", selectPage)}
                 <button
                   className="text-button"
                   disabled={matching}
@@ -521,16 +508,14 @@ export function Library() {
                 >
                   {matching ? "选择中…" : more ? "选择全部匹配" : "全选"}
                 </button>
-                <button
-                  className="text-button"
-                  disabled={!selected.length && !matching}
-                  onClick={() => {
+                {textButton(
+                  "取消选择",
+                  () => {
                     replaceSelection();
                     multiButton.current?.focus();
-                  }}
-                >
-                  取消选择
-                </button>
+                  },
+                  !selected.length && !matching,
+                )}
                 <div className="note-batch-actions">
                   {!archivedOnly && (
                     <button
@@ -704,23 +689,12 @@ export function Library() {
               }
             />
           </div>
-          {!!d.listingGeneration && page.cursor && (
-            <button
-              disabled={reading}
-              className="text-button"
-              onClick={() => void readPage(true)}
-            >
-              加载更多
-            </button>
-          )}
-          {!page.cursor && rows.length > limit && (
-            <button
-              className="text-button"
-              onClick={() => setLimit(limit + 30)}
-            >
-              加载更多
-            </button>
-          )}
+          {!!d.listingGeneration &&
+            page.cursor &&
+            textButton("加载更多", () => void readPage(true), reading)}
+          {!page.cursor &&
+            rows.length > limit &&
+            textButton("加载更多", () => setLimit(limit + 30))}
         </div>
       </div>
     </section>

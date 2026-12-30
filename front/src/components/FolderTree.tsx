@@ -1,3 +1,4 @@
+import { menuItem, primaryButton, textButton } from "./buttons";
 import { folderRoute, sectionRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { workspace, remember } from "../data/workspace";
@@ -476,46 +477,26 @@ export function FolderTree({
                 label={`${f.name}操作`}
                 onClose={() => setMenu(null)}
               >
-                <button role="menuitem" onClick={() => void createNote(f.id)}>
-                  新建笔记
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setTransfer({ id: f.id, mode: "import" });
-                    setMenu(null);
-                  }}
-                >
-                  导入笔记到此目录
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setTransfer({ id: f.id, mode: "export" });
-                    setMenu(null);
-                  }}
-                >
-                  导出此目录及子目录
-                </button>
-                <button role="menuitem" onClick={() => begin(f.id)}>
-                  新建子文件夹
-                </button>
-                <button role="menuitem" onClick={() => renameFolder(f)}>
-                  重命名
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMoving(f);
-                    setTarget({ s: f.section, f: f.parentId });
-                    setMenu(null);
-                  }}
-                >
-                  移动到…
-                </button>
-                <button role="menuitem" onClick={() => hide(f.id)}>
-                  {hidden.has(f.id) ? "恢复在目录树显示" : "在目录树中隐藏"}
-                </button>
+                {menuItem("新建笔记", () => void createNote(f.id))}
+                {menuItem("导入笔记到此目录", () => {
+                  setTransfer({ id: f.id, mode: "import" });
+                  setMenu(null);
+                })}
+                {menuItem("导出此目录及子目录", () => {
+                  setTransfer({ id: f.id, mode: "export" });
+                  setMenu(null);
+                })}
+                {menuItem("新建子文件夹", () => begin(f.id))}
+                {menuItem("重命名", () => renameFolder(f))}
+                {menuItem("移动到…", () => {
+                  setMoving(f);
+                  setTarget({ s: f.section, f: f.parentId });
+                  setMenu(null);
+                })}
+                {menuItem(
+                  hidden.has(f.id) ? "恢复在目录树显示" : "在目录树中隐藏",
+                  () => hide(f.id),
+                )}
                 <button
                   className="text-button danger"
                   role="menuitem"
@@ -607,11 +588,7 @@ export function FolderTree({
           >
             {peek ? "收起隐藏项" : "显示隐藏项"} · {hidden.size}
           </button>
-          {peek && (
-            <button className="text-button" onClick={() => hide()}>
-              全部恢复
-            </button>
-          )}
+          {peek && textButton("全部恢复", () => hide())}
         </div>
       )}
       <input
@@ -674,28 +651,27 @@ export function FolderTree({
           title="移动文件夹"
           confirmDiscard
           onClose={() => setMoving(null)}
-          footer={
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() =>
-                submit(
-                  () =>
-                    run({
-                      type: "folder.save",
-                      folder: { ...moving, section: target.s, parentId: target.f },
-                    }),
-                  () => {
-                    setMoving(null);
-                    navigate(folderRoute(target.s, moving.id));
-                  },
-                  "ignore",
-                )
-              }
-            >
-              移动到此处
-            </button>
-          }
+          footer={primaryButton(
+            "移动到此处",
+            () =>
+              submit(
+                () =>
+                  run({
+                    type: "folder.save",
+                    folder: {
+                      ...moving,
+                      section: target.s,
+                      parentId: target.f,
+                    },
+                  }),
+                () => {
+                  setMoving(null);
+                  navigate(folderRoute(target.s, moving.id));
+                },
+                "ignore",
+              ),
+            busy,
+          )}
         >
           <p>{moving.name}</p>
           <ErrorMessage message={error} />

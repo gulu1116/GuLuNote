@@ -1,3 +1,4 @@
+import { textButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { memo, useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -55,20 +56,15 @@ const Address = memo(function Address({
         <a className="lan-url" href={url}>
           {url}
         </a>
-        <button
-          className="text-button"
-          onClick={async () => {
-            setError("");
-            try {
-              await copyText(url);
-              setCopied(true);
-            } catch (e) {
-              setError((e as Error).message);
-            }
-          }}
-        >
-          {copied ? "已复制" : "复制地址"}
-        </button>
+        {textButton(copied ? "已复制" : "复制地址", async () => {
+          setError("");
+          try {
+            await copyText(url);
+            setCopied(true);
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        })}
         <ErrorMessage message={error} />
       </div>
     </article>
