@@ -1,6 +1,6 @@
 """Source access and revision checks shared by answers, tools and confirmed actions."""
 
-from sqlalchemy import select
+from sqlalchemy import false, select
 from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import id_key
@@ -66,13 +66,24 @@ def member_headers(tx, query, *extra):
     return {n["id"]: n for n in tx.conn.execute(summary).mappings()}
 
 
-def global_notes(tx, query, members):
+def mark_links(query, key, links):
+    """Match the union once. Multiple edges must never duplicate or reweight a source."""
+    if not links:
+        return query.add_columns(false().label("linked"))
+    first, *others = links
+    hits = (first.union(*others) if others else first.distinct()).subquery()
+    target = hits.c.target_id
+    return query.outerjoin(hits, target == key).add_columns(target.is_not(None).label("linked"))
+
+
+def global_notes(tx, query, members, links):
     """Only retain the fields that bind every member after ranking, including excluded notes."""
     c, b = notes.c, period_bindings.c
     query = query.with_only_columns(
         *MEMBER_COLUMNS, c.title, c.created_at, c.updated_at, c.markdown,
         b.kind.label("period"), b.day_key.label("period_start"),
     ).outerjoin(period_bindings, (b.note_id == c.id) & (b.library_id == tx.lid))
+    query = mark_links(query, c.id, links)
     with tx.conn.execute(query.execution_options(yield_per=32)) as rows:
         for n in rows.mappings():
             members[n["id"]] = dict(

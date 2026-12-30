@@ -105,6 +105,57 @@ def test_named_project_area_and_recent_activity(client, db):
         assert all(e["state"] == "active" for e in answer["evidence"])
 
 
+def test_linked_evidence_counts_each_target_once_and_keeps_all_visible_owners(client, db, sql_calls):
+    from app.core.types import uid
+    from app.modules.projects.schema import project_links
+    from app.modules.tasks.schema import task_links
+
+    cmd = dict(setup(client), question="银河站项目")
+    parent = send(client, "create", title="银河站")["id"]
+    child = send(client, "create", parent_id=parent, title="中继")["id"]
+    tid = send(client, "link", id=child, title="确认")["target_id"]
+    nid = send(client, "link", id=parent, kind="note", title="进展")["target_id"]
+    other = post(client, "/notes", title="无关", markdown="其他").json()["data"]
+    edge = dict(owner_type="project", role="reference", library_id=other["library_id"])
+    with db.engine.begin() as conn:
+        conn.execute(project_links.insert(), [
+            dict(edge, owner_id=child, kind="note", target_id=nid),
+            dict(edge, owner_id=parent, kind="task", target_id=tid),
+            dict(edge, owner_id=child, kind="note", target_id=other["id"], library_id=uid()),
+        ])
+        conn.execute(task_links.insert(), [
+            dict(task_id=tid, note_id=nid, is_broken=False),
+            dict(task_id=tid, note_id=other["id"], is_broken=True),
+        ])
+    _, result = review(client, scope=GLOBAL, **cmd)
+    rows = result["sources"]
+    assert [e["note_id"] for e in rows if e["source_kind"] == "note"] == [nid]
+    assert result["context"]["notes_available"] == result["context"]["tasks_available"] == 1
+    assert result["context"]["projects_available"] == 2
+    for kind in ("note", "task"):
+        [member] = [e for e in rows if e["source_kind"] == kind]
+        assert member["metadata_json"]["owner_ids"] == sorted([parent, child])
+
+    sql_calls.clear()
+    cmd["question"] = "总结任务"
+    _, tasks = review(client, scope=GLOBAL, **cmd)
+    assert [e["source_id"] for e in tasks["sources"]] == [tid]
+    assert tasks["sources"][0]["metadata_json"]["owner_ids"] == []
+    assert not any("project_links" in q for q in sql_calls)
+
+    from settings_commands import batch, preview
+
+    settings = batch(client, preview(client, {"projects_enabled": False}))
+    client.headers["X-Feature-Version"] = settings["feature_state"]["version"]
+    cmd["question"] = "银河站项目全局状态"
+    sql_calls.clear()
+    _, hidden = review(client, scope=GLOBAL, **cmd)
+    assert hidden["context"]["projects_read"] == 0
+    assert {e["source_kind"] for e in hidden["sources"]} == {"note", "task"}
+    assert all(not e["metadata_json"].get("owner_ids") for e in hidden["sources"])
+    assert not any("project_links" in q for q in sql_calls)
+
+
 def test_changed_inventory_requires_new_confirmation(client):
     cmd = setup(client)
     cmd["question"] = "分析最近计划"

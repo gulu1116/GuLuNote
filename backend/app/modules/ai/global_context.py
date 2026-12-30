@@ -39,6 +39,16 @@ def task_in_period(task, period, zone, summary, interval=None):
     return (interval or dates.Window(start, end, zone, view)).matches(task, times)
 
 
+def _mentioned(name, question, project_intent, today):
+    # A project called “计划” or “本周” must not narrow a general calendar question.
+    return name in question and (
+        project_intent or (
+            len(name) >= 2 and not window(name, today)
+            and name not in {"待办", "计划", "任务", "最近", "工作", "状态"}
+        )
+    )
+
+
 def collect(tx, cmd, note_query, terms):
     settings = features.local(tx.conn, tx.library, "timezone", "projects_enabled")
     clock = dates.Clock(settings["timezone"])
@@ -68,38 +78,32 @@ def collect(tx, cmd, note_query, terms):
     task_summary = bool(summary and re.search(r"任务|待办|事项|tasks?", question))
     tasks_only = task_summary and not re.search(r"笔记|日记|速记|项目|领域|关联|全局", question)
     extras = global_extras.evidence(tx, cmd.question, today, limit=EXTRA_LIMIT)
-    titles, children, links = {}, {}, []
-    if settings["projects_enabled"]:
-        headers = materials.project_query(tx.lid).with_only_columns(
-            projects.c.id, projects.c.title, projects.c.parent_id)
-        for id, title, parent in tx.conn.execute(headers):
-            titles[id] = retrieval.norm(title)
-            if parent:
-                children.setdefault(parent, []).append(id)
-        links = tx.conn.execute(select(
-            project_links.c.owner_id, project_links.c.kind, project_links.c.target_id
-        ).where(project_links.c.library_id == tx.lid)).all()
+    projects_enabled = settings["projects_enabled"]
+    link = project_links.c
+    current = link.library_id == tx.lid
     area_ids = {
         e["source_id"]
         for e in extras
         if e["source_kind"] == "area" and retrieval.norm(e["title"]) in question
     }
-    # A project called “计划” or “本周” must not narrow a general calendar question.
-    named = {
-        id for id, name in titles.items()
-        if name in question
-        and (
-            project_intent
-            or (
-                len(name) >= 2
-                and not window(name, today)
-                and name not in {"待办", "计划", "任务", "最近", "工作", "状态"}
-            )
-        )
-    }
-    named.update(
-        link.target_id for link in links if link.owner_id in area_ids and link.kind == "project"
-    )
+    named, names, children = set(), set(), {}
+    has_projects = False
+    if projects_enabled and area_ids:
+        named.update(tx.conn.scalars(select(link.target_id).where(
+            current, link.kind == "project", link.owner_id.in_(area_ids)
+        )))
+    if projects_enabled:
+        headers = materials.project_query(tx.lid).with_only_columns(
+            projects.c.id, projects.c.title, projects.c.parent_id)
+        with tx.conn.execute(headers.execution_options(yield_per=256)) as rows:
+            for id, title, parent in rows:
+                has_projects = True
+                if parent:
+                    children.setdefault(parent, []).append(id)
+                name = retrieval.norm(title)
+                if _mentioned(name, question, project_intent, today) or id in named:
+                    named.add(id)
+                    names.add(name)
     # Include nested projects, not just the root's direct members.
     family, pending_projects = set(), list(named)
     while pending_projects:
@@ -108,8 +112,12 @@ def collect(tx, cmd, note_query, terms):
             family.add(parent)
             pending_projects.extend(children.get(parent, ()))
     owners = family | area_ids
-    related = {link.target_id for link in links if link.owner_id in owners}
-    names = {titles[id] for id in named if id in titles}
+
+    def targets(parents):
+        if not projects_enabled or not parents:
+            return []
+        return [select(link.target_id).where(current, link.owner_id.in_(parents))]
+
     stats = dict(total=0, completed=0, cancelled=0, pending=0)
 
     def ranked_tasks():
@@ -118,13 +126,14 @@ def collect(tx, cmd, note_query, terms):
             c.id, c.title, c.description, c.revision, c.priority, c.status, c.created_at, c.updated_at,
             c.cancelled_at, c.completed_at, c.start_date, c.start_utc, c.end_utc, c.due_date,
             c.plan_kind, c.plan_start)
+        query = sources.mark_links(query, c.id, targets(owners))
         if pending:
             query = query.where(c.completed_at.is_(None), c.cancelled_at.is_(None))
         with tx.conn.execute(query.execution_options(yield_per=64)) as result:
             for t in result.mappings():
                 if period and not task_in_period(t, period, zone, task_summary, interval):
                     continue
-                linked = t["id"] in related
+                linked = t["linked"]
                 if owners and not linked:
                     text = retrieval.norm(t["title"] + t["description"])
                     if not any(name in text for name in names):
@@ -141,21 +150,26 @@ def collect(tx, cmd, note_query, terms):
     if task_summary:
         context["task_summary"] = stats
     task_ids = {t["id"] for t in selected_tasks}
-    linked_projects = family | {
-        link.owner_id for link in links if link.kind == "task" and link.target_id in task_ids
-    }
     project_count = 0
 
     def ranked_projects():
         nonlocal project_count
-        if tasks_only or not titles:
+        if tasks_only or not has_projects:
             return
         query = materials.project_query(tx.lid)
+        pid = projects.c.id
+        matches = []
+        if task_ids:
+            matches.append(select(link.owner_id.label("target_id")).where(
+                current, link.kind == "task", link.target_id.in_(task_ids)
+            ))
+        query = sources.mark_links(query, pid, matches)
         if owners:
-            query = query.where(projects.c.id.in_(linked_projects))
+            # A named scope includes the whole family and any project sharing a chosen task.
+            query = query.where(pid.in_(family) | query.selected_columns.linked)
         with tx.conn.execute(query.execution_options(yield_per=16)) as result:
             for p in result.mappings():
-                linked = p["id"] in linked_projects
+                linked = bool(owners) or p["linked"]
                 score = retrieval.rank(p, terms, p["description"] + p["next_step"])
                 if linked or project_intent or summary or score:
                     project_count += 1
@@ -164,14 +178,51 @@ def collect(tx, cmd, note_query, terms):
     # Keep the ID order of an explicit project selection, independent of ranking.
     selected_projects = sorted((row[-1] for row in nsmallest(PROJECT_LIMIT, ranked_projects())),
                                key=lambda p: p["id"])
-    chosen = {p["id"] for p in selected_projects} | {e["source_id"] for e in extras}
+    project_ids = {p["id"] for p in selected_projects}
+    chosen = project_ids | {e["source_id"] for e in extras}
     memberships = {}
-    for link in links:
-        if link.owner_id in chosen:
-            memberships.setdefault(link.target_id, set()).add(link.owner_id)
     for parent in chosen:
         for child in children.get(parent, ()):
             memberships.setdefault(child, set()).add(parent)
+    context.update(
+        tasks_read=len(selected_tasks),
+        tasks_available=stats["total"],
+        projects_read=len(selected_projects),
+        projects_available=project_count,
+        extras_read=len(extras), notes_available=0,
+    )
+    members = sources.member_headers(tx, note_query) if tasks_only else {}
+
+    def ranked_notes():
+        links = targets(owners | chosen)
+        if task_ids:
+            links.append(select(task_links.c.note_id.label("target_id")).where(
+                task_links.c.task_id.in_(task_ids), task_links.c.is_broken.is_(False)
+            ))
+        for n in sources.global_notes(tx, note_query, members, links):
+            key = n["id"]
+            score = retrieval.rank(n, terms)
+            linked = n["linked"] or key in memberships
+            todo = pending and bool(re.search(r"(?m)^\s*[-*+] \[ \]", n["markdown"]))
+            in_period = period and n["period_start"] and start <= n["period_start"] < end
+            updated = dates.local(n["updated_at"], zone).date() if period or recent else None
+            timely = (period and start <= updated < end) or (
+                recent and today - 6 * DAY <= updated <= today
+            )
+            if linked or score or todo or in_period or (summary and not owners and (timely or not period)):
+                context["notes_available"] += 1
+                yield (not linked, not (in_period or todo), not timely,
+                       -score, -n["updated_at"].timestamp(), key, n)
+
+    selected = [] if tasks_only else [row[-1] for row in nsmallest(NOTE_LIMIT, ranked_notes())]
+    # Retain exact owner lists only for the bounded set of evidence rows.
+    visible = task_ids | project_ids | {n["id"] for n in selected}
+    if projects_enabled and chosen and visible:
+        for target, owner in tx.conn.execute(select(link.target_id, link.owner_id).where(
+            current, link.owner_id.in_(chosen), link.target_id.in_(visible)
+        )):
+            memberships.setdefault(target, set()).add(owner)
+
     project_sources = []
     for project in selected_projects:
         e = materials.project_source(project)
@@ -216,44 +267,11 @@ def collect(tx, cmd, note_query, terms):
             owner_ids=sorted(memberships.get(t["id"], ())),
         )
         task_sources.append(item)
-    context.update(
-        tasks_read=len(selected_tasks),
-        tasks_available=stats["total"],
-        projects_read=len(project_sources),
-        projects_available=project_count,
-        extras_read=len(extras), notes_available=0,
-    )
     if recent and not period:
         context["recent_start"] = str(today - 6 * DAY)
     if pending:
         context["task_filter"] = "未完成且未取消"
     evidence = task_sources + project_sources + extras
-    if tasks_only:
-        return sources.member_headers(tx, note_query), [], evidence, context, {}
-    if task_ids:
-        linked_notes = select(task_links.c.note_id).where(
-            task_links.c.task_id.in_(task_ids), task_links.c.is_broken.is_(False)
-        )
-        related.update(tx.conn.scalars(linked_notes))
-    members = {}
-
-    def ranked_notes():
-        for n in sources.global_notes(tx, note_query, members):
-            key = n["id"]
-            score = retrieval.rank(n, terms)
-            linked = key in related or key in memberships
-            todo = pending and bool(re.search(r"(?m)^\s*[-*+] \[ \]", n["markdown"]))
-            in_period = period and n["period_start"] and start <= n["period_start"] < end
-            updated = dates.local(n["updated_at"], zone).date() if period or recent else None
-            timely = (period and start <= updated < end) or (
-                recent and today - 6 * DAY <= updated <= today
-            )
-            if linked or score or todo or in_period or (summary and not owners and (timely or not period)):
-                context["notes_available"] += 1
-                yield (not linked, not (in_period or todo), not timely,
-                       -score, -n["updated_at"].timestamp(), key, n)
-
-    selected = [row[-1] for row in nsmallest(NOTE_LIMIT, ranked_notes())]
     metadata = {}
     for n in selected:
         key = n["id"]
