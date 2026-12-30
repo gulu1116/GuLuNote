@@ -135,6 +135,34 @@ def test_windows_children_are_owned_before_resume_and_cleaned_up(monkeypatch, li
     assert events == [*expected, "close"]
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_windows_owner_lookup_always_closes_the_token(monkeypatch, fail):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app.platform.processes import current_user_sid
+
+    token = object()
+    handle = object()
+    close = Mock()
+    opened = Mock(return_value=token)
+    get = Mock(return_value=("owner", "ignored"), side_effect=OSError if fail else None)
+    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(
+        GetCurrentProcess=lambda: handle, CloseHandle=close,
+    ))
+    monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(TOKEN_QUERY=8))
+    monkeypatch.setitem(sys.modules, "win32security", SimpleNamespace(
+        OpenProcessToken=opened, GetTokenInformation=get, TokenUser=1,
+    ))
+    if fail:
+        with pytest.raises(OSError):
+            current_user_sid()
+    else:
+        assert current_user_sid() == "owner"
+    opened.assert_called_once_with(handle, 8)
+    get.assert_called_once_with(token, 1)
+    close.assert_called_once_with(token)
+
+
 def test_owned_process_receives_stdin_without_command_line_secrets():
     tree = ProcessTree()
     try:

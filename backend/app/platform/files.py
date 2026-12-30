@@ -18,15 +18,10 @@ def restrict_private_path(path):
         path.chmod(0o700 if path.is_dir() else 0o600)
         return
     import ntsecuritycon
-    import win32api
-    import win32con
     import win32security
+    from .processes import current_user_sid
 
-    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
-    try:
-        sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
-    finally:
-        win32api.CloseHandle(token)
+    sid = current_user_sid()
     system = win32security.CreateWellKnownSid(win32security.WinLocalSystemSid)
     acl = win32security.ACL()
     flags = 3 if path.is_dir() else 0  # Inherit to files and directories.

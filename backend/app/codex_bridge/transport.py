@@ -7,8 +7,6 @@ import time
 
 from .limits import MAX_BRIDGE_BYTES
 
-MAX_BYTES = MAX_BRIDGE_BYTES
-
 
 def _read(handle, size, deadline):
     import pywintypes
@@ -35,7 +33,7 @@ def _read(handle, size, deadline):
 def _receive(handle, timeout):
     deadline = time.monotonic() + timeout
     length = struct.unpack("!I", _read(handle, 4, deadline))[0]
-    if not 0 < length <= MAX_BYTES:
+    if not 0 < length <= MAX_BRIDGE_BYTES:
         raise ValueError("Invalid pipe frame size")
     return json.loads(_read(handle, length, deadline))
 
@@ -45,7 +43,7 @@ def _send(handle, value):
     import win32file
 
     body = json.dumps(value, ensure_ascii=False).encode("utf-8")
-    if not 0 < len(body) <= MAX_BYTES:
+    if not 0 < len(body) <= MAX_BRIDGE_BYTES:
         raise ValueError("Invalid pipe response size")
     data = memoryview(struct.pack("!I", len(body)) + body)
     deadline = time.monotonic() + 10
@@ -123,18 +121,12 @@ def pipe_call(name, data, timeout):
 
 def serve_pipe(name, manager):
     import pywintypes
-    import win32api
-    import win32con
     import win32file
     import win32pipe
     import win32security
+    from app.platform.processes import current_user_sid
 
-    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
-    try:
-        sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
-    finally:
-        win32api.CloseHandle(token)
-    identity = win32security.ConvertSidToStringSid(sid)
+    identity = win32security.ConvertSidToStringSid(current_user_sid())
     security = pywintypes.SECURITY_ATTRIBUTES()
     security.SECURITY_DESCRIPTOR = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
         f"D:P(A;;GA;;;SY)(A;;GA;;;{identity})", 1
@@ -167,7 +159,7 @@ def serve_pipe(name, manager):
         return win32pipe.CreateNamedPipe(
             name, win32pipe.PIPE_ACCESS_DUPLEX | (0x80000 if first else 0),
             win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | 8,
-            17, MAX_BYTES + 4, MAX_BYTES + 4, 10_000, security,
+            17, MAX_BRIDGE_BYTES + 4, MAX_BRIDGE_BYTES + 4, 10_000, security,
         )
 
     # Fail if a foreign server already owns the name. Always create the next

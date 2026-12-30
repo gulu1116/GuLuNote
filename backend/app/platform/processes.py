@@ -16,6 +16,19 @@ MODULES = {
 }
 
 
+def current_user_sid():
+    """Return the current Windows process owner and close our token handle."""
+    import win32api
+    import win32con
+    import win32security
+
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
+        return win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    finally:
+        win32api.CloseHandle(token)
+
+
 def resource_root():
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
 
