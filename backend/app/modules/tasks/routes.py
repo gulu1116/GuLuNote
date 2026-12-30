@@ -91,7 +91,7 @@ def register(app):
 
     @app.post("/api/v1/tasks")
     def create(cmd: New, request: Request):
-        return write_command(request, cmd, lambda tx: links.signed(tx, service.save(tx, cmd)["id"]))
+        return write_command(request, cmd, lambda tx: service.save(tx, cmd, detail=True))
 
     def change(request, id, cmd, action):
         return write_command(request, cmd, lambda tx: service.execute(tx, id, cmd, action))

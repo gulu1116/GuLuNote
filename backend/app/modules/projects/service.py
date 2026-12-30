@@ -101,7 +101,7 @@ def create(tx, cmd: ProjectChange, *, drafts=(), note_ids=()):
     if note_ids:
         edges.insert_links(tx, "project", "note", ((id, nid) for nid in note_ids))
     if drafts:
-        members = ((id, tid) for tid in task_service.create_tasks(tx, drafts))
+        members = ((id, tid) for tid, _ in task_service.create_tasks(tx, drafts))
         edges.insert_links(tx, "project", "task", members)
     return id
 

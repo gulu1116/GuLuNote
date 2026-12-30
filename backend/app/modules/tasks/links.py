@@ -12,7 +12,7 @@ from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.reminders import service as reminders
 from .schema import task_links as edges, tasks
-from .read import AVAILABLE_TASK, find, public
+from .read import AVAILABLE_TASK, public
 from app.modules.properties import TASK_FIELDS
 
 
@@ -151,12 +151,8 @@ def touch_tasks(tx, stamps):
         ))
 
 
-def signed(tx, id, removed=()):
-    row = find(tx.conn, tx.lid, id)
+def signed(tx, row, event_id, removed=()):
     result = _describe(tx.conn, tx.library, [row], tx.sign)[0]
-    result["event_id"] = tx.conn.scalar(select(events.c.id).where(
-        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-        events.c.entity_type == "task", events.c.entity_id == id,
-        events.c.after_revision == row["revision"]))
+    result["event_id"] = event_id or tx.event_id("task", row)
     result["note_task_counts"] = counts(tx, set(result["note_ids"]).union(removed))
     return result

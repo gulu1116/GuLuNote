@@ -39,6 +39,12 @@ class ReadContext:
         self.conn, self.library = conn, dict(library)
         self.lid, self.epoch = library["id"], library["epoch"]
 
+    def event_id(self, kind, row):
+        return self.conn.scalar(select(events.c.id).where(
+            events.c.library_id == self.lid, events.c.epoch == self.epoch,
+            events.c.entity_type == kind, events.c.entity_id == row["id"],
+            events.c.after_revision == int(row["revision"])))
+
 
 class SignedSnapshot(ReadContext):
     """Tree and edit proofs share one read snapshot or the already locked head."""

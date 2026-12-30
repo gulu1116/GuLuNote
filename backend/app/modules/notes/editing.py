@@ -6,7 +6,6 @@ from app.platform.files import file_sha256
 from app.core.errors import require
 from app.core.types import content_hash, digest, iso, now
 from app.infrastructure.edit import check
-from app.infrastructure.schema import events
 from app.modules.assets.schema import assets
 from app.modules.assets.references import write_links
 from app.modules.catalog.service import location
@@ -26,10 +25,7 @@ def describe(tx, note):
 
 
 def _with_event(tx, row):
-    row["event_id"] = tx.conn.scalar(select(events.c.id).where(
-        events.c.library_id == tx.lid, events.c.epoch == tx.epoch,
-        events.c.entity_type == "note", events.c.entity_id == row["id"],
-        events.c.after_revision == int(row["revision"])))
+    row["event_id"] = tx.event_id("note", row)
     return row
 
 

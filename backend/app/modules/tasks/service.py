@@ -43,8 +43,10 @@ def add_links(tx, pairs):
         ])
 
 
-def save(tx, cmd: TaskDraft, *, checked_notes=()):
-    [id] = create_tasks(tx, [cmd], checked_notes=checked_notes)
+def save(tx, cmd: TaskDraft, *, checked_notes=(), detail=False):
+    [(id, event_id)] = create_tasks(tx, [cmd], checked_notes=checked_notes)
+    if detail:
+        return signed(tx, find(tx.conn, tx.lid, id), event_id)
     return {"id": id, "revision": "1"}
 
 
@@ -78,11 +80,14 @@ def create_tasks(tx, drafts, *, checked_notes=()):
         for row, _, rules in batch:
             if rules is not None:
                 reminders.sync(tx, "task", row, rules)
+        created = []
         with tx.batch_log():
             for row, delta, _ in batch:
-                tx.event("task", row["id"], "create", None, 1, delta=delta, at=row["created_at"])
-                tx.change("task", row["id"], 1)
-        yield from (row["id"] for row, _, _ in batch)
+                tid = row["id"]
+                event_id = tx.event("task", tid, "create", None, 1, delta=delta, at=row["created_at"])
+                tx.change("task", tid, 1)
+                created.append((tid, event_id))
+        yield from created
 
 
 def execute(tx, id, cmd, action):
@@ -91,12 +96,12 @@ def execute(tx, id, cmd, action):
     current = task_proof(tx.conn, tx.lid, old, tx.sign)
     check(cmd, current, cmd.expected_revision)
     if action in ("edit", "patch"):
-        edit(tx, old, cmd, set(current["note_ids"]), patch=action == "patch")
+        row, event_id = edit(tx, old, cmd, set(current["note_ids"]), patch=action == "patch")
     elif action == "undo":
-        undo(tx, old, cmd.event_id)
+        row, event_id = undo(tx, old, cmd.event_id)
     else:
-        transition(tx, old, action, getattr(cmd, "reason", None))
-    return signed(tx, id, cmd.remove_note_ids if action == "patch" else ())
+        row, event_id = transition(tx, old, action, getattr(cmd, "reason", None))
+    return signed(tx, row, event_id, cmd.remove_note_ids if action == "patch" else ())
 
 
 def edit(tx, old, cmd, existing, *, patch):
@@ -133,6 +138,12 @@ def edit(tx, old, cmd, existing, *, patch):
                  rules=fields.reminders, reminder_ids=fields.reminder_ids)
 
 
+def _revise(tx, old, fields, stamp):
+    updates = dict(fields, revision=old["revision"] + 1, updated_at=stamp)
+    tx.conn.execute(update(tasks).where(tasks.c.id == old["id"]).values(**updates))
+    return {**old, **updates}
+
+
 def transition(tx, old, action, reason=None):
     """在原凭据或转化撤销依赖已核验的同一事务内变更。"""
     require(not old["promoted_project_id"], "TASK_PROMOTED", "Task converted to project")
@@ -149,7 +160,7 @@ def transition(tx, old, action, reason=None):
         require(not cancelled, "REVISION_CONFLICT", "Reopen cancelled task first")
         target = action == "complete"
         if target == done:
-            return
+            return old, None
         values = dict(status="Done" if target else old["previous_status"] or "Todo",
                       completed_at=stamp if target else None,
                       previous_status=old["status"] if target else None)
@@ -168,11 +179,12 @@ def transition(tx, old, action, reason=None):
     else:
         require(action in ("delete", "restore"), "INVALID_INPUT", "Unknown action", 422)
         values = dict(trashed_at=stamp if action == "delete" else None)
-    tx.conn.execute(update(tasks).where(tasks.c.id == tid).values(
-        **values, revision=rev + 1, updated_at=stamp))
-    tx.event("task", tid, action, rev, rev + 1, delta=delta, due_date=old["due_date"], at=stamp)
-    reminders.sync(tx, "task", {**old, **values})
-    tx.change("task", tid, rev + 1)
+    row = _revise(tx, old, values, stamp)
+    event_id = tx.event("task", tid, action, rev, row["revision"], delta=delta,
+                        due_date=old["due_date"], at=stamp)
+    reminders.sync(tx, "task", row)
+    tx.change("task", tid, row["revision"])
+    return row, event_id
 
 
 def undo(tx, old, event_id):
@@ -191,7 +203,7 @@ def undo(tx, old, event_id):
         if values[key]:
             values[key] = (datetime if key.endswith("_utc") else date).fromisoformat(values[key])
     dates.validate({**old, **values}, tx.library["timezone"])
-    apply(tx, old, {**{k: old[k] for k in EDITABLE}, **values}, set(), set())
+    return apply(tx, old, {**{k: old[k] for k in EDITABLE}, **values}, set(), set())
 
 
 def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
@@ -202,10 +214,10 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
     added = sorted(add - existing)
     fields = {k: v for k, v in values.items() if old[k] != v}
     if rules is None and not (fields or added or remove):
-        return {"id": old["id"], "revision": str(old["revision"])}
-    id, rev, stamp = old["id"], old["revision"] + 1, now()
-    tx.conn.execute(update(tasks).where(tasks.c.id == id)
-                    .values(**fields, updated_at=stamp, revision=rev))
+        return old, None
+    stamp = now()
+    row = _revise(tx, old, fields, stamp)
+    id, rev = row["id"], row["revision"]
     if remove:
         tx.conn.execute(delete(task_links).where(task_links.c.task_id == id,
                                                 task_links.c.note_id.in_(remove)))
@@ -218,14 +230,14 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
             key: value.isoformat() if hasattr(value, "isoformat") else value
             for key, value in old.items() if key in SCHEDULE | {"start_timezone", "end_timezone"}
         }
-        changes["after_schedule"] = dates.stamp({**old, **fields})
+        changes["after_schedule"] = dates.stamp(row)
     if rules is not None or scheduled:
-        reminders.sync(tx, "task", {**old, **values}, rules, reminder_ids)
+        reminders.sync(tx, "task", row, rules, reminder_ids)
     if archive:
         changes["archived_day_a"] = {"plan_kind":"day", "plan_start":str(old["plan_start"])}
-    tx.event("task", id, "edit", old["revision"], rev, delta=changes, at=stamp)
+    event_id = tx.event("task", id, "edit", old["revision"], rev, delta=changes, at=stamp)
     tx.change("task", id, rev)
-    return {"id": id, "revision": str(rev)}
+    return row, event_id
 
 
 @contextmanager

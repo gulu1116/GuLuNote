@@ -42,6 +42,54 @@ def test_task_edit_keeps_unavailable_links_until_explicit_removal(client, sql_ca
                    for q in sql_calls)
 
 
+def test_task_receipts_equal_signed_readback_and_keep_event_identity(client, db, sql_calls):
+    from api_client import command
+
+    link = post(client, "/notes", title="关联").json()["data"]["id"]
+    sql_calls.clear()
+    row = post(client, "/tasks", title="  事项  ", note_ids=[link]).json()["data"]
+    path = "/api/v1/tasks/" + row["id"]
+    reads = []
+
+    def check(item, *, changed=True):
+        reads.append((
+            sum(q.startswith("SELECT tasks.") and "tasks.description" in q for q in sql_calls),
+            sum(q.startswith("SELECT business_events.id ") for q in sql_calls),
+            changed,
+        ))
+        current = client.get(path).json()["data"]
+        assert {k: v for k, v in item.items() if k not in ("event_id", "note_task_counts")} == {
+            k: v for k, v in current.items() if k not in ("as_of", "today", "timezone")
+        }
+        with db.engine.connect() as conn:
+            assert item["event_id"] == conn.execute(select(events.c.id).where(
+                events.c.entity_type == "task", events.c.entity_id == item["id"],
+                events.c.epoch == client.epoch, events.c.after_revision == item["revision"],
+            )).scalar_one()
+        return item
+
+    def send(row, method, suffix, changed=True, **values):
+        sql_calls.clear()
+        payload = command(row, **values)
+        response = client.request(method, path + suffix, json=payload)
+        assert response.is_success, response.text
+        result = check(response.json()["data"], changed=changed)
+        assert (result["event_id"] != row["event_id"]) is changed
+        assert client.request(method, path + suffix, json=payload).json()["data"] == result
+        return result
+
+    check(row)
+    row = send(row, "PUT", "", title="  事项  ", changed=False)
+    row = send(row, "PATCH", "", fields=dict(description="补充", remark="记录", priority="high"))
+    row = send(row, "PUT", "/completion", completed=True)
+    row = send(row, "PUT", "/completion", completed=True, changed=False)
+    row = send(row, "POST", "/undo", event_id=row["event_id"])
+    row = send(row, "POST", "/cancel", reason="以后再做")
+    for suffix in ("/reopen", "/delete", "/restore"):
+        row = send(row, "POST", suffix)
+    assert all(rows == 1 and lookup == int(not changed) for rows, lookup, changed in reads), reads
+
+
 def test_task_links(db):
     with TestClient(create_app(db.config, management=True)) as client:
         boot = client.get("/api/v1/bootstrap").json()["data"]
