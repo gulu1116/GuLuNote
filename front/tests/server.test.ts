@@ -790,6 +790,52 @@ it("keeps the compatible cache when a request fails after successful bootstrap",
   expect(recovered.message).toBe("");
 });
 
+it.each(["epoch", "library", "settings", "partial", "after-partial"])(
+  "keeps offline data separate from a replaced bootstrap (%s)",
+  async (phase) => {
+    const db = await (await import("../src/data/note-cache")).local;
+    const saved = await db.get("state", "bootstrap");
+    const cache = await db.get("state", "cache");
+    expect(cache.data.taskScope.library_id).toBe(saved.library_id);
+    const other = phase === "epoch" || phase === "after-partial"
+      ? { ...saved, library_epoch: "replacement" }
+      : { ...saved, library_id: "another" };
+    if (phase === "settings") {
+      delete cache.data.taskScope;
+      await db.put("state", cache, "cache");
+    }
+    if (phase.endsWith("partial")) {
+      const original = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn((url: string, options?: RequestInit) => {
+        if (url.endsWith("/bootstrap")) return Promise.resolve(Response.json({ data: other }));
+        if (url.includes("/tasks")) return Promise.reject(new TypeError("offline"));
+        return original(url, options);
+      }));
+      await expect(server.loadServer()).rejects.toMatchObject({ code: "NETWORK_UNAVAILABLE" });
+      expect(await db.get("state", "bootstrap")).toEqual(other);
+    } else await db.put("state", other, "bootstrap");
+    vi.resetModules();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const fresh = await import("../src/data/server");
+    await expect(fresh.loadServer()).rejects.toMatchObject({ code: "NETWORK_UNAVAILABLE" });
+    expect(await db.get("state", "cache")).toEqual(cache);
+    await db.put("state", saved, "bootstrap");
+    expect((await fresh.loadServer()).notes[0].id).toBe(note.id);
+  },
+);
+
+it("can reopen older compatible offline data without task or settings scope", async () => {
+  const db = await (await import("../src/data/note-cache")).local;
+  const cache = await db.get("state", "cache");
+  delete cache.data.taskScope;
+  delete cache.data.preferences.settingsScope;
+  await db.put("state", cache, "cache");
+  offline = true;
+  vi.resetModules();
+  const fresh = await import("../src/data/server");
+  expect((await fresh.loadServer()).notes[0].id).toBe(note.id);
+});
+
 it("does not reuse another epoch's cache after a partial reconnect failure", async () => {
   epoch = "restored-library";
   const original = globalThis.fetch;

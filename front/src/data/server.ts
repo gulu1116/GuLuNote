@@ -22,7 +22,13 @@ import {
   restoreSession,
 } from "./session";
 import { readTask, taskPatch } from "./tasks";
-import { checkScope, sameAuthorization, sameScope } from "./operations";
+import {
+  checkScope,
+  sameAuthorization,
+  sameScope,
+  scopeKey,
+  type LibraryScope,
+} from "./operations";
 import { readFeatures } from "./features";
 import { readDevice } from "./device-settings";
 import type { Origin } from "./edit-session";
@@ -72,7 +78,20 @@ async function all(path: string) {
   } while (cursor);
   return rows;
 }
-function restoreLibrary(cached: { data: LibraryData; epoch: string; cursor?: string }) {
+type CachedLibrary = { data: LibraryData; epoch: string; cursor?: string };
+
+// A reconnect may have saved the next bootstrap before replacing the old cache.
+// Older snapshots only recorded an epoch. Honor every owner they do include.
+function matchesLibrary({ data, epoch }: CachedLibrary, owner: LibraryScope) {
+  const settings = data.preferences?.settingsScope;
+  return (
+    owner?.library_epoch === epoch &&
+    (!data.taskScope || sameScope(data.taskScope, owner)) &&
+    (!settings || settings === scopeKey(owner))
+  );
+}
+
+function restoreLibrary(cached: CachedLibrary) {
   publish({ ...cached.data, listingGeneration: undefined });
   applied = {
     library: boot.library_id,
@@ -96,7 +115,7 @@ export const loadServer = singleFlight(() =>
   retrySnapshot(fetchServer).catch(async (error) => {
     // A connection can fail after bootstrap too. Only reuse this library's cache.
     const cached = isNetworkError(error) ? await migrateCache() : undefined;
-    if (!cached || cached.epoch !== boot?.library_epoch) throw error;
+    if (!cached || !matchesLibrary(cached, boot)) throw error;
     return restoreLibrary(cached);
   }),
 );
@@ -107,10 +126,9 @@ async function fetchServer(): Promise<LibraryData> {
   } catch (e) {
     const db = await local;
     if (!cached) throw e;
-    restoreSession({
-      ...(await db.get("state", "bootstrap")),
-      library_epoch: cached.epoch,
-    });
+    const saved = await db.get("state", "bootstrap");
+    if (saved && !matchesLibrary(cached, saved)) throw e;
+    restoreSession(saved || { library_epoch: cached.epoch });
     return restoreLibrary(cached);
   }
   const scope = boot;
