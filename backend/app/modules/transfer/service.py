@@ -204,7 +204,7 @@ def export(db, job):
     else:
         write_archive(db, out, payload, aa, schema)
 
-    def finish(tx):
+    def finish(tx, _permissions):
         check_notes(tx.conn, tx.lid, payload["notes"])
         durable_replace(out, db.config.root / "exports" / key)
         tx.conn.execute(

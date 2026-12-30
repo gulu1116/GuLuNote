@@ -252,7 +252,7 @@ def test_old_jobs_and_permissions(client, db):
     batch(client, preview(client, {"ai_enabled": False}))
     batch(client, preview(client, {"ai_enabled": True}))
     with pytest.raises(Problem, match="取消"):
-        publish(db, job, lambda tx: {"result": "late"})
+        publish(db, job, lambda tx, _: {"result": "late"})
     assert claim(db) is None
 
 

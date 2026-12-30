@@ -364,7 +364,7 @@ def thumbnail(db, job):
     tmp = staging / f"{aid}-{job['lease_token']}.png"
     original = db.asset_root / source["storage_key"]
 
-    def action(tx):
+    def action(tx, _permissions):
         # publish 已核当前代和租约。锁内只查归属、权限与刚验过的文件标识。
         require(
             tx.lid == job["library_id"] and thumbnail_source(tx.conn, job) == source,
@@ -393,7 +393,7 @@ def thumbnail(db, job):
 def remove(db, job):
     aid = job["payload_json"]["asset_id"]
 
-    def action(tx):
+    def action(tx, _permissions):
         a = tx.conn.execute(select(assets).where(assets.c.id == aid)).mappings().first()
         if not a:
             return {}

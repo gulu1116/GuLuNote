@@ -75,7 +75,7 @@ def rotate(tx, nid, limit):
 
 
 def prune(db, job):
-    publish(db, job, lambda tx: execute(tx, job))
+    publish(db, job, lambda tx, _: execute(tx, job))
 
 
 def execute(tx, job):

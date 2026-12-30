@@ -282,7 +282,7 @@ def import_group(tx, ids):
 def cleanup(db, job):
     from app.modules.captures.schema import capture_entries, period_bindings
 
-    def action(tx):
+    def action(tx, _permissions):
         ids = job["payload_json"]["notes"]
         if ids:
             # Recheck the entire job, including missing or duplicate members, before cleanup.

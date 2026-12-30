@@ -91,7 +91,7 @@ def run(db, job):
     require(not result.get("error"), result.get("error", "PDF_INVALID"), "PDF 文字读取未完成", 422)
     require(result.get("sha256") == a.sha256, "SOURCES_CHANGED", "附件校验不一致")
 
-    def finish(tx):
+    def finish(tx, _permissions):
         prepare(tx)
         tx.conn.execute(
             update(documents)

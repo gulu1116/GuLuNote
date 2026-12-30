@@ -166,8 +166,8 @@ def test_rollback_and_fencing(db):
         )
     new = claim(db)
     with pytest.raises(Problem):
-        publish(db, old, lambda tx: {})
-    publish(db, new, lambda tx: {"done": True})
+        publish(db, old, lambda tx, _: {})
+    publish(db, new, lambda tx, _: {"done": True})
 
 
 def test_expired_ai_jobs_need_confirmation_even_with_attempts_left(db):

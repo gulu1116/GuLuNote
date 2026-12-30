@@ -86,6 +86,29 @@ def test_removed_service_can_still_be_paused(client, db):
     assert not client.get(path).json()["data"]["items"][0]["enabled"]
 
 
+def test_rule_queue_and_worker_do_not_reload_feature_settings_under_one_lock(client, db):
+    from collections import Counter
+    from unittest.mock import patch
+    from app.modules import features
+    from app.worker.main import run_once
+
+    post(client, "/notes", title="MySQL").raise_for_status()
+    rule, _, _ = rule_setup(client, db, "organize")
+    view = preview(client, rule["id"])
+    path = RULES + "/" + rule["id"] + "/run"
+
+    def reads(action):
+        with patch.object(features, "read", wraps=features.read) as read:
+            action()
+        return list(Counter(call.args[0] for call in read.call_args_list).values())
+
+    phases = [reads(lambda: post(client, path, edit_token=view["edit_token"]).raise_for_status())]
+    phases.extend(reads(lambda: run_once(db)) for _ in range(3))
+    phases.append(reads(lambda: post(client, "/notes", title="MySQL 新记录").raise_for_status()))
+    # The analysis also writes progress under its own lock before the two dispatch checks.
+    assert phases == [[1], [1, 1], [1] * 6, [1, 1], [1]]
+
+
 def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(client, db):
     from collections import Counter
     from sqlalchemy import event
@@ -115,7 +138,7 @@ def test_automatic_analysis_refreshes_rule_and_provider_once_at_each_boundary(cl
     # Claim, prepare, record intent, hand off and publish are separate decisions.
     assert list(rules.values()) == [1] * 5
     assert providers == rules
-    assert [features[conn] for conn in rules][:4] == [1, 1, 1, 1]
+    assert [features[conn] for conn in rules] == [1] * 5
     assert run_once(db)
     assert client.get("/api/v1/notes/" + note["id"]).json()["data"]["folder_id"] == roots["work"]
 

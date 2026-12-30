@@ -69,9 +69,9 @@ def entry(tx, rule, note, nonce):
     )
 
 
-def schedule(tx, pairs, nonce=None):
+def schedule(tx, pairs, state, nonce=None):
     entries = (entry(tx, rule, note, nonce) for rule, note in pairs)
-    return enqueue_many(tx, "ai_auto_prepare", entries, max_attempts=1)
+    return enqueue_many(tx, "ai_auto_prepare", entries, max_attempts=1, permissions=state)
 
 
 def on_save(tx, note, document):
@@ -101,7 +101,7 @@ def on_save(tx, note, document):
         and keywords_match(rule, note)
         and approved(tx, rule, state)
     )
-    for jid in schedule(tx, matches):
+    for jid in schedule(tx, matches, state):
         tx.conn.execute(
             update(jobs)
             .where(jobs.c.id == jid, jobs.c.state == "pending")
@@ -223,10 +223,10 @@ def preview(db, tx, rule, state):
     ), selected
 
 
-def apply_rule(tx, job):
+def apply_rule(tx, job, state):
     from .organization import apply_automatic
 
-    rule = validate_job(tx, job["payload_json"]).rule
+    rule = validate_job(tx, job["payload_json"], state).rule
     a = (
         tx.conn.execute(select(analyses).where(analyses.c.id == job["payload_json"]["request_id"]))
         .mappings()
@@ -260,4 +260,4 @@ def apply_rule(tx, job):
 
 
 def run_apply(db, job):
-    return publish(db, job, lambda tx: apply_rule(tx, job))
+    return publish(db, job, lambda tx, state: apply_rule(tx, job, state))

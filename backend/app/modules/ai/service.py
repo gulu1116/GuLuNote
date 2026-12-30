@@ -18,10 +18,10 @@ from .commands import Analysis
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
 
 
-def prepare_automatic(tx, job):
+def prepare_automatic(tx, job, state):
     payload = job["payload_json"]
     try:
-        approval = rule_access.validate_job(tx, payload)
+        approval = rule_access.validate_job(tx, payload, state)
         rule = approval.rule
         note = notes.get(tx.conn, tx.lid, payload["note_id"])
     except Problem as exc:
@@ -67,14 +67,14 @@ def prepare_automatic(tx, job):
     # Suggestions may be applied manually later. Bind approval to the original revision.
     plan.payload["apply_origin"] = scope.apply_origin(scope.edit_rows(tx, [note])[note["id"]])
     plan.payload["rule_target_path"] = approval.target_path
-    created = persist(tx, cmd, [plan])
+    created = persist(tx, cmd, [plan], state)
     if created.get("reused"):
         return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}
     return {"request_id": created["request_id"]}
 
 
 def run_prepare(db, job):
-    return publish(db, job, lambda tx: prepare_automatic(tx, job))
+    return publish(db, job, lambda tx, state: prepare_automatic(tx, job, state))
 
 
 def run(db, job):
@@ -203,8 +203,8 @@ def run(db, job):
                 raise Problem(error_code, "交付结果待核对", 503) from exc
             raise
 
-    def finish(tx):
-        current = scope.recheck(tx, job, db)
+    def finish(tx, state):
+        current = scope.recheck(tx, job, db, state=state)
         current_evidence = current.evidence
         # Missing-evidence is a server decision, never a provider-supplied bypass.
         result.pop("no_evidence", None)
@@ -265,7 +265,7 @@ def run(db, job):
         if (r["kind"] == "analysis" and current.rule_mode == "organize"
                 and result.get("coverage", {}).get("complete")):
             enqueue(tx, "ai_auto_apply", {**job["payload_json"], "operation_id": uid()},
-                    "auto-apply:" + rid, max_attempts=1)
+                    "auto-apply:" + rid, max_attempts=1, permissions=state)
         return {"request_id": rid}
 
     try:
@@ -342,7 +342,7 @@ def test_provider(db, job):
             isinstance(result.get("answer"), str) and bool(result["answer"].strip()), "PROVIDER_FORMAT", "模型测试返回格式不符", 422
         )
 
-    def finish(tx):
+    def finish(tx, _permissions):
         current = provider(tx, p["id"])
         require(current["revision"] == p["revision"], "PROVIDER_CHANGED", "模型配置已变化")
         return {"provider_id": p["id"], "revision": str(p["revision"]), "connected": True}
@@ -363,4 +363,4 @@ def cleanup_codex_auth(db, job):
         revision=job["payload_json"]["revision"],
         operation_id=job["id"],
     )
-    publish(db, job, lambda tx: {"authorization_cleared": True})
+    publish(db, job, lambda tx, _: {"authorization_cleared": True})

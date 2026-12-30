@@ -34,7 +34,7 @@ def _active_analyses(tx, plans):
     return active
 
 
-def persist(tx, cmd, plans):
+def persist(tx, cmd, plans, state):
     bid = uid() if isinstance(cmd, BatchSelection) else None
     request = plans[0].request
     kind, sid = request["kind"], request["session_id"]
@@ -56,7 +56,7 @@ def persist(tx, cmd, plans):
                 and old.get("apply_origin") == payload.get("apply_origin")
                 and old.get("rule_id") == payload.get("rule_id")
                 and old.get("rule_revision") == payload.get("rule_revision")
-                and old.get("feature_version") == payload["feature_version"],
+                and old.get("feature_version") == state["version"],
                 "ANALYSIS_BUSY", "这篇笔记已有不同授权的分析，请先核对")
         results[plan.request["id"]] = dict(
             request_id=existing.id, session_id=existing.session_id, state=existing.state,
@@ -65,7 +65,7 @@ def persist(tx, cmd, plans):
 
     if fresh:
         entries = [(p.payload, "ai:" + p.request["id"]) for p in fresh]
-        queued = enqueue_many(tx, "ai_" + kind, entries, max_attempts=1)
+        queued = enqueue_many(tx, "ai_" + kind, entries, max_attempts=1, permissions=state)
         rows = []
         for plan, jid in zip(fresh, queued, strict=True):
             r = plan.request

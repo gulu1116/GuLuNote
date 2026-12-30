@@ -188,6 +188,6 @@ def register(app):
             require(not selected or rule["provider_id"] in state["verified"],
                     "RULE_CHANGED", "规则已变化，请重新确认")
             pairs = ((rule, note) for note in selected)
-            return {"queued": len(automation.schedule(tx, pairs, cmd.operation_id))}
+            return {"queued": len(automation.schedule(tx, pairs, state, cmd.operation_id))}
 
         return write_command(request, cmd, action)

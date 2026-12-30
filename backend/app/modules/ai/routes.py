@@ -267,9 +267,11 @@ def register(app):
             return response(request, scope.review(db, tx, cmd, preview=True))
 
     def submit(request, cmd):
-        return write_command(
-            request, cmd, lambda tx: persist(tx, cmd, scope.review(db, tx, cmd)), status=202,
-        )
+        def action(tx):
+            plans, state = scope.review(db, tx, cmd)
+            return persist(tx, cmd, plans, state)
+
+        return write_command(request, cmd, action, status=202)
 
     @app.post("/api/v1/ai/questions")
     def question(cmd: Question, request: Request):

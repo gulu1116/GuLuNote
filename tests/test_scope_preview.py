@@ -206,6 +206,19 @@ def test_preparation_checks_both_the_claimed_job_and_the_locked_job(client, db):
         assert conn.scalar(select(requests.c.state).where(requests.c.id == sent["request_id"])) == "queued"
 
 
+def test_preview_and_submission_each_authorize_the_current_snapshot(client):
+    from app.modules import features
+
+    _, params = question(client)
+    with patch.object(features, "read", wraps=features.read) as read:
+        body, _ = review(client, **params)
+        # The helper first fetches a bootstrap, then submits a distinct preview request.
+        assert read.call_count == 2
+        read.reset_mock()
+        submit(client, body)
+        assert read.call_count == 1
+
+
 def test_dispatch_checks_permissions_once_per_boundary_and_keeps_distinct_transactions(client, db):
     from app.modules import features
 

@@ -92,7 +92,6 @@ def freeze(tx, cmd, prepared, feature_version, directories=None):
         "authorization_version", "confirmation", "expires", "edit_token",
         "selection", "question", "scope",
     })
-    payload["feature_version"] = feature_version
     payload["frozen"] = dict(digest=digest(view), payloads=view["payloads"], options=options, opening=lan_scope.opening.get(),
                              config=digest([p["kind"], p["endpoint"], p["parameters_json"]]))
     return view
@@ -182,7 +181,7 @@ def review(db, tx, cmd, preview=False):
         label = "、".join(changed) or "原确认"
         raise Problem("PREVIEW_CHANGED", label + "已变化，请重新选择并预览",
                       details={"changed": changed})
-    return prepared
+    return prepared, state
 
 
 class Dispatch(NamedTuple):

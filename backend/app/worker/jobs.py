@@ -9,18 +9,19 @@ from app.infrastructure.uow import internal
 from app.modules import features
 
 
-def enqueue(tx, kind, payload, dedupe, max_attempts=3):
-    return enqueue_many(tx, kind, [(payload, dedupe)], max_attempts)[0]
+def enqueue(tx, kind, payload, dedupe, max_attempts=3, *, permissions=None):
+    return enqueue_many(tx, kind, [(payload, dedupe)], max_attempts, permissions=permissions)[0]
 
 
-def enqueue_many(tx, kind, entries, max_attempts=3):
+def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None):
     """Under the library lock, keep the first job per key and return IDs in input order."""
     entries = list(entries)
     if not entries:
         return []
     state = None
     if features.outbound(kind):
-        state = features.read(tx.conn, tx.library)[1]
+        # Reuse only the caller’s current read under this same library lock.
+        state = permissions or features.read(tx.conn, tx.library)[1]
         manual = (tx.source == "api" and not payload.get("rule_id") for payload, _ in entries)
         for direct in dict.fromkeys(manual):
             if direct:
@@ -85,8 +86,8 @@ def fenced(tx, job):
 
 def publish(db, job, action):
     def command(tx):
-        fenced(tx, job)
-        result = action(tx) or {}
+        _, permissions = fenced(tx, job)
+        result = action(tx, permissions) or {}
         tx.conn.execute(
             update(jobs)
             .where(jobs.c.id == job["id"])
