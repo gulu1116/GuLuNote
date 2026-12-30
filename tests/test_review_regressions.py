@@ -357,6 +357,35 @@ def test_cleanup_releases_only_finished_export_pins_and_rolls_back_together(clie
     assert read() == expected
 
 
+def test_cleanup_keeps_referenced_keys_and_waits_for_all_provider_activity(client):
+    from ai_commands import confirmed_post, enable
+    from app.modules.ai.schema import providers, requests
+    from app.worker.maintenance import collect, GRACE
+
+    db = client.app.state.db
+    enable(client)
+    nid = post(client, "/notes", markdown="note").json()["data"]["id"]
+    provider = post(client, "/providers", display_name="测试", kind="mock").json()["data"]["id"]
+    rid = confirmed_post(client, "/ai/questions", question="note", provider_id=provider,
+                         scope={"kind": "selected_notes", "note_ids": [nid]}).json()["data"]["request_id"]
+    jid = post(client, f"/providers/{provider}/test", expected_revision="1").json()["data"]["job_id"]
+    shared, retired, fresh = [db.config.root / "secrets" / uid() for _ in range(3)]
+    for file in (shared, retired, fresh):
+        file.write_bytes(b"fixture")
+    for file in (shared, retired):
+        os.utime(file, (10, 10))
+    with db.engine.begin() as conn:
+        conn.execute(update(providers).where(providers.c.id == provider).values(secret_ref=shared.name))
+    for task, request in (("failed", "queued"), ("failed", "generating"), ("pending", "completed"),
+                          ("running", "completed"), ("retry_wait", "completed"), ("succeeded", "completed")):
+        with db.engine.begin() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(state=task))
+            conn.execute(update(requests).where(requests.c.id == rid).values(state=request))
+        collect(db, at=10 + GRACE)
+        assert retired.exists() == (task != "succeeded")
+        assert shared.exists() and fresh.exists()
+
+
 def test_cleanup_recovers_expired_export_and_reclaims_only_unreferenced_secrets(client, db):
     from app.worker.maintenance import collect, GRACE
     import time

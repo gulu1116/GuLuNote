@@ -10,7 +10,7 @@ from sqlalchemy import select, update, delete
 from app.core.types import Command, Expected, Empty, Counter, uid
 from app.core.errors import require
 from app.http import response, write_command
-from . import configuration
+from . import ACTIVE_REQUESTS, configuration
 from .commands import Analysis, ApplySelection, Question
 from .history import analysis_state, event_pending, readable, snapshots, successful_analysis
 from app.infrastructure.schema import jobs
@@ -379,7 +379,7 @@ def register(app):
                 requests.c.id == id, requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch
             )).mappings().first()
             require(r, "NOT_FOUND", "请求不存在", 404)
-            if r["state"] in {"queued", "generating"}:
+            if r["state"] in ACTIVE_REQUESTS:
                 tx.conn.execute(
                     update(requests).where(requests.c.id == id).values(state="cancelled")
                 )

@@ -13,7 +13,8 @@ from app.modules.assets.jobs import enqueue_assets, pending_images
 from app.modules.ai.schema import providers, requests
 from app.modules.transfer.schema import transfers
 from app.modules.transfer.service import settle_exports
-from app.worker.queue import TERMINAL
+from app.modules.ai import ACTIVE_REQUESTS
+from . import ACTIVE_JOBS, TERMINAL_JOBS
 
 GRACE = 86400
 REBUILD_BATCH = 64
@@ -70,7 +71,7 @@ def collect(db, at=None):
         # Reconcile terminal export jobs, including lease expiry after a process crash.
         finished = select(transfers.c.id, jobs.c.state).join(jobs, jobs.c.id == transfers.c.job_id).where(
             transfers.c.library_id == tx.lid, transfers.c.epoch == tx.epoch,
-            transfers.c.state == "pending", jobs.c.state.in_(TERMINAL),
+            transfers.c.state == "pending", jobs.c.state.in_(TERMINAL_JOBS),
         )
         settle_exports(tx, tx.conn.execute(finished))
         # 已取消的会话仍可能有晚到的文件。离线草稿的原件只按部署机逐项确认清理。
@@ -93,31 +94,20 @@ def collect(db, at=None):
                     file.unlink(missing_ok=True)
         for group in batched(expired, 512):
             tx.conn.execute(update(uploads).where(uploads.c.id.in_(group)).values(state="cancelled"))
-        secret_refs = set(
-            tx.conn.execute(
-                select(providers.c.secret_ref).where(providers.c.secret_ref.is_not(None))
-            ).scalars()
-        )
-        busy = tx.conn.scalar(
-            select(requests.c.id).where(requests.c.state.in_(["queued", "generating"])).limit(1)
-        )
-        busy = busy or tx.conn.scalar(
-            select(jobs.c.id)
-            .where(
-                jobs.c.type == "provider_test",
-                jobs.c.state.in_(["pending", "running", "retry_wait"]),
-            )
-            .limit(1)
-        )
-        if not busy:
-            for file in (db.config.root / "secrets").iterdir():
-                if (
-                    re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", file.name)
-                    and file.name not in secret_refs
-                    and file.is_file()
-                    and at - file.stat().st_mtime >= GRACE
-                ):
-                    file.unlink()
+        generating = select(requests.c.id).where(requests.c.state.in_(ACTIVE_REQUESTS))
+        testing = select(jobs.c.id).where(jobs.c.type == "provider_test", jobs.c.state.in_(ACTIVE_JOBS))
+        if tx.conn.scalar(select(generating.exists() | testing.exists())):
+            return
+
+        retained = None
+        for file in (db.config.root / "secrets").iterdir():
+            if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", file.name):
+                continue
+            if retained is None:
+                ref = providers.c.secret_ref
+                retained = set(tx.conn.scalars(select(ref).where(ref.is_not(None))))
+            if file.name not in retained and file.is_file() and at - file.stat().st_mtime >= GRACE:
+                file.unlink()
 
     internal(db, epoch, action)
     atomic_json(journal, {"epoch": epoch, "assets": {}, "uploads": next_uploads})

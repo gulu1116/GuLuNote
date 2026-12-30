@@ -7,6 +7,7 @@ from sqlalchemy import select, update, func
 from app.core.errors import require
 from app.core.types import Command, now, digest
 from .commands import ApplySelection
+from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.worker.jobs import enqueue_many, publish
 from app.modules.notes import service as notes
@@ -135,7 +136,6 @@ def pending_matches(tx, rule, limit):
     from app.modules.notes.schema import notes as rows
     from .sources import eligible
 
-    active = ["pending", "running", "retry_wait"]
     scoped = (
         jobs.c.library_id == tx.lid,
         jobs.c.epoch == tx.epoch,
@@ -144,7 +144,7 @@ def pending_matches(tx, rule, limit):
     )
     pending = tx.conn.scalars(
         select(jobs.c.payload_json).where(
-            *scoped, jobs.c.type.in_(["ai_auto_prepare", "ai_auto_apply"]), jobs.c.state.in_(active)
+            *scoped, jobs.c.type.in_(["ai_auto_prepare", "ai_auto_apply"]), jobs.c.state.in_(ACTIVE_JOBS)
         )
     )
     seen = set()
@@ -164,7 +164,7 @@ def pending_matches(tx, rule, limit):
             select(analyses.c.note_id, analyses.c.source_revision)
             .join(requests, requests.c.id == analyses.c.id)
             .join(jobs, jobs.c.id == requests.c.job_id)
-            .where(*scoped, jobs.c.state.in_(active) | done)
+            .where(*scoped, jobs.c.state.in_(ACTIVE_JOBS) | done)
         ).tuples()
     )
     c = rows.c

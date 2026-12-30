@@ -19,7 +19,7 @@ from app.modules.notes import editing, service as notes
 from app.modules.notes.proofs import note_proofs
 from app.worker.jobs import fenced
 from .commands import Analysis, BatchSelection, Question
-from . import configuration, sources
+from . import ACTIVE_REQUESTS, configuration, sources
 from . import preparation, provider, codex, agent, rule_access, global_context
 from .preparation import CHANGED
 from .analysis_context import directory_index, split_document, part_messages, MAX_PARTS
@@ -217,7 +217,7 @@ def _review_sources(tx, db, job_id, payload, state, *, row=None):
         row = tx.conn.execute(select(requests).filter_by(**identity)).mappings().first()
     elif any(row[k] != id_key(v) for k, v in identity.items()):
         row = None
-    require(row and row["state"] in ("queued", "generating"), "SOURCES_CHANGED", CHANGED)
+    require(row and row["state"] in ACTIVE_REQUESTS, "SOURCES_CHANGED", CHANGED)
     options = frozen["options"]
     if row["kind"] == "question":
         scope = dict(row["scope_json"])

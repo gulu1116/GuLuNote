@@ -89,7 +89,7 @@ def test_event_backup(client, db):
     from app.supervisor.candidate import quarantine
     from app.modules.transfer.archive import unpack
     from app.infrastructure.uow import internal
-    from app.worker.queue import enqueue
+    from app.worker.jobs import enqueue
 
     path, _, _ = create(client)
     old = get(client, path)

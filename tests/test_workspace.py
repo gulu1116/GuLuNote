@@ -2,6 +2,7 @@ from unittest.mock import patch
 from sqlalchemy import select
 from app.core.types import uid, now
 from app.infrastructure.schema import jobs
+from app.worker.jobs import enqueue, publish
 from app.modules.ai.schema import providers, rules
 from api_client import API, bootstrap, post
 from settings_commands import batch, preview
@@ -86,7 +87,6 @@ def test_features(client, db):
         assert not bootstrap(client)["capabilities"]["ai"]
         with db.engine.begin() as c:
             from app.infrastructure.uow import locked_tx
-            from app.worker.queue import enqueue
             tx = locked_tx(db, c)
             jid = enqueue(tx, "legacy", {"provider_id": pid, "revision": 1}, uid())
             c.execute(jobs.update().where(jobs.c.id == jid).values(type="provider_test", state="succeeded"))
@@ -222,7 +222,7 @@ def test_workspace_batch(client, db):
 def test_old_jobs_and_permissions(client, db):
     import pytest
     from app.infrastructure.uow import internal
-    from app.worker.queue import enqueue, claim, publish
+    from app.worker.queue import claim
     from app.worker.main import run_once
     from app.core.errors import Problem
     from app.main import create_app
@@ -377,7 +377,6 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
     from app.infrastructure.uow import internal
     from app.modules.notes import service
     from app.modules.notes.schema import versions
-    from app.modules.workspace_settings import enqueue
     from app.worker.main import run_once
 
     def snapshot():

@@ -7,6 +7,7 @@ from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
 from app.core.errors import require
 from app.http import response, write_command
 from app.infrastructure.uow import SignedSnapshot
+from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.modules.catalog.service import folder
 from . import configuration
@@ -156,7 +157,7 @@ def register(app):
                     .where(
                         jobs.c.library_id == tx.lid,
                         jobs.c.payload_json["rule_id"].as_string() == id,
-                        jobs.c.state.in_(["pending", "running", "retry_wait"]),
+                        jobs.c.state.in_(ACTIVE_JOBS),
                     )
                     .values(state="cancelled", cancel_requested=True)
                 )

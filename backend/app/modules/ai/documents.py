@@ -11,6 +11,7 @@ from app.core.types import Empty
 from app.core.errors import require
 from app.http import response, write_command
 from app.infrastructure.uow import internal, locked_epoch
+from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from app.modules.assets.schema import assets
 from app.modules.catalog.service import path, paths_for
@@ -42,7 +43,7 @@ def queue(tx, id, cmd):
         .where(d.asset_id == id)
     ).first()
     if row and row.sha256 == a.sha256 and (
-        row.state == "ready" or row.job_state in {"pending", "running", "retry_wait"}
+        row.state == "ready" or row.job_state in ACTIVE_JOBS
     ):
         return {"job_id": row.job_id, "state": row.state}
     jid = enqueue(

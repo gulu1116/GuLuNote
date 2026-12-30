@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from app.core.errors import Problem, require
 from app.core.types import Counter, Expected, Input, Write
 from app.infrastructure.edit import check
+from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import libraries, jobs
 from app.infrastructure.uow import locked_library
 from app.http import response, write_command
@@ -92,7 +93,7 @@ def review(tx, cmd, expires):
             .where(rules.c.library_id == tx.lid, rules.c.enabled.is_(True)))])
         active = sorted([list(r) for r in tx.conn.execute(select(jobs.c.id, jobs.c.state).where(
             jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
-            jobs.c.state.in_(["pending", "retry_wait", "running"]),
+            jobs.c.state.in_(ACTIVE_JOBS),
             jobs.c.type.in_(["ai_auto_apply", "ai_auto_prepare", "ai_question", "ai_analysis", "provider_test"]),
         ))])
     # 单独重审当前额度下的清理。签入原设置修订，不创建新额度或变更通知。

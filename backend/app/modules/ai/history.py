@@ -6,9 +6,10 @@ from sqlalchemy import and_, func, select
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import iso
+from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import history_epochs, jobs
 from app.modules.notes import service as notes
-from . import sources, task_history
+from . import ACTIVE_REQUESTS, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
 
@@ -123,11 +124,10 @@ def grouped_citations(conn, request_ids):
     return evidence
 
 
-_RUNNING = ("queued", "generating")
-
-
 def _reported_state(row):
-    if row["state"] in _RUNNING and row["job_state"] in ("failed", "needs_confirmation", "cancelled"):
+    if row["state"] in ACTIVE_REQUESTS and row["job_state"] in (
+        "failed", "needs_confirmation", "cancelled",
+    ):
         return row["job_state"]
     return row["state"]
 
@@ -138,7 +138,7 @@ def event_pending(conn, library, id):
     ).where(requests.c.id == id)
     row = conn.execute(query).mappings().first()
     require(row and row["id"] == id, "NOT_FOUND", "请求不存在", 404)
-    return _reported_state(row) in _RUNNING
+    return _reported_state(row) in ACTIVE_REQUESTS
 
 
 def snapshots(conn, library, ids, *, include_evidence=True):
@@ -223,8 +223,8 @@ def _latest(conn, library, note_id):
 def analysis_state(conn, library, note_id):
     current = _latest(conn, library, note_id)
     active = current.where(
-        requests.c.state.in_(_RUNNING),
-        jobs.c.state.in_(["pending", "running", "retry_wait"]),
+        requests.c.state.in_(ACTIVE_REQUESTS),
+        jobs.c.state.in_(ACTIVE_JOBS),
     )
     success = current.where(requests.c.state == "completed")
     ids = conn.execute(select(

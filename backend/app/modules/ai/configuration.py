@@ -3,6 +3,7 @@
 from sqlalchemy import String, cast, func, select, tuple_, update
 from app.core.errors import require
 from app.infrastructure.schema import jobs
+from . import ACTIVE_REQUESTS
 from .schema import providers, requests
 
 
@@ -55,7 +56,7 @@ def check_revision(row, expected, message="模型配置已变化"):
 
 def cancel_requests(tx, id, *scope):
     active = list(tx.conn.scalars(select(requests.c.job_id).where(
-        requests.c.provider_id == id, requests.c.state.in_(["queued", "generating"]), *scope
+        requests.c.provider_id == id, requests.c.state.in_(ACTIVE_REQUESTS), *scope
     )))
     if active:
         tx.conn.execute(update(requests).where(requests.c.job_id.in_(active)).values(state="cancelled"))

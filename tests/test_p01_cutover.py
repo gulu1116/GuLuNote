@@ -12,7 +12,8 @@ from app.main import create_app
 from app.modules.ai.schema import batches, requests
 from app.supervisor.backup import backup, restore
 from app.supervisor.cutover import preview, release, current
-from app.worker.queue import claim, enqueue
+from app.worker.jobs import enqueue
+from app.worker.queue import claim
 from api_client import bootstrap, command, data, get, post
 
 

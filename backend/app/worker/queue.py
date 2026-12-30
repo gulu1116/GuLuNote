@@ -6,13 +6,8 @@ from app.infrastructure.schema import jobs
 from app.modules import features
 from app.infrastructure.uow import internal, locked_library
 
-from .jobs import enqueue, enqueue_many, fenced, publish
-
-__all__ = [
-    "TERMINAL", "detail", "cancel", "claim", "renew", "fail",
-    "enqueue", "enqueue_many", "fenced", "publish",
-]
-TERMINAL = {"succeeded", "failed", "cancelled", "needs_confirmation"}
+from . import TERMINAL_JOBS
+from .jobs import fenced
 
 
 def _job(conn, library, job_id, *columns):
@@ -30,13 +25,13 @@ def detail(conn, library, job_id):
         id=row["id"], state=row["state"], phase=row["phase"], attempt=row["attempt"],
         last_error=row["last_error"], result_json=row["result_json"],
         current=str(row["progress_current"]), total=str(row["progress_total"]),
-        can_cancel=row["type"] != "delete" and row["state"] not in TERMINAL,
+        can_cancel=row["type"] != "delete" and row["state"] not in TERMINAL_JOBS,
     )
 
 
 def _end_attempt(tx, job, state, **values):
     tx.conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(state=state, **values))
-    if job["type"] == "export" and state in TERMINAL:
+    if job["type"] == "export" and state in TERMINAL_JOBS:
         from app.modules.transfer.service import settle_exports
 
         settle_exports(tx, [(job["payload_json"]["transfer_id"], state)])
@@ -47,7 +42,7 @@ def cancel(tx, job_id):
     row = _job(tx.conn, tx.library, job_id, payload)
     require(row["type"] != "delete", "CANCEL_NOT_ALLOWED", "已确认的删除只能继续清理，不能撤销")
     state = row["state"]
-    if state not in TERMINAL:
+    if state not in TERMINAL_JOBS:
         state = "cancelled"
         _end_attempt(tx, row, state, cancel_requested=True)
     return {"job_id": job_id, "state": state}

@@ -6,7 +6,8 @@ from app.core.types import Empty, uid, now
 from app.core.errors import Problem
 from app.operations import transact
 from app.infrastructure.schema import changes, jobs, heads
-from app.worker.queue import enqueue, claim, publish
+from app.worker.jobs import enqueue, enqueue_many, publish
+from app.worker.queue import claim
 from trash_commands import recycle
 from library_state import snapshot
 
@@ -122,7 +123,6 @@ def test_http_atomic_replay_and_epoch(client, db):
 
 def test_batch_jobs_preserve_first_payload_and_return_order(db):
     from app.infrastructure.uow import locked_tx
-    from app.worker.queue import enqueue_many
 
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)

@@ -7,6 +7,7 @@ from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, publish, fenced
+from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, MAX_PARTS
 from .configuration import provider
@@ -31,7 +32,7 @@ def persist(tx, prepared):
                 requests.c.provider_revision == r["provider_revision"],
                 analyses.c.note_id == evidence["note_id"],
                 analyses.c.source_revision == evidence["source_revision"],
-                jobs.c.state.in_(["pending", "running", "retry_wait"]),
+                jobs.c.state.in_(ACTIVE_JOBS),
                 jobs.c.payload_json["analysis_mode"].as_string() == payload["analysis_mode"],
             )
         ).mappings().first()

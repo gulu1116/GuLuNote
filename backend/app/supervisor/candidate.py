@@ -7,6 +7,7 @@ import re
 from sqlalchemy import and_, create_engine, inspect, select
 from app.core.types import digest
 from app.infrastructure.schema import metadata
+from app.modules.ai import ACTIVE_REQUESTS
 from app.infrastructure.runtime_gate import atomic_json
 from app.platform.files import durable_write
 from .migrations import upgrade
@@ -57,7 +58,7 @@ def quarantine(tables, epoch):
         if job["state"] not in {"succeeded", "failed", "cancelled"}:
             job.update(state="needs_confirmation", cancel_requested=True)
     for request in tables["ai_requests"]:
-        if request["state"] in {"queued", "generating"}:
+        if request["state"] in ACTIVE_REQUESTS:
             request["state"] = "needs_confirmation"
     for rule in tables["ai_automation_rules"]:
         if rule["enabled"]:
