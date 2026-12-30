@@ -31,6 +31,13 @@ def test_export_checks_visible_notes_in_one_read_and_reports_first_failure(clien
         found = service.get_many(conn, lid, ids)
         assert [r["id"] for r in found] == ids and len(queries) == 2
         assert not ({"blocked", "folder"} & found[0].keys())
+        assert found[-2] is not found[-1] and found[-2] == found[-1]
+        headers = service.get_many(conn, lid, (key + " " for key in ids), body=False)
+        assert headers == [{k: v for k, v in row.items() if k != "markdown"} for row in found]
+        assert len(queries) == 3 and "markdown" not in queries[-1]
+        headers[-1]["title"] = "独立副本"
+        assert headers[-2]["title"] == found[-1]["title"]
+        assert service.get_many(conn, lid, []) == [] and len(queries) == 3
         missing = {"id": uid()}
         for pair, status in (([hidden, missing], 410), ([missing, hidden], 404)):
             with pytest.raises(Problem) as err:

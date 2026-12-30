@@ -17,7 +17,12 @@ from .history_limit import rotate
 from .document_parser import Markdown, linked_assets
 from .schema import notes, versions
 
-HEADER_COLUMNS = tuple(col for col in notes.c if col.name != "markdown")
+
+def _headers(table):
+    return tuple(col for col in table.c if col.name != "markdown")
+
+
+HEADER_COLUMNS = _headers(notes)
 
 save_hooks = []
 version_hooks = []
@@ -65,12 +70,25 @@ def require_available(n):
     require_folder(n["folder"], n["blocked"])
 
 
+def _lookup(*columns):
+    data = select(*columns)
+    query = with_folder_status(data, bindparam("lid")).where(
+        notes.c.id.in_(bindparam("ids", expanding=True))
+    )
+    return query, tuple(data.selected_columns.keys())
+
+
+_STATUS, _ = _lookup(notes.c.id, notes.c.state)
+_HEADER = _lookup(*HEADER_COLUMNS)
+_FULL = _lookup(notes)
+
+
 def _checked(c, lid, ids, query):
     """One snapshot, with the same first error as reading notes in caller order."""
     if not ids:
         return {}
-    rows = c.execute(with_folder_status(query, lid).where(notes.c.id.in_(ids))).mappings()
-    found = {n["id"]: n for n in rows}
+    rows = c.execute(query, {"lid": lid, "ids": ids})
+    found = {n.id: n for n in rows}
     for id in ids:
         n = found.get(id_key(id))
         if not n:
@@ -82,12 +100,12 @@ def _checked(c, lid, ids, query):
                 "笔记已删除" if deleted else "笔记不存在",
                 410 if deleted else 404,
             )
-        require_available(n)
+        require_available(n._mapping)
     return found
 
 
 def require_notes(c, lid, *ids):
-    _checked(c, lid, ids, select(notes.c.id, notes.c.state))
+    _checked(c, lid, ids, _STATUS)
 
 
 def visible_revisions(c, lid, ids):
@@ -96,12 +114,10 @@ def visible_revisions(c, lid, ids):
 
 def get_many(c, lid, ids, *, body=True):
     ids = list(ids)
-    query = select(notes) if body else select(*HEADER_COLUMNS)
+    query, keys = _FULL if body else _HEADER
     found = _checked(c, lid, ids, query)
-    return [
-        {k: v for k, v in found[id_key(id)].items() if k not in ("folder", "blocked")}
-        for id in ids
-    ]
+    # Only the selected note columns belong in the result, never the appended folder status.
+    return [dict(zip(keys, found[id_key(nid)], strict=False)) for nid in ids]
 
 
 def get(c, lid, id, *, body=True):
@@ -247,13 +263,13 @@ _HISTORY = select(versions).where(
     versions.c.library_id == bindparam("lid"), versions.c.note_id == bindparam("nid")
 )
 _VERSION = _HISTORY.where(versions.c.id == bindparam("vid"))
-_HEADERS = _HISTORY.with_only_columns(*(c for c in versions.c if c.name != "markdown")).order_by(
+_VERSION_HEADERS = _HISTORY.with_only_columns(*_headers(versions)).order_by(
     versions.c.created_at.desc(), versions.c.id.desc()
 )
 
 
 def version_rows(c, lid, nid, vid=None):
-    return c.execute(_HEADERS if vid is None else _VERSION, {"lid": lid, "nid": nid, "vid": vid})
+    return c.execute(_VERSION_HEADERS if vid is None else _VERSION, {"lid": lid, "nid": nid, "vid": vid})
 
 
 def snapshot_version(tx, n, op, kind, asset_ids=None):
