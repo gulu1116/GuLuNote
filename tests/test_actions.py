@@ -175,6 +175,41 @@ def test_dates_views_and_preview(actions, client):
     assert not ids("tasks?view=day&anchor_date=2026-12-19")
 
 
+def test_dateless_tasks_stay_in_review_and_skip_calendar_scans(actions, client, monkeypatch):
+    monkeypatch.setattr("app.modules.tasks.service.now", dates.now)
+    pending = actions(title="待安排", status="Todo")
+    finished = actions(title="已完成", status="Doing")
+    actions("/completion", finished, "PUT", completed=True)
+    actions(title="过期目标", plan_kind="week", plan_start="2026-11-30")
+    current = actions(title="本周事项", end_at="2026-12-16")
+
+    def read(path, **params):
+        response = client.get("/api/v1/" + path, params=params)
+        assert response.status_code == 200
+        return response.json()["data"]
+
+    result = read("actions/today", states="Todo,Done", group="unplanned")
+    assert (result["incomplete_tasks"], result["unplanned"]) == (3, 1)
+    group = result["groups"]["unplanned"]
+    assert (group["total"], group["done"]) == (2, 1)
+    assert [t["id"] for t in group["items"]] == [finished["id"], pending["id"]]
+    assert read("tasks", view="none")["total"] == 2
+
+    seen = set()
+    bounds = dates.bounds
+
+    def inspect(task, zone):
+        seen.add(task["id"])
+        return bounds(task, zone)
+
+    monkeypatch.setattr(dates, "bounds", inspect)
+    week = read("actions/plan", view="week", include_done=True)
+    assert (week["visible"], week["reschedule"]) == (1, 1)
+    assert read("tasks", view="week")["total"] == 1
+    assert current["id"] in seen
+    assert not seen.intersection({pending["id"], finished["id"]})
+
+
 def test_today_groups_and_paging(actions, client, monkeypatch):
     for count, fields in [
         (11, dict(end_at="2026-12-16T10:00+08:00")),

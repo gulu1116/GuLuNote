@@ -16,25 +16,11 @@ from app.core.types import canonical, digest
 from app.infrastructure import lan_scope
 from app.http import response
 from . import dates, links, listing
-from .read import AVAILABLE_TASK, OPEN_TASK
+from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, UNPLANNED, scan
 from .schema import tasks
 
 MAIN = ("overdue", "ending", "starting")
 REVIEW = ("missed", "reschedule", "unplanned")
-COLUMNS = (
-    "id",
-    "status",
-    "previous_status",
-    "completed_at",
-    "task_type",
-    "plan_kind",
-    "plan_start",
-    "start_utc",
-    "end_utc",
-    "start_date",
-    "due_date",
-    "created_at",
-)
 
 
 def resume(cursor, key, current, binding):
@@ -111,16 +97,19 @@ def sort_key(t, group, times):
         order = [int(not t["start_utc"]), str(start or t["plan_start"] or "")]
     return [
         *order,
-        int((t["previous_status"] if t["completed_at"] else t["status"]) != "Doing"),
+        int(t["status"] != "Doing"),
         t["created_at"].isoformat(),
         t["id"],
     ]
 
 
-def collect(conn, lid, text="", include_done=False):
-    query = select(*(tasks.c[k] for k in COLUMNS)).where(
-        tasks.c.library_id == lid, AVAILABLE_TASK if include_done else OPEN_TASK
-    )
+def collect(conn, lid, text, include_done, *, calendar=False):
+    query = select(
+        tasks.c.id, tasks.c.status, tasks.c.previous_status, tasks.c.completed_at,
+        tasks.c.task_type, tasks.c.created_at, *CALENDAR_FIELDS,
+    ).where(tasks.c.library_id == lid, AVAILABLE_TASK if include_done else OPEN_TASK)
+    if calendar:
+        query = query.where(~UNPLANNED)
     if text:
         query = query.where(
             or_(
@@ -128,8 +117,13 @@ def collect(conn, lid, text="", include_done=False):
                 tasks.c.description.contains(text, autoescape=True),
             )
         )
-    with conn.execute(query.execution_options(yield_per=128)) as stream:
-        yield from stream.mappings()
+    for task in scan(conn, query, 128):
+        # Group and order as before completion. Filter and count by actual state.
+        status = task["status"]
+        completed = task.pop("completed_at")
+        if completed:
+            task["status"] = task["previous_status"]
+        yield task, completed, status
 
 
 def materialize(db, conn, lib, ids, clock):
@@ -176,14 +170,13 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
     size = 5 if summary else limit
     groups = {n: Page(size if n in requested else 0, last) for n in MAIN + REVIEW}
     incomplete = 0
-    for t in collect(conn, lid, q.strip(), include_done="Done" in states):
-        completed = t["completed_at"]
+    for t, completed, status in collect(conn, lid, q.strip(), include_done="Done" in states):
         incomplete += int(not completed)
-        if t["status"] not in states:
+        if status not in states:
             continue
         # 完成仅改变展示和计数，保留原分组及排序。旧逾期、错过和待重排不跨日累积。
         times = dates.bounds(t, clock.timezone)
-        f = dates.facts(dict(t, completed_at=None) if completed else t, clock, times)
+        f = dates.facts(t, clock, times)
         earlier = completed and dates.day_key(completed, clock.timezone) != clock.today
         main = f["group"]
         if main and (not earlier or main != "overdue" or f["end_day"] == clock.today):

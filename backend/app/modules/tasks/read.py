@@ -1,6 +1,6 @@
 """Task rows shared by edits, link projections and project relations."""
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from app.core.errors import require
 from app.infrastructure.db import library_row
@@ -13,6 +13,17 @@ from .schema import task_links, tasks
 CURRENT_TASK = tasks.c.trashed_at.is_(None) & tasks.c.promoted_project_id.is_(None)
 AVAILABLE_TASK = CURRENT_TASK & tasks.c.cancelled_at.is_(None)
 OPEN_TASK = AVAILABLE_TASK & tasks.c.completed_at.is_(None)
+_ENDPOINTS = (tasks.c.start_date, tasks.c.start_utc, tasks.c.due_date, tasks.c.end_utc)
+CALENDAR_FIELDS = (tasks.c.plan_kind, tasks.c.plan_start, *_ENDPOINTS)
+UNPLANNED = and_(tasks.c.plan_kind == "none", *(field.is_(None) for field in _ENDPOINTS))
+
+
+def scan(conn, query, size):
+    """Make one short-lived dict per row for repeated scheduling lookups."""
+    with conn.execute(query.execution_options(yield_per=size)) as stream:
+        keys = tuple(stream.keys())
+        for row in stream:
+            yield dict(zip(keys, row, strict=True))
 
 
 def linked_note_ids(task_id):

@@ -101,11 +101,8 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     conflicts = set()
     reschedule = done = 0
     scope = dates.Window(start, stop, clock.timezone, view) if view in ("week", "month", "year") else None
-    for task in actions.collect(conn, lid, query, include_done):
+    for task, completed, _ in actions.collect(conn, lid, query, include_done, calendar=True):
         tid = task["id"]
-        completed = task["completed_at"]
-        if completed:
-            task = dict(task, completed_at=None, status=task["previous_status"])
         times = dates.bounds(task, clock.timezone)
         facts = dates.facts(task, clock, times)
         reschedule += int(not completed and facts["reschedule"])

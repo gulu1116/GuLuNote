@@ -12,7 +12,7 @@ from app.core.errors import Problem, require
 from app.core.types import canonical, digest
 from . import dates
 from .links import signed_rows
-from .read import AVAILABLE_TASK, CURRENT_TASK
+from .read import AVAILABLE_TASK, CALENDAR_FIELDS, CURRENT_TASK, UNPLANNED, scan
 from .schema import task_links, tasks
 
 
@@ -52,25 +52,24 @@ def keyword_candidate(text, needle):
 def filtered_page(conn, ordered, q, window, zone, boundary, limit):
     # 日期和全文折叠在同一有序流中判断。只保留当前页和一条续页记录。
     fields = [tasks.c.id, boundary.label("in_page")]
+    candidates = ordered
     if window:
-        fields.extend((tasks.c.plan_kind, tasks.c.plan_start, tasks.c.start_date,
-                       tasks.c.start_utc, tasks.c.due_date, tasks.c.end_utc))
-    scan = ordered
+        fields.extend(CALENDAR_FIELDS)
+        candidates = ordered.where(~UNPLANNED)
     if q:
         needle = q.casefold()
         text = func.concat(tasks.c.title, " ", tasks.c.description)
-        scan = scan.where(keyword_candidate(text, needle))
+        candidates = candidates.where(keyword_candidate(text, needle))
         fields.append(text.label("content"))
     total, ids = 0, []
-    with conn.execute(scan.with_only_columns(*fields).execution_options(yield_per=32)) as stream:
-        for task in stream.mappings():
-            if window and not window.matches(task, dates.bounds(task, zone)):
-                continue
-            if q and needle not in task["content"].casefold():
-                continue
-            total += 1
-            if task["in_page"] and len(ids) <= limit:
-                ids.append(task["id"])
+    for task in scan(conn, candidates.with_only_columns(*fields), 32):
+        if window and not window.matches(task, dates.bounds(task, zone)):
+            continue
+        if q and needle not in task["content"].casefold():
+            continue
+        total += 1
+        if task["in_page"] and len(ids) <= limit:
+            ids.append(task["id"])
     rows = conn.execute(ordered.where(tasks.c.id.in_(ids))).mappings().all() if ids else []
     return total, rows
 
@@ -99,9 +98,7 @@ def page(db, conn, view, anchor_date, completed, q, note_id, cursor, limit, stat
                             else tasks.c.completed_at.is_(None))
     window = None
     if view == "none":
-        query = query.where(tasks.c.plan_kind == "none", tasks.c.start_date.is_(None),
-                            tasks.c.due_date.is_(None), tasks.c.start_utc.is_(None),
-                            tasks.c.end_utc.is_(None))
+        query = query.where(UNPLANNED)
     elif view != "all":
         try:
             window = dates.view_window(view, anchor_date or today, timezone)

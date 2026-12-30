@@ -129,7 +129,7 @@ def facts(t, clock, times=None):
     s = t.get("start_date") or (day_key(start, zone) if start else None)
     e = t.get("due_date") or (day_key(end, zone) if end else None)
     a = t["plan_start"] if t["plan_kind"] == "day" else None
-    active = not any(t.get(k) for k in ("completed_at", "trashed_at", "cancelled_at"))
+    active = not (t.get("completed_at") or t.get("trashed_at") or t.get("cancelled_at"))
     point = s or a
     group = None
     if active:
