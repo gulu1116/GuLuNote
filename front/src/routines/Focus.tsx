@@ -1,3 +1,4 @@
+import { observeAfter } from "../lib/observe";
 import { primaryButton, secondaryButton } from "../components/buttons";
 import { formSubmit, bindValue, checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
@@ -64,27 +65,15 @@ function Picker({
   const [items, setItems] = useState<Target[]>();
   const [error, setError] = useState("");
   useEffect(() => {
-    const abort = new AbortController();
-    const timer = setTimeout(
-      () => {
-        api<Target[]>("/focus/targets?q=" + encodeURIComponent(query), {
-          signal: abort.signal,
-        })
-          .then((next) => {
-            if (abort.signal.aborted) return;
-            setError("");
-            setItems(next);
-          })
-          .catch((e) => {
-            if (!abort.signal.aborted) setError(e.message);
-          });
-      },
+    return observeAfter(
       query ? 150 : 0,
+      (signal) => api<Target[]>("/focus/targets?q=" + encodeURIComponent(query), { signal }),
+      (next) => {
+        setError("");
+        setItems(next);
+      },
+      (e) => setError(e.message),
     );
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
   }, [query]);
   return (
     <Modal title="选择专注对象" onClose={close}>

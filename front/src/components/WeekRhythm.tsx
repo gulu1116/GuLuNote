@@ -1,3 +1,4 @@
+import { observeAfter } from "../lib/observe";
 import { textButton } from "./buttons";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -32,27 +33,19 @@ export function WeekRhythm() {
   const tasks = data?.tasks;
   const loaded = useRef(false);
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () => {
+    return observeAfter(
+      loaded.current ? 800 : 0,
+      (signal) => {
         fail(false);
         read.current = Date.now();
-        api<Snapshot>("/reports/week", { signal: controller.signal })
-          .then((r) => {
-            if (controller.signal.aborted) return;
-            loaded.current = true;
-            set(r);
-          })
-          .catch(() => {
-            if (!controller.signal.aborted) fail(true);
-          });
+        return api<Snapshot>("/reports/week", { signal });
       },
-      loaded.current ? 800 : 0,
+      (r) => {
+        loaded.current = true;
+        set(r);
+      },
+      () => fail(true),
     );
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
   }, [day, attempt, generation, tasks]);
   useEffect(() => {
     // 回到页面时补读一次，间隔至少一分钟。

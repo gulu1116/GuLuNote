@@ -1,3 +1,4 @@
+import { observeAfter } from "../lib/observe";
 import {
   primaryButton,
   secondaryButton,
@@ -104,32 +105,20 @@ export default function Handoff() {
   const request = useRef({ key: "", id: "" });
   useEffect(() => {
     if (source) return;
-    const ctl = new AbortController();
     setSearching(true);
-    const timer = setTimeout(() => {
-      api("/handoff?q=" + encodeURIComponent(query), {
-        signal: ctl.signal,
-      })
-        .then((data) => {
-          if (!ctl.signal.aborted) {
-            list(data.items);
-            fail("");
-          }
-        })
-        .catch(() => {
-          if (!ctl.signal.aborted) {
-            list([]);
-            fail("读取笔记列表失败，请重新搜索。");
-          }
-        })
-        .finally(() => {
-          if (!ctl.signal.aborted) setSearching(false);
-        });
-    }, 170);
-    return () => {
-      ctl.abort();
-      clearTimeout(timer);
-    };
+    return observeAfter(
+      170,
+      (signal) => api("/handoff?q=" + encodeURIComponent(query), { signal }),
+      (data) => {
+        list(data.items);
+        fail("");
+      },
+      () => {
+        list([]);
+        fail("读取笔记列表失败，请重新搜索。");
+      },
+      () => setSearching(false),
+    );
   }, [query, source]);
   async function run(action: () => Promise<void>) {
     if (busy) return;

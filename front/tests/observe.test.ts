@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiRunning } from "../src/lib/providers";
-import { observeResult, pollStatus } from "../src/lib/observe";
+import { observeAfter, observeResult, pollStatus } from "../src/lib/observe";
 
 it.each(["resolve", "reject"] as const)(
   "ignores a previous request which completes with %s after remount",
@@ -122,6 +122,31 @@ describe("status polling", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([0, 150, 170, 800])("cancels delayed reads before and after %i ms", async (delay) => {
+    let release!: (result: string) => void;
+    const load = vi.fn((_signal: AbortSignal) =>
+      new Promise<string>((resolve) => { release = resolve; }),
+    );
+    const apply = vi.fn(), fail = vi.fn(), done = vi.fn();
+    const read = () => observeAfter(delay, load, apply, fail, done);
+    const cancel = read();
+    cancel();
+    const close = read();
+    if (delay) vi.advanceTimersByTime(delay - 1);
+    expect(load).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(delay ? 1 : 0);
+    expect(load).toHaveBeenCalledOnce();
+    const signal = load.mock.calls[0][0];
+    expect(signal.aborted).toBe(false);
+    close();
+    expect(signal.aborted).toBe(true);
+    release("stale");
+    await vi.runAllTimersAsync();
+    expect(apply).not.toHaveBeenCalled();
+    expect(fail).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
   });
 
   it("waits for a job response before scheduling, and stops at a terminal state", async () => {

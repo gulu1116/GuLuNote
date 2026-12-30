@@ -1,3 +1,4 @@
+import { observeAfter } from "../lib/observe";
 import { textButton } from "./buttons";
 import { bindValue, fixedSelect } from "./options";
 import { previewText } from "../lib/domain";
@@ -21,25 +22,16 @@ function useMatches(query: string, delay = 0) {
     setPage(undefined);
     setError("");
     if (!query) return;
-    const controller = new AbortController();
-    const fresh = () =>
-      !controller.signal.aborted && recoveryScope() === access;
-    const timer = window.setTimeout(() => {
-      api("/ai/materials?" + query, {
-        signal: controller.signal,
-        cache: "no-store",
-      })
-        .then((response) => {
-          if (fresh()) setPage(response);
-        })
-        .catch((e) => {
-          if (fresh()) setError(e.message);
-        });
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+    return observeAfter(
+      delay,
+      (signal) => api("/ai/materials?" + query, { signal, cache: "no-store" }),
+      (response) => {
+        if (recoveryScope() === access) setPage(response);
+      },
+      (e) => {
+        if (recoveryScope() === access) setError(e.message);
+      },
+    );
   }, [query, delay, access]);
   return { page, error };
 }

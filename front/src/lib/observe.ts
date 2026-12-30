@@ -27,6 +27,26 @@ export function observeResult<T>(
   };
 }
 
+// Wait even for a zero delay. Rapid changes can cancel the timer before
+// allocating a controller or starting a request.
+export function observeAfter<T>(
+  delay: number,
+  load: (signal: AbortSignal) => Promise<T>,
+  apply: (result: T) => void,
+  fail: (error: Error) => void,
+  settled?: () => void,
+) {
+  let stop: (() => void) | undefined;
+  const timer = setTimeout(() => {
+    const controller = new AbortController();
+    stop = observeResult(load(controller.signal), apply, fail, { controller, settled });
+  }, delay);
+  return () => {
+    clearTimeout(timer);
+    stop?.();
+  };
+}
+
 // Poll after each response. Live views retry errors indefinitely. A job with a
 // pending predicate stops at the first failure or terminal response.
 export function pollStatus<T>(
