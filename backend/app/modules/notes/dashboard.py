@@ -7,10 +7,9 @@ from . import read
 
 
 def listing(lid, *, include_archived=False, archived_only=False):
-    query = select(
-        *read.HEADER_COLUMNS,
-        func.substring(notes.c.markdown, 1, 320).label("excerpt"), folders.c.section_id,
-    ).join(folders, folders.c.id == notes.c.folder_id).where(
+    query = select(notes.c.id, folders.c.section_id).join(
+        folders, folders.c.id == notes.c.folder_id
+    ).where(
         notes.c.library_id == lid, notes.c.state == "active", folders.c.library_id == lid,
         folders.c.state == "active", notes.c.folder_id.not_in(
             blocked_descendants().where(folders.c.library_id == lid))
@@ -20,32 +19,56 @@ def listing(lid, *, include_archived=False, archived_only=False):
     return query if include_archived else query.where(notes.c.archived_at.is_(None))
 
 
-def _section_totals(query, *dimensions):
+_COLUMNS = (*read.HEADER_COLUMNS, func.substring(notes.c.markdown, 1, 320).label("excerpt"))
+
+
+def headers(window, *order, bounded=False):
+    """Sort only identifiers before reading excerpts unless the requested IDs already fit."""
+    ranked = window.order_by(*order)
+    if bounded:
+        return ranked.with_only_columns(*_COLUMNS, folders.c.section_id)
+    page = ranked.subquery()
+    return select(*_COLUMNS, page.c.section_id).join(page, page.c.id == notes.c.id).order_by(*order)
+
+
+_VISIBLE = listing(bindparam("lid"))
+
+
+def _section_totals(*dimensions):
     groups = sections.c.code, *dimensions
-    return query.with_only_columns(*groups, func.count()).join(
+    return _VISIBLE.with_only_columns(*groups, func.count()).outerjoin(
         sections, sections.c.id == folders.c.section_id
     ).group_by(*groups)
 
 
-SECTION_TOTALS = _section_totals(listing(bindparam("lid")))
+SECTION_TOTALS = _section_totals().where(sections.c.code.is_not(None))
+_HOME_TOTALS = _section_totals(notes.c.is_pinned)
+_RECENT = headers(_VISIBLE.limit(6), func.coalesce(notes.c.content_updated_at, notes.c.updated_at).desc(),
+                  notes.c.id.desc())
+_PINNED = headers(_VISIBLE.where(notes.c.is_pinned.is_(True)).limit(6), notes.c.updated_at.desc(),
+                  notes.c.id.desc())
 
 
-def home(conn, query, library, tree):
+def home(conn, library, tree):
     lid = library["id"]
     totals = dict(recent=0, pinned=0, inbox=0)
-    for section, pinned, count in conn.execute(_section_totals(query, notes.c.is_pinned)):
+    has_pins = False
+    for section, pinned, count in conn.execute(_HOME_TOTALS, {"lid": lid}):
+        has_pins = has_pins or pinned
+        # An orphan folder still contributes rows, but never a section count.
+        if section is None:
+            continue
         totals["recent"] += count
         if pinned:
             totals["pinned"] += count
         if section == "inbox":
             totals["inbox"] += count
 
-    def six(statement, stamp):
-        return [read.public(row, False) for row in conn.execute(statement.order_by(
-            stamp.desc(), notes.c.id.desc()).limit(6)).mappings()]
+    def six(statement):
+        return [read.public(row, False) for row in conn.execute(statement, {"lid": lid}).mappings()]
 
-    recent = six(query, func.coalesce(notes.c.content_updated_at, notes.c.updated_at))
-    pinned = six(query.where(notes.c.is_pinned.is_(True)), notes.c.updated_at) if recent else []
+    recent = six(_RECENT)
+    pinned = six(_PINNED) if has_pins else []
     rows = recent + pinned
     paths = {}
     if rows:

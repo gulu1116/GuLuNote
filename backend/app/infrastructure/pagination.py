@@ -35,10 +35,11 @@ def offset_for(cursor, limit, binding, secret):
         require(False, "INVALID_CURSOR", "游标无效", 422)
 
 
-def query_page(conn, query, cursor, limit, binding, secret):
-    """Read only this page from SQL while retaining signed, revision-bound cursors."""
+def query_page(conn, query, cursor, limit, binding, secret, *, project=None):
+    """Apply any projection after limiting the SQL page. Cursors remain bound to the original query."""
     offset = offset_for(cursor, limit, binding, secret)
-    rows = conn.execute(query.offset(offset).limit(limit + 1)).mappings().all()
+    window = query.offset(offset).limit(limit + 1)
+    rows = conn.execute(project(window) if project is not None else window).mappings().all()
     more = len(rows) > limit
     token = None
     if more:

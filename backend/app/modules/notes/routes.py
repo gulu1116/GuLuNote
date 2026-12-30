@@ -141,6 +141,14 @@ def register(app):
 
         with db.versioned_library() as (c, library, head):
             lid = library["id"]
+            ids = note_ids.split(",") if note_ids else []
+            require(len(ids) <= 50, "INVALID_INPUT", "Too many notes", 422)
+            require_head(head)
+            revision, tree = head["search_revision"], head["tree_revision"]
+            if home:
+                require(whole_library, "INVALID_INPUT", "Use home scope", 422)
+                return response(request, dashboard.home(c, library, tree))
+
             q = dashboard.listing(lid, include_archived=include_archived, archived_only=archived_only)
             if folder_id:
                 q = q.where(notes.c.folder_id == folder_id)
@@ -153,23 +161,19 @@ def register(app):
                     note_tags.c.library_id == lid, note_tags.c.tag_id == tag_id)))
             if under:
                 q = q.where(notes.c.folder_id.in_(descendants(lid, under)))
-            if note_ids:
-                ids = note_ids.split(",")
-                require(len(ids) <= 50, "INVALID_INPUT", "Too many notes", 422)
+            if ids:
                 q = q.where(notes.c.id.in_(ids))
-            require_head(head)
-            revision, tree = head["search_revision"], head["tree_revision"]
-            if home:
-                require(whole_library, "INVALID_INPUT", "Use home scope", 422)
-                return response(request, dashboard.home(c, q, library, tree))
             order = {"time": notes.c.updated_at.desc(), "title": notes.c.title,
                      "created": notes.c.created_at.desc()}[sort]
             result = query_page(
-                c, q.order_by(notes.c.is_pinned.desc(), order, notes.c.id),
+                c, q,
                 cursor, limit, [lid, library["epoch"], folder_id, str(revision), str(tree),
                                 include_archived, archived_only, section_id, tag_id, favorite,
                                 sort, under, note_ids],
                 (db.config.root / "secrets/session.key").read_bytes(),
+                project=lambda page: dashboard.headers(
+                    page, notes.c.is_pinned.desc(), order, notes.c.id, bounded=0 < len(ids) <= limit,
+                ),
             )
             if count:
                 result["total"] = c.scalar(q.with_only_columns(func.count(notes.c.id)))

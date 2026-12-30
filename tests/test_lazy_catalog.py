@@ -297,6 +297,42 @@ def test_scoped_branches_and_pages(client):
     assert page(cursor=cursor).status_code == 409
 
 
+def test_header_windows_keep_tie_order_and_skip_only_empty_pins(client, db, sql_calls):
+    from api_client import get
+    from app.core.types import now
+    from app.modules.notes.schema import notes
+
+    path = "/api/v1/notes"
+    ids = sorted(post(client, "/notes", title="同名", markdown="星" * 600).json()["data"]["id"]
+                 for _ in range(8))
+    stamp = now()
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).values(created_at=stamp, updated_at=stamp, content_updated_at=stamp))
+
+    sql_calls.clear()
+    page = get(client, path + "?home=true")
+    assert [r["id"] for r in page["recent"]] == ids[::-1][:6] and page["pinned"] == []
+    assert sum("notes.markdown" in q for q in sql_calls) == 1
+    for sort in ("time", "title", "created"):
+        base = f"{path}?limit=4&sort={sort}"
+        first = get(client, base)
+        last = get(client, base + "&cursor=" + first["next_cursor"])
+        rows = first["items"] + last["items"]
+        assert [r["id"] for r in rows] == ids and not last["has_more"]
+        assert all(row["excerpt"] == "星" * 320 and "markdown" not in row for row in rows)
+    direct = get(client, path + "?note_ids=" + ",".join(reversed(ids)))
+    assert direct["items"] == rows
+
+    # A dangling section is omitted from totals. The folder and its pin are still visible.
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == ids[0]).values(is_pinned=True))
+        conn.execute(update(folders).where(folders.c.id == rows[0]["folder_id"]).values(section_id=uid()))
+    assert get(client, path + "?section_counts=true")["counts"] == {}
+    page = get(client, path + "?home=true")
+    assert page["totals"] == dict(recent=0, pinned=0, inbox=0)
+    assert [row["id"] for row in page["pinned"]] == [ids[0]]
+
+
 def home_snapshot(client,db):
     from datetime import timedelta
     from sqlalchemy import update
