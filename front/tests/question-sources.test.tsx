@@ -5,9 +5,18 @@ import { ErrorMessage } from "../src/components/Primitives";
 import { PdfSources } from "../src/components/QuestionSources";
 import { testRoot, walk } from "./react-host";
 
-const session = vi.hoisted(() => ({ access: "first" }));
+const session = vi.hoisted(() => ({
+  access: "first",
+  listeners: new Set<() => void>(),
+}));
 const { api, write } = vi.hoisted(() => ({ api: vi.fn(), write: vi.fn() }));
-vi.mock("../src/data/session", () => ({ api, write, recoveryScope: () => session.access }));
+vi.mock("../src/data/session", () => ({
+  api, write, recoveryScope: () => session.access,
+  subscribeSession: (update: () => void) => {
+    session.listeners.add(update);
+    return () => session.listeners.delete(update);
+  },
+}));
 
 let root: ReturnType<typeof testRoot>;
 let nodes: ReturnType<typeof walk>;
@@ -169,4 +178,38 @@ it("keeps a failed extraction attached to its file selection", async () => {
   expect(message()).toBe("first file failed");
   await render("b");
   expect(message()).toBe("");
+});
+
+it("responds to a changed session with no parent rerender or outstanding poll", async () => {
+  const inform = () => act(async () => {
+    for (const update of session.listeners) update();
+  });
+  api.mockResolvedValue({ items: [pdfState("a")] });
+  await render("a");
+  expect(input().disabled).toBe(false);
+  await inform();
+  expect(api).toHaveBeenCalledTimes(1);
+  const next = delayed();
+  api.mockReturnValueOnce(next.promise);
+  session.access = "updated";
+  await inform();
+  expect(input().disabled).toBe(true);
+  expect(api).toHaveBeenCalledTimes(2);
+  await act(async () => next.resolve({ items: [pdfState("a")] }));
+  expect(input().disabled).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("keeps observing an unchanged file selection when permission changes mid-poll", async () => {
+  api.mockResolvedValue({ items: [pdfState("a", "running")] });
+  await render("a");
+  api.mockResolvedValue({ items: [pdfState("a")] });
+  session.access = "updated";
+  await act(async () => {
+    for (const update of session.listeners) update();
+  });
+  expect(input().disabled).toBe(false);
+  api.mockClear();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(api).not.toHaveBeenCalled();
 });

@@ -1,8 +1,8 @@
 import { secondaryButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useSubmission } from "../hooks/submission";
-import { api, recoveryScope, write } from "../data/session";
+import { api, recoveryScope, subscribeSession, write } from "../data/session";
 import { type Asset } from "../data/types";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ErrorMessage } from "./Primitives";
@@ -94,7 +94,7 @@ export function PdfSources({
   const [items, setItems] = useState<Document[]>([]);
   const { busy, active: reading, error, setError, submit } = useSubmission();
   const polling = items.some((d) => processing.has(d.state));
-  const access = recoveryScope();
+  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
   const scope = useMemo(
     () => ({ key, access, active: false, issued: 0, shown: 0 }),
     [key, access],

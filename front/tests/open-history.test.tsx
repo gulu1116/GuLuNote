@@ -39,6 +39,7 @@ vi.mock("../src/data/session", () => ({
   api: page.api,
   write: page.write,
   recoveryScope: () => page.scope,
+  subscribeSession: () => () => {},
   getLibraryEpoch: () => page.epoch,
   capabilities: () => ({ ai: page.ai }),
 }));
