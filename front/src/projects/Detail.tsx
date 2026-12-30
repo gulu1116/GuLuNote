@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -41,11 +42,7 @@ function ProjectExport({ id }: { id: string }) {
             包含项目说明、直属任务和成员笔记。引用、子项目、成果和提醒不随包导出。
           </p>
           <label>
-            <input
-              type="checkbox"
-              checked={assets}
-              onChange={(e) => include(e.target.checked)}
-            />{" "}
+            {checkbox(assets, include)}{" "}
             包含成员笔记附件
           </label>
           {error && <p role="alert">{error}</p>}
@@ -350,11 +347,7 @@ export function Detail({
             )}
             {children.length > 0 && (
               <label>
-                <input
-                  type="checkbox"
-                  checked={all}
-                  onChange={(e) => rollup(e.target.checked)}
-                />{" "}
+                {checkbox(all, rollup)}{" "}
                 含子项目
               </label>
             )}

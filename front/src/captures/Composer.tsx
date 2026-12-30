@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
 import { confirmDanger } from "../lib/confirm";
@@ -343,25 +344,17 @@ export function Composer({
           <div className="capture-options">
             {flags().period_enabled && (
               <label>
-                <input
-                  type="checkbox"
-                  checked={alone}
-                  onChange={(e) => setAlone(e.target.checked)}
-                />
+                {checkbox(alone, setAlone)}
                 只存时间线
               </label>
             )}
             {(Object.keys(options) as (keyof typeof options)[]).map((k) => (
               <label key={k}>
-                <input
-                  type="checkbox"
-                  disabled={
-                    ["lock", "continue", "highlight"].includes(k) &&
-                    !prefs.timestamps
-                  }
-                  checked={prefs[k]}
-                  onChange={(e) => prefer({ ...prefs, [k]: e.target.checked })}
-                />
+                {checkbox(
+                  prefs[k],
+                  (on) => prefer({ ...prefs, [k]: on }),
+                  ["lock", "continue", "highlight"].includes(k) && !prefs.timestamps,
+                )}
                 {options[k]}
               </label>
             ))}

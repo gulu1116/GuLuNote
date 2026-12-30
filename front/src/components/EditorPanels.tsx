@@ -1,3 +1,4 @@
+import { checkbox } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { authorization } from "../data/operations";
@@ -578,11 +579,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
           </p>
           <h3>标签建议</h3>
           <label className="checkline">
-            <input
-              type="checkbox"
-              checked={tag}
-              onChange={(e) => setTag(e.target.checked)}
-            />{" "}
+            {checkbox(tag, setTag)}{" "}
             添加标签：知识管理
           </label>
           {stale && (

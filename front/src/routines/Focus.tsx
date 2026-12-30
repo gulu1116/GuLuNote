@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, libraryScope } from "../data/session";
@@ -584,17 +585,10 @@ export default function Focus() {
               />
             </label>
             <label>
-              <input
-                type="checkbox"
-                checked={beep}
-                onChange={(e) => {
-                  setBeep(e.target.checked);
-                  localStorage.setItem(
-                    key() + "beep",
-                    e.target.checked ? "on" : "off",
-                  );
-                }}
-              />{" "}
+              {checkbox(beep, (on) => {
+                setBeep(on);
+                localStorage.setItem(key() + "beep", on ? "on" : "off");
+              })}{" "}
               完成时播放提示音
             </label>
             <div className="rt-row">
@@ -648,17 +642,11 @@ export default function Focus() {
             {issue && <span role="alert">{issue}</span>}
             {"Notification" in window && (
               <label>
-                <input
-                  type="checkbox"
-                  checked={notify}
-                  onChange={async (e) => {
-                    const on =
-                      e.target.checked &&
-                      (await Notification.requestPermission()) === "granted";
-                    setNotify(on);
-                    localStorage.setItem(key() + "notify", on ? "on" : "off");
-                  }}
-                />{" "}
+                {checkbox(notify, async (checked) => {
+                  const on = checked && (await Notification.requestPermission()) === "granted";
+                  setNotify(on);
+                  localStorage.setItem(key() + "notify", on ? "on" : "off");
+                })}{" "}
                 完成时发送设备通知
               </label>
             )}

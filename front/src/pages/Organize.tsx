@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
@@ -76,12 +77,7 @@ function Selection({
         {visible.map((id) => (
           <li key={id}>
             <label>
-              <input
-                type="checkbox"
-                checked={isChecked(id)}
-                disabled={!!busy}
-                onChange={(e) => check([id], e.target.checked)}
-              />
+              {checkbox(isChecked(id), (on) => check([id], on), !!busy)}
               {notes.get(id)?.title || "暂未读取标题"}
             </label>
             <Link to={"/notes/" + id}>查看笔记</Link>

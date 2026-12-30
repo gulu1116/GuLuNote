@@ -1,4 +1,4 @@
-import { selectOption } from "./options";
+import { checkbox, selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -533,14 +533,11 @@ export function AutoRules({
               />
             </label>
             <label className="checkline">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                disabled={!form.enabled && !ready(form.provider_id)}
-                onChange={(e) =>
-                  setForm({ ...form, enabled: e.target.checked })
-                }
-              />
+              {checkbox(
+                form.enabled,
+                (enabled) => setForm({ ...form, enabled }),
+                !form.enabled && !ready(form.provider_id),
+              )}
               启用规则，将匹配笔记发送到所选 AI 服务
             </label>
             {!ready(form.provider_id) && (

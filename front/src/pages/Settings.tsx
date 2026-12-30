@@ -1,4 +1,4 @@
-import { selectOption } from "../components/options";
+import { checkbox, selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { discard } from "../lib/confirm";
@@ -449,13 +449,9 @@ function SettingsPanel({ tab }: { tab: string }) {
                 ] as const
               ).map(([key, label]) => (
                 <label key={key}>
-                  <input
-                    type="checkbox"
-                    checked={!!prefs[key]}
-                    onChange={(e) =>
-                      setPrefs({ ...prefs, [key]: e.target.checked })
-                    }
-                  />
+                  {checkbox(!!prefs[key], (on) =>
+                    setPrefs({ ...prefs, [key]: on }),
+                  )}
                   {label}
                 </label>
               ))}

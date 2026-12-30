@@ -1,4 +1,4 @@
-import { entryOption } from "../components/options";
+import { checkbox, entryOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
@@ -377,28 +377,17 @@ export function Search() {
         </div>
         {!demoMode && (
           <label>
-            <input
-              type="checkbox"
-              checked={titleOnly}
-              onChange={(e) => filter("title", e.target.checked ? "1" : "0")}
-            />
+            {checkbox(titleOnly, (on) => filter("title", on ? "1" : "0"))}
             只查标题
           </label>
         )}
         <label>
-          <input
-            type="checkbox"
-            checked={record}
-            onChange={(e) => {
-              setRecord(e.target.checked);
-              try {
-                localStorage.setItem(
-                  "gulunote.searches.off",
-                  e.target.checked ? "0" : "1",
-                );
-              } catch {}
-            }}
-          />
+          {checkbox(record, (on) => {
+            setRecord(on);
+            try {
+              localStorage.setItem("gulunote.searches.off", on ? "0" : "1");
+            } catch {}
+          })}
           记录最近搜索
         </label>
       </div>

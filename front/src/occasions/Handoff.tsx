@@ -1,4 +1,4 @@
-import { titleOption } from "../components/options";
+import { checkbox, titleOption } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Primitives";
 import { Link } from "react-router-dom";
@@ -352,18 +352,12 @@ export default function Handoff() {
                     key={r.key}
                   >
                     <label>
-                      {!r.existing && (
-                        <input
-                          type="checkbox"
-                          disabled={
-                            busy || (!value.selected && selected.length >= 20)
-                          }
-                          checked={value.selected}
-                          onChange={(e) =>
-                            change(r.key, { selected: e.target.checked })
-                          }
-                        />
-                      )}{" "}
+                      {!r.existing &&
+                        checkbox(
+                          value.selected,
+                          (selected) => change(r.key, { selected }),
+                          busy || (!value.selected && selected.length >= 20),
+                        )}{" "}
                       {r.quote}
                     </label>
                     <small>

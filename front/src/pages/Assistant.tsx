@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import {
   listCollections,
   matchNotes,
@@ -976,12 +977,11 @@ export function Assistant() {
                 {!demoMode && (
                   <>
                     <label className="checkline">
-                      <input
-                        type="checkbox"
-                        checked={includeTasks}
-                        disabled={locked}
-                        onChange={(e) => changeAttachments({ includeTasks: e.target.checked })}
-                      />
+                      {checkbox(
+                        includeTasks,
+                        (includeTasks) => changeAttachments({ includeTasks }),
+                        locked,
+                      )}
                       附带我勾选的待办
                     </label>
                     {includeTasks && (
@@ -1048,17 +1048,10 @@ export function Assistant() {
             )}
             {!demoMode && (
               <label className="assistant-review">
-                <input
-                  type="checkbox"
-                  checked={reviewBeforeSend}
-                  onChange={(event) => {
-                    setReviewBeforeSend(event.target.checked);
-                    localStorage.setItem(
-                      reviewKey,
-                      String(event.target.checked),
-                    );
-                  }}
-                />
+                {checkbox(reviewBeforeSend, (on) => {
+                  setReviewBeforeSend(on);
+                  localStorage.setItem(reviewKey, String(on));
+                })}
                 每次发送前预览资料
               </label>
             )}

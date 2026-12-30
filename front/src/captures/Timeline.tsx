@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
 import { groupBy } from "../lib/group-by";
@@ -824,11 +825,7 @@ export function CapturePage() {
                 onChange={(e) => query(e.target.value)}
               />
               <label>
-                <input
-                  type="checkbox"
-                  checked={unprocessed}
-                  onChange={(e) => filter(e.target.checked)}
-                />
+                {checkbox(unprocessed, filter)}
                 仅未处理
               </label>
               {!picked && !manage && (

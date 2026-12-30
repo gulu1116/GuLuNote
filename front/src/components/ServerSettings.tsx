@@ -1,4 +1,4 @@
-import { selectOption } from "./options";
+import { checkbox, selectOption } from "./options";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, connect, write } from "../data/session";
@@ -635,11 +635,7 @@ export function ProviderSettings({
               />
             </label>
             <label className="checkline">
-              <input
-                type="checkbox"
-                checked={form.agent}
-                onChange={(e) => setForm({ ...form, agent: e.target.checked })}
-              />
+              {checkbox(form.agent, (agent) => setForm({ ...form, agent }))}
               允许在所选笔记中分步检索
             </label>
           </form>

@@ -1,3 +1,4 @@
+import { checkbox } from "../components/options";
 import {
   listCollections,
   matchNotes,
@@ -169,11 +170,7 @@ export function Knowledge() {
             <>
               {tab === "study" && (
                 <label className="checkline">
-                  <input
-                    type="checkbox"
-                    checked={due}
-                    onChange={(e) => setDue(e.target.checked)}
-                  />
+                  {checkbox(due, setDue)}
                   只看今天需要回顾的卡片
                 </label>
               )}

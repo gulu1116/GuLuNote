@@ -1,3 +1,4 @@
+import { checkbox } from "./options";
 import { codePointLength } from "../lib/unicode";
 import { useSubmission } from "../hooks/submission";
 import { copyText } from "../lib/clipboard";
@@ -137,11 +138,7 @@ export function SelectionRewrite({
         />
       </label>
       <label className="checkline">
-        <input
-          type="checkbox"
-          checked={context}
-          onChange={(e) => setContext(e.target.checked)}
-        />
+        {checkbox(context, setContext)}
         附带选段前后各最多500字作为上下文
       </label>
       <WorkflowRunner

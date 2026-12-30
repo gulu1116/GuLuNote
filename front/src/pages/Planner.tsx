@@ -1,4 +1,4 @@
-import { entryOption } from "../components/options";
+import { checkbox, entryOption } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
@@ -409,11 +409,7 @@ export function Planner() {
       )}
       {planned && (
         <label className="checkline">
-          <input
-            type="checkbox"
-            checked={showDone}
-            onChange={(e) => setShowDone(e.target.checked)}
-          />
+          {checkbox(showDone, setShowDone)}
           显示已完成
         </label>
       )}
