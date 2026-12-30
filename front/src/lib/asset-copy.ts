@@ -1,3 +1,4 @@
+import { mayReference } from "./markdown-links";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -8,7 +9,8 @@ type Destination = { start: number; end: number; id: string };
 
 // The label and title can contain other Markdown. Only the parser knows which
 // URL belongs to each link, image or reference definition.
-function parseAssets(source: string) {
+function assetDestinations(source: string, mode: "paste" | "export") {
+  if (!mayReference(source, "asset")) return [];
   const targets = new Map<object, Destination>();
   const locate: Handle = function ({ start, end }) {
     const node = this.stack[this.stack.length - 1];
@@ -27,7 +29,24 @@ function parseAssets(source: string) {
       { exit: { definitionDestination: locate, resourceDestination: locate } },
     ])
     .parse(source);
-  return { tree, targets };
+  if (mode === "export") return [...targets.values()];
+
+  const edits: Destination[] = [];
+  function visit(node: Root | RootContent) {
+    if (
+      "url" in node &&
+      /^asset:[a-f0-9-]{36}$/.test(node.url) &&
+      node.position
+    ) {
+      const target = targets.get(node);
+      if (!target || source.slice(target.start, target.end) !== node.url)
+        throw Error("无法安全识别图片引用，请使用附件面板重新插入。");
+      edits.push(target);
+    }
+    if ("children" in node) node.children.forEach(visit);
+  }
+  visit(tree);
+  return edits;
 }
 
 function replaceAssets(
@@ -49,29 +68,10 @@ export function exportAssetLinks(
   source: string,
   paths: ReadonlyMap<string, string>,
 ) {
-  const { targets } = parseAssets(source);
-  const edits = [...targets.values()].filter(({ id }) => paths.has(id));
-  return replaceAssets(source, edits, paths);
-}
-
-function pasteEdits(source: string) {
-  const { tree, targets } = parseAssets(source);
-  const edits: Destination[] = [];
-  function visit(node: Root | RootContent) {
-    if (
-      "url" in node &&
-      /^asset:[a-f0-9-]{36}$/.test(node.url) &&
-      node.position
-    ) {
-      const target = targets.get(node);
-      if (!target || source.slice(target.start, target.end) !== node.url)
-        throw Error("无法安全识别图片引用，请使用附件面板重新插入。");
-      edits.push(target);
-    }
-    if ("children" in node) node.children.forEach(visit);
-  }
-  visit(tree);
-  return edits;
+  const edits = assetDestinations(source, "export").filter(({ id }) =>
+    paths.has(id),
+  );
+  return edits.length ? replaceAssets(source, edits, paths) : source;
 }
 
 // Leave plain text and multiple cursors to CodeMirror. A decoded-only asset
@@ -83,7 +83,7 @@ export function sourcePaste(
   if (text.includes("asset:")) return paste(text);
   if (text.includes("&") || text.includes("asset\\:")) {
     try {
-      pasteEdits(text);
+      assetDestinations(text, "paste");
     } catch (error) {
       return Promise.reject(error);
     }
@@ -94,9 +94,7 @@ export async function copyPastedAssets(
   source: string,
   copy: (id: string) => Promise<string>,
 ): Promise<string> {
-  // Escaped destinations or character references must still be checked.
-  if (!source.includes("asset") && !source.includes("&")) return source;
-  const edits = pasteEdits(source);
+  const edits = assetDestinations(source, "paste");
   if (!edits.length) return source;
   const copies = new Map<string, string>();
   for (const { id } of edits)

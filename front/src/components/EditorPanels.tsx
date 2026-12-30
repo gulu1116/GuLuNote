@@ -26,7 +26,7 @@ import { Modal, ErrorMessage, Empty } from "./Primitives";
 import { MarkdownView, useAssetUrl } from "./MarkdownView";
 import { demoMode } from "../data/repository";
 import { canPreviewText, decodeText } from "../lib/text-preview";
-import { referencedNotes } from "../lib/note-links";
+import { referencedNotes } from "../lib/markdown-links";
 function AssetRow({
   asset,
   onDelete,

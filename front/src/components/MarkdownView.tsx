@@ -1,5 +1,5 @@
 import { referenceTitles } from "../data/listing";
-import { referencedNotes } from "../lib/note-links";
+import { referencedNotes } from "../lib/markdown-links";
 import { copyText } from "../lib/clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";

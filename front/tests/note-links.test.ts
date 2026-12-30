@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { referencedNotes } from "../src/lib/note-links";
+import { referencedNotes } from "../src/lib/markdown-links";
 
 it("反向引用包含引用式链接，排除代码和未使用的定义", () => {
   const id = "c0ae316a-032a-4b79-8c2c-59d607c8ca10";
@@ -27,6 +27,16 @@ it("leaves code, IME, escaped marks and ordinary slashes untouched", () => {
   const link = autoLink(id, "[目标]");
   expect(referencedNotes(link).has(id)).toBe(true);
   expect(richDocument(link).serialize(richDocument(link).content)).toBe(link);
+});
+
+it("recognizes autolinks, escaped colons and entities without a literal scheme", () => {
+  const id = "12345678-1234-4123-8123-123456789abc";
+  for (const text of [
+    "<note:" + id + ">",
+    "[x](note\\:" + id + ")",
+    "[x][ref]\n\n[ref]: &#110;&#111;&#116;&#101;&#58;" + id,
+  ])
+    expect([...referencedNotes(text)]).toEqual([id]);
 });
 
 it("resolves later definitions in link order without carrying over the previous note", () => {

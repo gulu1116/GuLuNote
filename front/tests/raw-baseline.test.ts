@@ -2,7 +2,7 @@ import { it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { richDocument } from "../src/lib/rich-document";
-import { referencedNotes } from "../src/lib/note-links";
+import { referencedNotes } from "../src/lib/markdown-links";
 const dir = new URL("../../contracts/markdown-fixtures/", import.meta.url);
 const hashes = JSON.parse(readFileSync(new URL("sha256.json", dir), "utf8"));
 for (const f of readdirSync(dir).filter((f) => f.endsWith(".md"))) {

@@ -7,7 +7,7 @@ import { api } from "../data/session";
 import { savePendingEditor } from "../data/pending-editor";
 import { type Note } from "../data/types";
 import { ErrorMessage } from "./Primitives";
-import { referencedNotes } from "../lib/note-links";
+import { referencedNotes } from "../lib/markdown-links";
 
 type Related = {
   id: string;

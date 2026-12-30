@@ -4,7 +4,17 @@ import type { Link, LinkReference, Root, RootContent } from "mdast";
 
 const parser = unified().use(remarkParse);
 
+// An internal link needs an opener. Character references can encode its scheme.
+export function mayReference(source: string, scheme: "note" | "asset") {
+  return (
+    (source.includes("[") || source.includes("<")) &&
+    (source.includes(scheme) || source.includes("&"))
+  );
+}
+
 export function referencedNotes(source: string): Set<string> {
+  const ids = new Set<string>();
+  if (!mayReference(source, "note")) return ids;
   const definitions = new Map<string, string>();
   const links: (Link | LinkReference)[] = [];
   function visit(node: Root | RootContent) {
@@ -14,7 +24,6 @@ export function referencedNotes(source: string): Set<string> {
   }
   visit(parser.parse(source));
   // Definitions may follow their uses. Resolve links in document order.
-  const ids = new Set<string>();
   for (const link of links) {
     const url =
       link.type === "link" ? link.url : definitions.get(link.identifier);
