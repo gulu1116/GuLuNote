@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTaskQuery } from "../hooks/task-query";
 import { useLibrary } from "../data/context";
 import { api, libraryScope } from "../data/session";
 import { readTask } from "../data/tasks";
@@ -17,10 +18,7 @@ export function useTaskWindow(
 ) {
   const { data, accessDenied, mode } = useLibrary();
   const [window, set] = useState<Window>();
-  const [loading, wait] = useState(false),
-    [error, fail] = useState("");
-  const [attempt, retry] = useState(0),
-    serial = useRef(0);
+  const { loading, error, fail, version, refresh, invalidate, run } = useTaskQuery();
   const active = enabled && mode === "api" && !accessDenied;
   const params = new URLSearchParams({
     view: view === "long" ? "none" : view,
@@ -37,17 +35,15 @@ export function useTaskWindow(
   ]);
   const expanded = useRef({ key, size: 0 });
   const result = active && window?.key === key ? window : undefined;
-  async function load(next?: string) {
-    const id = ++serial.current;
-    wait(true);
-    try {
+  const load = (next?: string) =>
+    run(next, async (current) => {
       const wanted = expanded.current.key === key ? expanded.current.size : 0;
       const items: Task[] = [];
       let total, after = next;
       do {
         if (after) params.set("cursor", after);
         const page = await api("/tasks?" + params);
-        if (serial.current !== id) return;
+        if (!current()) return;
         const rows: Task[] = page.items.map(readTask);
         if (rows.some((t) => !sameScope(data?.taskScope, t.scope)))
           throw Error("知识库已变化，请刷新后再试。");
@@ -64,30 +60,18 @@ export function useTaskWindow(
         next: after,
       });
       fail("");
-    } catch (e) {
-      if (serial.current !== id) return;
-      if (next && (e as { status?: number }).status === 409) {
-        retry((n) => n + 1);
-        return;
-      }
-      fail((e as Error).message);
-    } finally {
-      if (serial.current === id) wait(false);
-    }
-  }
+    });
   useEffect(() => {
     if (active) void load();
     else set(undefined);
-    return () => {
-      serial.current++;
-    };
-  }, [key, data?.tasks, active, attempt]);
+    return invalidate;
+  }, [key, data?.tasks, active, version]);
   const controls = active && (
     <div className="inline-note">
       {error && (
         <p role="alert">
           {error} {result ? "保留上次结果" : "仅显示本机缓存"}{" "}
-          <button className="text-button" onClick={() => retry((n) => n + 1)}>
+          <button className="text-button" onClick={refresh}>
             重试
           </button>
         </p>

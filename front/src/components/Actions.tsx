@@ -1,7 +1,8 @@
 import { AnchoredMenu, CardIcon, Icon } from "./Primitives";
 import { ask } from "../lib/confirm";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useTaskQuery } from "../hooks/task-query";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/session";
 import { dueToday, readTask, type TaskCommand } from "../data/tasks";
@@ -225,10 +226,8 @@ export function Actions({
   );
   const [filters, showFilters] = useState(false);
   const selected = new Set(states.split(",").map((s) => s.trim()));
-  const [limit, size] = useState(10),
-    [version, refresh] = useState(0);
-  const [error, fail] = useState(""),
-    [loading, load] = useState(false);
+  const [limit, size] = useState(10);
+  const { loading, error, fail, version, refresh: reload, invalidate, run } = useTaskQuery();
   const [snapshot, show] = useState<Snapshot>();
   const scope = libraryScope(),
     zone = data!.preferences.timezone || "Asia/Shanghai";
@@ -242,9 +241,7 @@ export function Actions({
     review,
     term,
   ]);
-  const request = useRef(0);
   const { perform, busy, notice } = useTaskAction(states === defaults);
-  const reload = () => refresh((n) => n + 1);
   function toggle(value: string) {
     try {
       localStorage.setItem(stateKey(), value);
@@ -279,18 +276,16 @@ export function Actions({
       document.removeEventListener("visibilitychange", focus);
     };
   }, [compact]);
-  async function fetchPage(group?: Group, cursor?: string) {
-    const gen = ++request.current;
-    load(true);
-    const p = new URLSearchParams({ states, limit: String(limit) });
-    if (term) p.set("q", term);
-    if (group) p.set("group", group);
-    if (cursor) p.set("cursor", cursor);
-    try {
+  const fetchPage = (group?: Group, cursor?: string) =>
+    run(cursor, async (current) => {
+      const p = new URLSearchParams({ states, limit: String(limit) });
+      if (term) p.set("q", term);
+      if (group) p.set("group", group);
+      if (cursor) p.set("cursor", cursor);
       const raw = await api(
         (compact ? "/dashboard/summary?" : "/actions/today?") + p,
       );
-      if (request.current !== gen || !sameScope(data!.taskScope, raw)) return;
+      if (!current() || !sameScope(data!.taskScope, raw)) return;
       const read = (r: any) => normalizeTask(readTask(r), raw.timezone);
       const next: Snapshot = {
         ...raw,
@@ -306,7 +301,7 @@ export function Actions({
           p.set("group", name);
           p.set("cursor", result.next_cursor);
           const more = await api("/actions/today?" + p);
-          if (request.current !== gen || !sameScope(data!.taskScope, more))
+          if (!current() || !sameScope(data!.taskScope, more))
             return;
           result.items.push(...more.groups[name].items.map(read));
           result.next_cursor = more.groups[name].next_cursor;
@@ -322,24 +317,12 @@ export function Actions({
       cache.set(key, next);
       show(next);
       fail("");
-    } catch (e) {
-      if (request.current !== gen) return;
-      if (cursor && (e as { status?: number }).status === 409) {
-        reload();
-        return;
-      }
-      fail((e as Error).message);
-    } finally {
-      if (request.current === gen) load(false);
-    }
-  }
+    });
   useEffect(() => {
     show(cache.get(key));
     fail("");
     if (mode === "api" && !accessDenied) void fetchPage(review);
-    return () => {
-      request.current++;
-    };
+    return invalidate;
   }, [key, version, data?.tasks, mode, accessDenied]);
   const snap = accessDenied ? undefined : snapshot;
   useEffect(() => {

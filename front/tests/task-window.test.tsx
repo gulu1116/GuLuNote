@@ -82,3 +82,41 @@ it("reloads expanded task pages in order and rejects later pages from another ep
   expect(api.mock.calls.at(-1)![0]).not.toContain("cursor=");
   act(() => root.unmount());
 });
+
+it("ignores superseded task responses even when an old request fails after the next one succeeded", async () => {
+  const root = testRoot();
+  let current!: ReturnType<typeof useTaskWindow>;
+  function Reader({ q }: { q: string }) {
+    current = useTaskWindow("all", "2026-03-01", q, "", true, true);
+    return null;
+  }
+  let reject!: (reason: Error) => void, resolve!: (page: unknown) => void;
+  const page = (id: string) => ({
+    items: [{ ...scope, id, note_ids: [] }],
+    total: 1,
+  });
+  api
+    .mockReturnValueOnce(
+      new Promise((_, r) => {
+        reject = r;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    )
+    .mockResolvedValueOnce(page("latest"));
+  for (const q of ["a", "ab", "abc"])
+    await act(async () => root.render(<Reader q={q} />));
+  await act(async () => {
+    resolve(page("stale"));
+    reject(Error("old error"));
+  });
+  expect(current.result?.items.map((x) => x.id)).toEqual(["latest"]);
+  const status = walk(current.controls);
+  expect(status).not.toContain("old error");
+  expect(status).not.toContain("正在更新…");
+  expect(api).toHaveBeenCalledTimes(3);
+  act(() => root.unmount());
+});

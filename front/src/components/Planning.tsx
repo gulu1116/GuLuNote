@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
+import { useTaskQuery } from "../hooks/task-query";
 import { useLibrary } from "../data/context";
 import { api, capabilities } from "../data/session";
 import { readTask, taskKey } from "../data/tasks";
@@ -109,10 +110,8 @@ export function Planning({
 }) {
   const { data, accessDenied } = useLibrary();
   const { perform, busy, notice } = useTaskAction(showDone);
-  const [snapshot, show] = useState<Snapshot>(),
-    [error, fail] = useState(""),
-    [loading, wait] = useState(false);
-  const [version, reload] = useState(0);
+  const [snapshot, show] = useState<Snapshot>();
+  const { loading, error, fail, version, refresh, invalidate, run } = useTaskQuery();
   const [adding, add] = useState(""),
     [draft, type] = useState(""),
     [creating, create] = useState<Task>();
@@ -126,8 +125,7 @@ export function Planning({
     if (adding) entry.current?.scrollIntoView({ block: "nearest" });
   }, [adding]);
   const drag = useRef<Move | undefined>(undefined),
-    edge = useRef<number | undefined>(undefined),
-    request = useRef(0);
+    edge = useRef<number | undefined>(undefined);
   const week = view === "week";
   const year = view === "year";
   const unit = year ? "year" : week ? "week" : "month";
@@ -143,23 +141,20 @@ export function Planning({
     next = planDate(unit, anchor, 1);
   const firstMonth =
     view === "future" && anchor.slice(0, 7) === now.slice(0, 7);
-  const refresh = () => reload((n) => n + 1);
-  async function fetchDay(day?: string, cursor?: string) {
-    const id = ++request.current;
-    const p = new URLSearchParams({
-      view,
-      anchor_date: anchor,
-      include_done: String(showDone),
-      q: query,
-    });
-    if (day && cursor) {
-      p.set("day", day);
-      p.set("cursor", cursor);
-    }
-    wait(true);
-    try {
+  const fetchDay = (day?: string, cursor?: string) =>
+    run(cursor, async (current) => {
+      const p = new URLSearchParams({
+        view,
+        anchor_date: anchor,
+        include_done: String(showDone),
+        q: query,
+      });
+      if (day && cursor) {
+        p.set("day", day);
+        p.set("cursor", cursor);
+      }
       const result = await api("/actions/plan?" + p);
-      if (id !== request.current || !sameScope(data!.taskScope, result)) return;
+      if (!current() || !sameScope(data!.taskScope, result)) return;
       const days: Record<string, Cell> =
         day && snapshot ? { ...snapshot.days } : {};
       for (const d of Object.keys(result.days)) {
@@ -176,7 +171,7 @@ export function Planning({
           p.set("day", d);
           p.set("cursor", days[d].next_cursor!);
           const more = await api("/actions/plan?" + p);
-          if (id !== request.current || !sameScope(data!.taskScope, more))
+          if (!current() || !sameScope(data!.taskScope, more))
             return;
           days[d].items.push(
             ...more.days[d].items.map((r: any) => read(r, result.timezone)),
@@ -186,23 +181,11 @@ export function Planning({
       }
       show({ ...result, days, period });
       fail("");
-    } catch (e) {
-      if (id !== request.current) return;
-      if (cursor && (e as any).status === 409) {
-        refresh();
-        return;
-      }
-      fail((e as Error).message);
-    } finally {
-      if (id === request.current) wait(false);
-    }
-  }
+    });
   useEffect(() => {
     if (!accessDenied) void fetchDay();
     else show(undefined);
-    return () => {
-      request.current++;
-    };
+    return invalidate;
   }, [
     periodStart,
     view,
