@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import re
 from typing import Literal
 from pydantic import Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, null, select, update
 from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
@@ -61,12 +61,14 @@ def rows(conn, lid):
     )
 
 
-def records(conn, lid):
+def records(conn, lid, *scope, visible=()):
+    """Retain check dates for streaks, and remarks only for rendered calendar cells."""
     data = defaultdict(dict)
-    for key, day, note in conn.execute(
-        select(c.c.habit_id, c.c.day, c.c.remark).where(c.c.library_id == lid)
-    ):
-        data[key][day] = note
+    remark = case((c.c.day.in_(visible), c.c.remark)) if visible else null()
+    query = select(c.c.habit_id, c.c.day, remark).where(c.c.library_id == lid, *scope)
+    with conn.execute(query.execution_options(yield_per=512)) as result:
+        for key, day, note in result:
+            data[key][day] = note
     return data
 
 
@@ -83,54 +85,68 @@ def span(start, end):
     return (start + DAY * i for i in range((end - start).days + 1))
 
 
-def summary(conn, library, start, end, *, clock=None, data=None):
-    from app.modules.tasks.dates import Clock
+def streaks(row, checked, end, today):
+    current = longest = 0
+    last = None
+    end = min(end, row["end_day"] or end)
 
-    today = (clock or Clock.read(conn, library)).today
-    goals, checks = data if data else (rows(conn, library["id"]), records(conn, library["id"]))
-    end = min(end, today)
+    def missed(until):
+        # One missed planned day breaks a run. Ignore unscheduled days and unfinished today.
+        return last and last < until and any(planned(row, d) for d in span(last + DAY, until))
+
+    for day in sorted(checked):
+        if day > end:
+            break
+        if not planned(row, day):
+            continue
+        if missed(day - DAY):
+            current = 0
+        current += 1
+        longest = max(longest, current)
+        last = day
+    if missed(min(end, today - DAY)):
+        current = 0
+    return dict(current=current, longest=longest, last_day=str(last) if last else None)
+
+
+def _summary(goals, checks, start, end, today, *, totals_only=False):
     days = {d: dict(day=str(d), done=0, due=0) for d in span(start, end)}
     targets = []
     for row in goals:
         key = row["id"]
-        due = done = current = longest = 0
-        last = None
-        # 未计划日不清空连续次数，今天尚未结束时也保留昨天的连续数。
-        for day in span(row["start_day"], min(end, row["end_day"] or end)):
-            if not planned(row, day):
-                continue
-            hit = day in checks[key]
-            if day in days:
+        checked = checks[key]
+        due = done = 0
+        for day in span(max(start, row["start_day"]), min(end, row["end_day"] or end)):
+            if planned(row, day):
+                stats = days[day]
+                hit = day in checked
                 due += 1
                 done += hit
-                days[day]["due"] += 1
-                days[day]["done"] += hit
-            if hit:
-                current += 1
-                longest = max(longest, current)
-                last = str(day)
-            elif day < today:
-                current = 0
-        targets.append(
-            dict(
-                id=key,
-                title=row["title"],
-                start_day=str(row["start_day"]),
-                area_id=row["area_id"],
-                due=due,
-                done=done,
-                current=current,
-                longest=longest,
-                last_day=last,
-            )
-        )
+                stats["due"] += 1
+                stats["done"] += hit
+        if not totals_only:
+            targets.append(dict(
+                id=key, title=row["title"], start_day=str(row["start_day"]), area_id=row["area_id"],
+                due=due, done=done, **streaks(row, checked, end, today),
+            ))
     return dict(
-        done=sum(t["done"] for t in targets),
-        due=sum(t["due"] for t in targets),
+        done=sum(d["done"] for d in days.values()),
+        due=sum(d["due"] for d in days.values()),
         full_days=sum(0 < d["due"] == d["done"] for d in days.values()),
         days=list(days.values()),
         targets=targets,
     )
+
+
+def summary(conn, library, start, end, *, totals_only=False):
+    from app.modules.tasks.dates import Clock
+
+    today = Clock.read(conn, library).today
+    end = min(end, today)
+    goals = rows(conn, library["id"])
+    scope = c.c.day.between(start, end) if totals_only else c.c.day <= end
+    checks = records(conn, library["id"], scope) if goals else {}
+    return _summary(goals, checks, start, end, today, totals_only=totals_only)
 
 
 def diary_refs(conn, lid):
@@ -158,18 +174,18 @@ def snapshot(conn, library, clock, flags, week, month):
     require(week <= today, "INVALID_DATE", "尚未到这一周。", 422)
     month = (month or today).replace(day=1)
     lid = library["id"]
-    goals, checks = rows(conn, lid), records(conn, lid)
-    info = summary(
-        conn, library, today - DAY * today.weekday(), today, clock=clock, data=(goals, checks)
-    )
+    goals = rows(conn, lid)
     days = list(span(week, week + DAY * 6))
     calendar = list(span(month, (month + DAY * 32).replace(day=1) - DAY))
+    visible = {*calendar, *days, today}
+    checks = records(conn, lid, visible=visible) if goals else {}
+    info = _summary(goals, checks, today - DAY * today.weekday(), today, today)
     targets = []
     refs = diary_refs(conn, lid) if any(r["status"] == "archived" for r in goals) else {}
     for row, stats in zip(goals, info["targets"]):
         key = row["id"]
         cells = {}
-        for d in {*calendar, *days, today}:
+        for d in visible:
             if planned(row, d):
                 cells[str(d)] = checks[key].get(d)
         targets.append(

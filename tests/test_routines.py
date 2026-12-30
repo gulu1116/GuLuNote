@@ -60,6 +60,45 @@ def test_focus_cancel_stop_and_overlap(client, clock):
     assert get(client, F)["details"]["seconds"] == 36 * 60
 
 
+def test_long_habit_history_keeps_streaks_without_visiting_every_empty_year(client, clock, monkeypatch):
+    from app.modules.routines import habits
+
+    key = post(client, H, action="create", title="Read", start_day="1900-01-01")["id"]
+    for revision, day in enumerate(["2026-11-23", "1900-01-01", "2026-11-22"], 1):
+        post(client, H, action="check", id=key, revision=revision, day=day, remark=day, done=True)
+    original = habits.planned
+    visits = 0
+
+    def count(row, day):
+        nonlocal visits
+        visits += 1
+        return original(row, day)
+
+    monkeypatch.setattr(habits, "planned", count)
+    row = get(client, H + "?week=1900-01-01&month=2026-11-01")["targets"][0]
+    assert (row["current"], row["longest"], row["last_day"]) == (2, 2, "2026-11-23")
+    assert row["cells"]["1900-01-01"] == "1900-01-01"
+    assert row["cells"]["2026-11-23"] == "2026-11-23"
+    assert row["cells"]["2026-11-24"] is None
+    assert visits < 100
+
+
+def test_habit_aggregates_skip_remarks_and_respect_the_report_cutoff(client, clock, sql_calls):
+    key = post(client, H, action="create", title="Study", start_day="2026-10-31")["id"]
+    for revision, day in enumerate(["2026-10-31", "2026-11-01", "2026-11-02"], 1):
+        post(client, H, action="check", id=key, revision=revision, day=day, remark="历史备注", done=True)
+    sql_calls.clear()
+    stats = get(client, "/api/v1/reports/time?start=2026-11-01&end=2026-11-01")["time"]["habits"]
+    item = stats["targets"][0]
+    assert (item["current"], item["longest"], item["last_day"]) == (2, 2, "2026-11-01")
+    assert (stats["due"], stats["done"], stats["full_days"]) == (1, 1, 1)
+    month = get(client, "/api/v1/periods/month/2026-11-01")
+    assert any(row[0] == "打卡" and row[2] == "2/24 · 全勤 2 天" for row in month["items"])
+    reads = [q for q in sql_calls if "FROM habit_checks" in q]
+    assert len(reads) == 2 and all("habit_checks.remark" not in q for q in reads)
+    assert "habit_checks.day BETWEEN" in reads[-1]
+
+
 def test_weekdays_rules_and_undo(client, clock):
     clock("2026-11-26T12:00")
     post(client, H, action="create", title="Reading", weekdays=[0, 2, 4], start_day="2026-11-23")
