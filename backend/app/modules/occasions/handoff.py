@@ -12,7 +12,7 @@ from app.http import response, write_command
 from app.modules import features
 from app.modules.ai import actions
 from app.modules.ai.commands import ActionInput
-from app.modules.ai.history import readable
+from app.modules.ai.history import grouped_citations, readable
 from app.modules.ai.schema import requests, citations
 from app.modules.captures import inline, conversion
 from app.modules.notes.document_parser import TEMPLATES, checkboxes
@@ -50,12 +50,18 @@ def saved_analysis(tx, row):
         .order_by(requests.c.created_at.desc())
         .limit(8)
     )
-    for rid, result, scope in tx.conn.execute(q):
-        if scope.get("kind") != "selected_notes" or scope.get("note_ids") != [row["id"]]:
-            continue
-        evidence = (
-            tx.conn.execute(select(citations).where(citations.c.request_id == rid)).mappings().all()
-        )
+    # 先限制最近八条，再排除范围不合的请求，不用更早的分析补位。
+    candidates = {
+        rid: result for rid, result, scope in tx.conn.execute(q)
+        if scope.get("kind") == "selected_notes" and scope.get("note_ids") == [row["id"]]
+    }
+    if not candidates:
+        return
+    c = citations.c
+    sources = grouped_citations(tx.conn, candidates, c.source_kind, c.note_id,
+                                c.state, c.source_revision, c.content_hash)
+    for rid, result in candidates.items():
+        evidence = sources[rid]
         if not evidence or not all(
             e["source_kind"] == "note"
             and e["note_id"] == row["id"]

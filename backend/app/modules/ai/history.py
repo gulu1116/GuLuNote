@@ -117,9 +117,10 @@ def selected_hashes(tx, rows):
     return result
 
 
-def grouped_citations(conn, request_ids):
+def grouped_citations(conn, request_ids, *fields):
     evidence = defaultdict(list)
-    for row in conn.execute(select(citations).where(citations.c.request_id.in_(request_ids))).mappings():
+    query = select(citations.c.request_id, *fields) if fields else select(citations)
+    for row in conn.execute(query.where(citations.c.request_id.in_(request_ids))).mappings():
         evidence[row["request_id"]].append(dict(row))
     return evidence
 

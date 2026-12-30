@@ -1,21 +1,9 @@
 from datetime import timedelta
 from sqlalchemy import select
 from app.core.types import uid
-from app.infrastructure.schema import jobs
 from app.modules.ai.schema import requests, sessions
 from api_client import post
-from ai_commands import confirmed_post, enable
-
-
-def add_history(conn, rows):
-    template = conn.execute(select(jobs).where(jobs.c.id == rows[0]["job_id"])).mappings().one()
-    owners = []
-    for row in rows:
-        row["job_id"] = uid()
-        owners.append(dict(template, id=row["job_id"], dedupe_key=uid(), state="succeeded",
-                           payload_json={"request_id": row["id"]}))
-    conn.execute(jobs.insert(), owners)
-    conn.execute(requests.insert(), rows)
+from ai_commands import add_history, confirmed_post, enable
 
 
 def test_sessions_paginate_all_history_and_filter_accounts(client, db):

@@ -8,6 +8,21 @@ from settings_commands import batch, preview
 API = "/api/v1/ai/"
 
 
+def add_history(conn, rows):
+    from sqlalchemy import select
+    from app.infrastructure.schema import jobs
+    from app.modules.ai.schema import requests
+
+    template = conn.execute(select(jobs).where(jobs.c.id == rows[0]["job_id"])).mappings().one()
+    owners = []
+    for row in rows:
+        row["job_id"] = uid()
+        owners.append(dict(template, id=row["job_id"], dedupe_key=uid(), state="succeeded",
+                           payload_json={"request_id": row["id"]}))
+    conn.execute(jobs.insert(), owners)
+    conn.execute(requests.insert(), rows)
+
+
 def enable(client, value=True):
     result = batch(client, preview(client, {"ai_enabled": value}))
     client.headers["X-Feature-Version"] = result["feature_state"]["version"]

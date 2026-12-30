@@ -228,6 +228,51 @@ def test_handoff_rechecks_referenced_attachment_and_rolls_back_prior_choice(clie
     )
 
 
+def test_handoff_limits_recent_results_before_verifying_every_source(client, db, sql_calls):
+    from datetime import timedelta
+    from sqlalchemy import select
+    from app.modules.ai.schema import citations, requests
+    from ai_commands import add_history, enable, send
+
+    enable(client)
+    source = post(client, "/notes", markdown="清点物资").json()["data"]
+    nid = source["id"]
+    path = "/api/v1/handoff/" + nid
+    provider = post(client, "/providers", display_name="离线", kind="mock").json()["data"]
+    scope = dict(kind="selected_notes", note_ids=[nid])
+    send(client, "/ai/questions", scope=scope, question="计划", provider_id=provider["id"])
+    with db.engine.begin() as conn:
+        template = dict(conn.execute(select(requests)).mappings().one())
+        rows, refs = [], []
+        for i in range(9):
+            item = dict(quote="不存在" if i == 2 else "清点物资", title=f"任务{i}")
+            row = dict(template, id=uid(), state="completed", result_json=dict(action_items=[item]),
+                       scope_json=dict(kind="all") if i == 4 else scope,
+                       created_at=template["created_at"] + timedelta(seconds=i + 1))
+            rows.append(row)
+            first = dict(request_id=row["id"], evidence_id="E1", source_kind="note", note_id=nid,
+                         source_revision=int(source["revision"]), content_hash=source["content_hash"],
+                         title=source["title"], path_json=[], excerpt="清点物资", anchor="", state="active")
+            extra = {3: dict(state="deleted"), 5: dict(source_revision=99),
+                     6: dict(source_kind="task"), 7: dict(note_id=None)}.get(i, {})
+            refs.extend((first, dict(first, evidence_id="E2", **extra)))
+        add_history(conn, rows)
+        conn.execute(citations.insert(), refs)
+
+    sql_calls.clear()
+    preview = client.get(path).json()["data"]
+    assert [item["title"] for item in preview["items"]] == ["任务8", "任务1"]
+    reads = [s for s in sql_calls if "FROM ai_citations" in s and "FROM ai_requests" not in s]
+    assert len(reads) == 1 and "ai_citations.excerpt" not in reads[0]
+    with db.engine.begin() as conn:
+        conn.execute(citations.update().where(
+            citations.c.request_id == rows[-1]["id"], citations.c.evidence_id == "E2"
+        ).values(content_hash="0" * 64))
+    proof = expected(preview["proof"])
+    assert client.post(path + "/copy", json=proof).status_code == 409
+    assert [r["title"] for r in client.get(path).json()["data"]["items"]] == ["任务1"]
+
+
 def test_select_only_and_replay(client):
     c = client
     source = c.post(
