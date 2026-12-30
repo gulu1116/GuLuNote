@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import bindparam, delete, func, select, update
 from app.core.errors import require, Problem
 from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, id_key, tombstones
@@ -241,6 +241,19 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         snapshot_id=snapshot,
         overwrote_newer_revision=False,
     )
+
+
+_HISTORY = select(versions).where(
+    versions.c.library_id == bindparam("lid"), versions.c.note_id == bindparam("nid")
+)
+_VERSION = _HISTORY.where(versions.c.id == bindparam("vid"))
+_HEADERS = _HISTORY.with_only_columns(*(c for c in versions.c if c.name != "markdown")).order_by(
+    versions.c.created_at.desc(), versions.c.id.desc()
+)
+
+
+def version_rows(c, lid, nid, vid=None):
+    return c.execute(_HEADERS if vid is None else _VERSION, {"lid": lid, "nid": nid, "vid": vid})
 
 
 def snapshot_version(tx, n, op, kind, asset_ids=None):

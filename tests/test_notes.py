@@ -5,6 +5,38 @@ from app.worker.main import run_once
 from api_client import post
 
 
+def test_history_headers_and_details_keep_the_same_scope_and_epoch(client, db, sql_calls):
+    from app.core.types import content_hash, now
+    from app.modules.notes.schema import versions
+    from trash_commands import recycle
+
+    note, other = [post(client, "/notes", title=name).json()["data"] for name in ("甲", "乙")]
+    path = "/api/v1/notes/" + note["id"] + "/versions"
+    assert client.get(path).json()["data"]["items"] == []
+    stamp = now()
+    keys = sorted([uid(), uid()], reverse=True)
+    with db.engine.begin() as conn:
+        conn.execute(versions.insert(), [
+            dict(id=key, title="同一时间", markdown="正文" + key, operation_id=uid(), created_at=stamp,
+                 library_id=note["library_id"], note_id=note["id"], kind="manual",
+                 content_hash=content_hash("同一时间", "正文" + key))
+            for key in keys
+        ])
+    sql_calls.clear()
+    page = client.get(path).json()["data"]
+    assert [v["id"] for v in page["items"]] == keys
+    assert not page["has_more"] and page["next_cursor"] is None
+    assert not any("note_versions.markdown" in q for q in sql_calls)
+    for v in page["items"]:
+        assert "markdown" not in v and v["library_epoch"] == client.epoch
+        assert v["created_at"] == stamp.isoformat(timespec="microseconds") + "Z"
+        body = client.get(path + "/" + v["id"] + "%20").json()["data"]
+        assert body == {**v, "markdown": "正文" + v["id"]}
+    assert client.get(path.replace(note["id"], other["id"]) + "/" + keys[0]).status_code == 404
+    assert recycle(client, "note", note["id"], "1").is_success
+    assert client.get(path).status_code == client.get(path + "/" + uid()).status_code == 410
+
+
 def test_note_and_folder_reads_match_database_id_padding(client):
     note = post(client, "/notes", title="附件与历史", markdown="A").json()["data"]
     pairs = [

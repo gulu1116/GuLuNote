@@ -25,7 +25,7 @@ def overview(conn, library):
     enabled = switches(conn, library)
 
     def rows(q, *, utc=()):
-        return response_rows(conn.execute(q).mappings(), utc=utc)
+        return response_rows(conn.execute(q), utc=utc)
 
     def summaries(table, *fields):
         return rows(

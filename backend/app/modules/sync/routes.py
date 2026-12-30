@@ -6,7 +6,7 @@ from app.infrastructure.pagination import decode_cursor, encode_cursor
 from app.infrastructure.schema import changes, heads, id_key
 from app.infrastructure.uow import SignedSnapshot
 from app.infrastructure.runtime_gate import atomic_json
-from app.http import response, write_command
+from app.http import response, response_rows, write_command
 from app.modules.notes.schema import notes, versions
 from app.modules.notes.service import public, visible_revisions
 from typing import Literal
@@ -112,7 +112,6 @@ def register(app):
         from app.modules.assets.schema import assets
         from app.modules.catalog.queries import blocked_descendants, tag_details
         from app.modules.catalog.schema import folders
-        from app.core.types import iso
 
         ids = sorted(set(note_ids.split(",")))
         require(1 <= len(ids) <= 50, "INVALID_INPUT", "每批最多50篇", 422)
@@ -141,19 +140,15 @@ def register(app):
                 tx = SignedSnapshot(db, c, library)
                 for n, proof in zip(rows, note_proofs(tx, rows), strict=True):
                     n.update(labels[n["id"]], tree_revision=str(tx.head["tree_revision"]), **proof)
-                vv = [] if not include_versions else [
-                    dict(v)
-                    for v in c.execute(
-                        select(versions).where(
-                            versions.c.note_id.in_(visible), versions.c.library_id == lid
-                        )
-                    ).mappings()
-                ]
+                vv = []
+                if include_versions:
+                    query = select(versions).where(
+                        versions.c.note_id.in_(visible), versions.c.library_id == lid
+                    )
+                    vv = response_rows(c.execute(query), utc=("created_at",))
                 aa = public_assets(
                     c, select(assets).where(assets.c.owner_note_id.in_(visible), assets.c.library_id == lid)
                 )
-                for v in vv:
-                    v["created_at"] = iso(v["created_at"])
         return response(request, {"notes": rows, "versions": vv, "assets": aa})
 
     @app.get("/api/v1/runtime/access")

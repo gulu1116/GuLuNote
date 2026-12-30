@@ -2,9 +2,9 @@ from typing import Literal
 from pydantic import Field, StrictBool, AwareDatetime
 from fastapi import Request
 from sqlalchemy import select, delete, update, func
-from app.core.types import Command, Expected, Counter
+from app.core.types import Command, Expected, Counter, iso
 from app.core.errors import require
-from app.http import response, valid_session, write_command
+from app.http import response, response_rows, valid_session, write_command
 from app.infrastructure import lan_scope
 from app.infrastructure.runtime_gate import session_secret
 from app.infrastructure.edit import check
@@ -14,7 +14,7 @@ from app.infrastructure.schema import heads
 from app.modules.catalog.schema import tags, note_tags
 from .commands import Metadata, NoteDraft
 from . import service, editing, lifecycle
-from .schema import notes, versions
+from .schema import notes
 from app.modules.catalog.queries import blocked_descendants, descendants, tag_names
 from app.modules.catalog.schema import folders, closure
 
@@ -274,7 +274,7 @@ def register(app):
                 )
                 items.extend(
                     dict(id=id, kind=label, title=name, revision=str(revision),
-                         library_epoch=library["epoch"], library_id=library["id"], trashed_at=service.iso(at))
+                         library_epoch=library["epoch"], library_id=library["id"], trashed_at=iso(at))
                     for id, name, revision, at in conn.execute(groups)
                 )
         items.sort(key=lambda row: row["trashed_at"], reverse=True)
@@ -325,45 +325,22 @@ def register(app):
 
         return write_note(request, cmd, id, action)
 
-    @app.get("/api/v1/notes/{id}/versions")
-    def history(id: str, request: Request):
+    def read_versions(nid, vid=None):
         with db.snapshot() as c:
             lib = db.identity(c)
-            lid = lib["id"]
-            service.require_notes(c, lid, id)
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(*[col for col in versions.c if col.name != "markdown"])
-                    .where(versions.c.note_id == id, versions.c.library_id == lid)
-                    .order_by(versions.c.created_at.desc(), versions.c.id.desc())
-                ).mappings()
-            ]
-            for r in rows:
-                r["created_at"] = service.iso(r["created_at"])
-                r["library_epoch"] = lib["epoch"]
-        return response(request, {"items": rows, "has_more": False, "next_cursor": None})
+            service.require_notes(c, lib["id"], nid)
+            rows = service.version_rows(c, lib["id"], nid, vid)
+            return response_rows(rows, utc=("created_at",), library_epoch=lib["epoch"])
+
+    @app.get("/api/v1/notes/{id}/versions")
+    def history(id: str, request: Request):
+        return response(request, {"items": read_versions(id), "has_more": False, "next_cursor": None})
 
     @app.get("/api/v1/notes/{id}/versions/{vid}")
     def version(id: str, vid: str, request: Request):
-        with db.snapshot() as c:
-            lib = db.identity(c)
-            lid = lib["id"]
-            service.require_notes(c, lid, id)
-            v = (
-                c.execute(
-                    select(versions).where(
-                        versions.c.note_id == id, versions.c.id == vid, versions.c.library_id == lid
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            require(v, "NOT_FOUND", "历史版本不存在", 404)
-            v = dict(v)
-            v["library_epoch"] = lib["epoch"]
-            v["created_at"] = service.iso(v["created_at"])
-        return response(request, v)
+        rows = read_versions(id, vid)
+        require(rows, "NOT_FOUND", "历史版本不存在", 404)
+        return response(request, rows[0])
 
     @app.patch("/api/v1/notes/{id}/metadata")
     def metadata(id: str, cmd: Metadata, request: Request):

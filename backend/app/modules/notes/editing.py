@@ -18,7 +18,7 @@ from . import service
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
 from .proofs import note_proof, note_signer
-from .schema import notes, versions
+from .schema import notes
 
 
 def detail(tx, nid):
@@ -169,9 +169,7 @@ def recovery(db, tx, note, cmd, confirm=False):
     sign = note_signer(tx, [nid])
     current = sign(service.public(note))
     check(cmd, current, cmd.current_revision)
-    version = tx.conn.execute(select(versions).where(
-        versions.c.note_id == nid, versions.c.id == cmd.version_id,
-        versions.c.library_id == tx.lid)).mappings().first()
+    version = service.version_rows(tx.conn, tx.lid, nid, cmd.version_id).mappings().first()
     require(version and content_hash(version["title"], version["markdown"]) == version["content_hash"],
             "NOT_FOUND", "Invalid history version", 404)
     previous_ids = linked_assets(note["markdown"])

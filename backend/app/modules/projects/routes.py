@@ -36,7 +36,7 @@ def snapshot(db, c, task_id):
         query = select(*(cols or [table])).where(table.c.library_id == lid, where)
         if table is tasks:
             query = query.order_by(tasks.c.created_at, tasks.c.id)
-        return response_rows(c.execute(query).mappings(), utc=utc)
+        return response_rows(c.execute(query), utc=utc)
 
     blocked = blocked_folders(lid)
     available = (notes.c.state == "active") & notes.c.folder_id.not_in(blocked)
