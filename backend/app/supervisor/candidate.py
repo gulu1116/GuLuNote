@@ -42,12 +42,21 @@ def isolated(db, name):
         engine.dispose()
 
 
-def quarantine(tables, epoch):
-    strip_authority(tables)
-    lib = tables["libraries"][0]
-    tables["library_history_epochs"].append({"library_id": lib["id"], "epoch": lib["epoch"]})
+def quarantine(source, epoch):
+    """Prepare a new epoch without copying unchanged notes, versions or event payloads."""
+    tables = source.copy()
+    strip_authority(tables)  # Already detached jobs and uploads.
+
+    def editable(name):
+        tables[name] = [row.copy() for row in tables[name]]
+        return tables[name]
+
+    lib = editable("libraries")[0]
+    tables["library_history_epochs"] = [
+        *tables["library_history_epochs"], {"library_id": lib["id"], "epoch": lib["epoch"]},
+    ]
     lib["epoch"] = epoch
-    head = tables["library_heads"][0]
+    head = editable("library_heads")[0]
     head.update(
         first_write_seq=None,
         last_change_seq=0,
@@ -58,24 +67,25 @@ def quarantine(tables, epoch):
     for job in tables["jobs"]:
         if job["state"] not in {"succeeded", "failed", "cancelled"}:
             job.update(state="needs_confirmation", cancel_requested=True)
-    for request in tables["ai_requests"]:
+    for request in editable("ai_requests"):
         if request["state"] in ACTIVE_REQUESTS:
             request["state"] = "needs_confirmation"
-    for rule in tables["ai_automation_rules"]:
+    for rule in editable("ai_automation_rules"):
         if rule["enabled"]:
             rule.update(enabled=False, revision=rule["revision"] + 1)
-    for setting in tables["app_settings"]:
+    for setting in editable("app_settings"):
         if setting["key"] == "trash_retention_days" and setting["value_json"]:
             setting.update(value_json=0, revision=setting["revision"] + 1)
     for upload in tables["uploads"]:
         if upload["state"] != "finalized":
             upload["state"] = "cancelled"
-    for transfer in tables["transfer_requests"]:
+    for transfer in editable("transfer_requests"):
         transfer.update(state="expired", result_key=None)
     tables["asset_refs"] = [r for r in tables["asset_refs"] if r["ref_kind"] != "export"]
-    for asset in tables["assets"]:
+    for asset in editable("assets"):
         if asset["state"] == "ready" and asset["thumbnail_status"] == "ready":
             asset["thumbnail_status"] = "pending"
+    return tables
 
 
 def collection_hits(conn, data, at):
@@ -175,8 +185,7 @@ def build(db, snapshot, target, directory, *, at, resume=False):
         atomic_json(directory / "candidate/transforming.json", {"target": HEAD})
         if revision != HEAD:
             upgrade(engine, HEAD)
-        data = convert(revision, source)
-        quarantine(data, target["epoch"])
+        data = quarantine(convert(revision, source), target["epoch"])
         # Recompute live search rows before the diff. Carry legacy blocks through unchanged.
         lid = data["libraries"][0]["id"]
         data["search_documents"] = [document(lid, row) for row in data["notes"]]

@@ -1,6 +1,5 @@
 """按主键核对快照。清单只保存标识和摘要，业务值留在保全包。"""
 
-from copy import deepcopy
 from datetime import date, datetime
 import json
 from uuid import UUID
@@ -279,8 +278,7 @@ def _upgrade(revision, tables):
 
 
 def convert(revision, tables):
-    if revision == HEAD:
-        return deepcopy(tables)
+    """Current revisions share their read-only rows. Legacy conversions work on a copy."""
     data = _upgrade(revision, tables)
     if revision != OLD:
         # From 0017 onward the archive table is provenance, not current state.

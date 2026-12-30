@@ -16,16 +16,13 @@ def snapshot(db):
 
 
 def rotate(db):
-    from copy import deepcopy
     from app.supervisor.candidate import apply_changes, quarantine
     from app.supervisor.inventory import capture
 
     with db.engine.begin() as conn:
         _, before, _ = capture(conn, db.asset_root)
-        after = deepcopy(before)
         epoch = uid()
-        quarantine(after, epoch)
-        apply_changes(conn, before, after)
+        apply_changes(conn, before, quarantine(before, epoch))
         return epoch
 
 

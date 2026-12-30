@@ -100,6 +100,46 @@ def test_backup_redaction_is_independent_of_source_rows():
     }
 
 
+def test_quarantine_prepares_a_separate_epoch_without_copying_note_history():
+    from copy import deepcopy
+    from app.supervisor.candidate import quarantine
+    from app.supervisor.inventory import HEAD, convert
+
+    source = {
+        "libraries": [{"id": "source", "epoch": "old"}],
+        "library_history_epochs": [{"epoch": "previous"}],
+        "library_heads": [{"authorization_version": 4, "last_change_seq": 5}],
+        "changes": [{"seq": 5}], "client_note_cursors": [{"seq": 3}],
+        "provider_configs": [{"secret_ref": "private"}],
+        "jobs": [{"state": "pending", "payload_json": {"token": "private"}, "result_json": {}}],
+        "ai_requests": [{"state": "queued"}],
+        "ai_automation_rules": [{"enabled": True, "revision": 3}],
+        "app_settings": [{"key": "trash_retention_days", "value_json": 14, "revision": 2}],
+        "uploads": [{"state": "receiving", "receive_token": "private"}],
+        "transfer_requests": [{"kind": "export", "state": "ready", "result_key": "result"}],
+        "asset_refs": [{"ref_kind": "export"}],
+        "assets": [{"state": "ready", "thumbnail_status": "ready"}],
+        "notes": [{"markdown": "正文"}], "note_versions": [{"markdown": "上一版"}],
+        "business_events": [{"delta": {"title": ["旧名", "新名"]}}],
+    }
+    before = deepcopy(source)
+    new = quarantine(convert(HEAD, source), "new")
+    assert source == before
+    assert new["libraries"][0]["epoch"] == "new"
+    assert new["library_heads"][0]["authorization_version"] == 5
+    assert new["library_history_epochs"][-1] == {"library_id": "source", "epoch": "old"}
+    assert not new["changes"] and not new["client_note_cursors"]
+    assert new["jobs"][0]["payload_json"] == {}
+    assert new["jobs"][0]["state"] == new["ai_requests"][0]["state"] == "needs_confirmation"
+    assert not new["ai_automation_rules"][0]["enabled"]
+    assert new["app_settings"][0]["value_json"] == 0
+    assert new["uploads"][0]["state"] == "cancelled"
+    assert new["transfer_requests"][0]["result_key"] is None
+    assert new["assets"][0]["thumbnail_status"] == "pending" and not new["asset_refs"]
+    for name in ("notes", "note_versions", "business_events"):
+        assert new[name] is source[name]
+
+
 def test_invalid_backup_preserves_previous_file_and_source(client, db, tmp_path):
     from api_client import data, post
     from asset_commands import upload

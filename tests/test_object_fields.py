@@ -104,7 +104,7 @@ def test_event_backup(client, db):
         assert value.encode() not in files["database.json"]
         assert value.encode().hex().encode() not in files["database.sql"]
     _, data, _ = read_package(archive)
-    quarantine(data, uid())
+    data = quarantine(data, uid())
     assert not data["operation_receipts"] and not data["changes"]
     assert all(job["state"] == "needs_confirmation" for job in data["jobs"])
     fact, = [e for e in data["business_events"] if e["id"] == saved["event_id"]]
