@@ -54,12 +54,7 @@ export function exportAssetLinks(
   return replaceAssets(source, edits, paths);
 }
 
-export async function copyPastedAssets(
-  source: string,
-  copy: (id: string) => Promise<string>,
-): Promise<string> {
-  // Escaped destinations or character references must still be checked.
-  if (!source.includes("asset") && !source.includes("&")) return source;
+function pasteEdits(source: string) {
   const { tree, targets } = parseAssets(source);
   const edits: Destination[] = [];
   function visit(node: Root | RootContent) {
@@ -76,6 +71,32 @@ export async function copyPastedAssets(
     if ("children" in node) node.children.forEach(visit);
   }
   visit(tree);
+  return edits;
+}
+
+// Leave plain text and multiple cursors to CodeMirror. A decoded-only asset
+// destination cannot match its source range, so the same safety check rejects it.
+export function sourcePaste(
+  text: string,
+  paste: (text: string) => Promise<string>,
+) {
+  if (text.includes("asset:")) return paste(text);
+  if (text.includes("&") || text.includes("asset\\:")) {
+    try {
+      pasteEdits(text);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+}
+
+export async function copyPastedAssets(
+  source: string,
+  copy: (id: string) => Promise<string>,
+): Promise<string> {
+  // Escaped destinations or character references must still be checked.
+  if (!source.includes("asset") && !source.includes("&")) return source;
+  const edits = pasteEdits(source);
   if (!edits.length) return source;
   const copies = new Map<string, string>();
   for (const { id } of edits)

@@ -296,6 +296,28 @@ it("positions the caret after multiline programmatic insertion and restores the 
   editor.close();
 });
 
+it("keeps ordinary source paste native but rejects a lone encoded foreign asset before editing", async () => {
+  const onPaste = vi.fn(async () => "不应插入");
+  const onError = vi.fn();
+  const editor = mount("原文", undefined, { onFiles: vi.fn(), onPaste, onError });
+  const { view } = editor;
+  const paste = (text: string) =>
+    hooks.handlers.paste!.call(view, {
+      clipboardData: { files: [], getData: () => text },
+    } as unknown as ClipboardEvent, view);
+  const id = "11111111-1111-4111-8111-111111111111";
+  expect(paste("普通 &amp; [链接](https://local/?a=1&b=2)")).toBe(false);
+  expect(paste("`[示例](asset&#58;" + id + ")`")).toBe(false);
+  expect(paste("![图](asset&#58;" + id + ")")).toBe(true);
+  expect(paste("[图](ass&#101;t:" + id + ")")).toBe(true);
+  expect(paste("[图][a]\n\n[a]: asset\\:" + id)).toBe(true);
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(3));
+  expect(onError).toHaveBeenCalledWith("无法安全识别图片引用，请使用附件面板重新插入。");
+  expect(onPaste).not.toHaveBeenCalled();
+  expect(editor.changes).toEqual([]);
+  editor.close();
+});
+
 it("prefers files over clipboard text and rejects a late asset copy after another edit", async () => {
   const onFiles = vi.fn();
   const onPaste = vi.fn(async () => "已复制");

@@ -1,3 +1,4 @@
+import { sourcePaste } from "../lib/asset-copy";
 import {
   selectedText,
   type EditorSelection,
@@ -350,23 +351,22 @@ export function SourceEditor(props: {
             paste: (e) => {
               if (takeFiles(e.clipboardData, latest.current.onFiles)) return true;
               const text = e.clipboardData?.getData("text/plain") || "";
-              if (text.includes("asset:") && latest.current.onPaste) {
-                const original = editor.state.doc;
-                const selection = editor.state.selection.main;
-                void latest.current
-                  .onPaste(text)
-                  .then((content) => {
-                    if (!editor.dom.isConnected) return;
-                    if (editor.state.doc !== original)
-                      throw Error(
-                        "复制资源期间正文已改变，请重新粘贴；现有内容已保留。",
-                      );
-                    insertAt(editor, selection, content, true);
-                  })
-                  .catch((e) => latest.current.onError?.(e.message));
-                return true;
-              }
-              return false;
+              if (!latest.current.onPaste) return false;
+              const original = editor.state.doc;
+              const selection = editor.state.selection.main;
+              const pending = sourcePaste(text, latest.current.onPaste);
+              if (!pending) return false;
+              void pending
+                .then((content) => {
+                  if (!editor.dom.isConnected) return;
+                  if (editor.state.doc !== original)
+                    throw Error(
+                      "复制资源期间正文已改变，请重新粘贴；现有内容已保留。",
+                    );
+                  insertAt(editor, selection, content, true);
+                })
+                .catch((e) => latest.current.onError?.(e.message));
+              return true;
             },
             drop: (e) => {
               const draft = e.dataTransfer?.getData("application/gulunote-writing");
