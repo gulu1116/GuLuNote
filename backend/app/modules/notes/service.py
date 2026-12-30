@@ -12,14 +12,12 @@ from app.modules.search.indexing import clear_blocks, index
 from app.worker.jobs import publish
 from app.modules.writing.progress import record
 from .commands import NoteDraft
-from .history_limit import rotate
-from .document_parser import Markdown, linked_assets
-from .read import MANUAL_HISTORY
+from . import history
+from .document_parser import Markdown
 from .schema import notes, versions
 
 
 save_hooks = []
-version_hooks = []
 delete_hooks = []
 
 _WRITER = dict(library_id=bindparam("lid"), epoch=bindparam("generation"),
@@ -86,7 +84,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         del old
         require(ids == text.assets, "INVALID_INPUT", "Keep attachment references intact", 422)
     if save_kind == "protected":
-        snapshot_version(tx, original, tx.operation_id, "protected")
+        history.snapshot(tx, original, tx.operation_id, "protected")
     if writer_id is None:
         writer_id = tx.operation_id
     id, revision = original["id"], int(original["revision"])
@@ -119,7 +117,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         index(tx, n)
         asset_ids = None
     tx.conn.execute(update(notes).where(notes.c.id == id).values(**values))
-    snapshot = _manual(tx, n, flags, asset_ids) if save_kind == "manual" else None
+    snapshot = history.manual(tx, n, flags, asset_ids) if save_kind == "manual" else None
     tx.conn.execute(_START if last is None else _ADVANCE, {**cursor, "seq": seq})
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
@@ -136,36 +134,6 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
         snapshot_id=snapshot,
         overwrote_newer_revision=False,
     )
-
-
-def _manual(tx, n, flags, asset_ids):
-    nid = n["id"]
-    limit = flags["version_limit"] if flags else None
-    # One extra row distinguishes an exactly full history from an existing backlog.
-    bounded = type(limit) is int and 0 < limit <= 200
-    rows = tx.conn.execute(MANUAL_HISTORY, {"lid": tx.lid, "nid": nid, "take": limit + 1 if bounded else 1}).all()
-    if rows and rows[0].content_hash == n["content_hash"]:
-        return None
-    vid = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
-    if not bounded:
-        rotate(tx, nid, limit if flags else features.setting(tx.conn, tx.library, "version_limit"))
-    elif len(rows) == limit:
-        # Both timestamps and the ID tie-breaker matter, especially with imported history.
-        rotate(tx, nid, 1, candidates=(rows[-1].id, vid))
-    return vid
-
-
-def snapshot_version(tx, n, op, kind, asset_ids=None):
-    vid = uid()
-    tx.conn.execute(versions.insert().values(
-        id=vid, note_id=n["id"], library_id=tx.lid, title=n["title"], markdown=n["markdown"],
-        content_hash=n["content_hash"], operation_id=op, created_at=now(), kind=kind,
-    ))
-    if asset_ids is None:
-        asset_ids = linked_assets(n["markdown"])
-    for hook in version_hooks:
-        hook(tx, asset_ids, vid)
-    return vid
 
 
 def _clear_todos(tx, ids):

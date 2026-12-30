@@ -371,7 +371,7 @@ def test_old_jobs_and_permissions(client, db):
 
 def test_history_requires_the_reviewed_set(client, db):
     from app.infrastructure.uow import internal
-    from app.modules.notes import service, read as note_read, history_limit
+    from app.modules.notes import history, read as note_read
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
 
@@ -379,7 +379,7 @@ def test_history_requires_the_reviewed_set(client, db):
 
     def snapshot(tx):
         n = note_read.get(tx.conn, tx.lid, nid)
-        return service.snapshot_version(tx, n, uid(), "manual")
+        return history.snapshot(tx, n, uid(), "manual")
 
     ids = [internal(db, client.epoch, snapshot) for _ in range(3)]
     body = preview(client, {"version_limit": 1})
@@ -388,7 +388,7 @@ def test_history_requires_the_reviewed_set(client, db):
     assert client.get(API + "/settings").json()["data"]["version_limit"]["revision"] == "0"
     approved = batch(client, preview(client, {"version_limit": 1}))
     ids.append(internal(db, client.epoch, snapshot))
-    internal(db, client.epoch, lambda tx: history_limit.rotate(tx, nid, 1))
+    internal(db, client.epoch, lambda tx: history.rotate(tx, nid, 1))
     assert run_once(db)
     with db.engine.connect() as c:
         assert set(c.scalars(select(versions.c.id))) == set(ids)
@@ -434,12 +434,12 @@ def test_lan_batch_rejected(client, db):
 def test_history_review_preserves_limit_and_rechecks_batches(client, db):
     from app.infrastructure.schema import settings
     from app.infrastructure.uow import internal
-    from app.modules.notes import service, read as note_read
+    from app.modules.notes import history, read as note_read
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
 
     def snapshot(tx, nid, kind="manual"):
-        return service.snapshot_version(tx, note_read.get(tx.conn, tx.lid, nid), uid(), kind)
+        return history.snapshot(tx, note_read.get(tx.conn, tx.lid, nid), uid(), kind)
 
     def remaining():
         with db.engine.connect() as conn:
@@ -488,7 +488,7 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
     from app.core.errors import Problem
     from app.infrastructure.schema import heads, changes, events, receipts, settings
     from app.infrastructure.uow import internal
-    from app.modules.notes import service, read as note_read
+    from app.modules.notes import history, read as note_read
     from app.modules.notes.schema import versions
     from app.worker.main import run_once
 
@@ -503,7 +503,7 @@ def test_history_only_is_a_receipted_write_even_at_default(client, db):
 
     nid = post(client, "/notes", title="default").json()["data"]["id"]
     for _ in range(21):
-        internal(db, client.epoch, lambda tx: service.snapshot_version(
+        internal(db, client.epoch, lambda tx: history.snapshot(
             tx, note_read.get(tx.conn, tx.lid, nid), uid(), "manual"))
     before = snapshot()
     for changeset in ({"version_limit": 20}, {"version_limit": 2, "timezone": "UTC"}):
@@ -535,7 +535,7 @@ def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
     from app.core.types import content_hash
     from app.infrastructure.uow import locked_tx
     from app.modules.assets.schema import refs
-    from app.modules.notes import history_limit, service, read as note_read
+    from app.modules.notes import history, read as note_read
     from app.modules.notes.schema import versions
 
     nid = post(client, "/notes", title="history").json()["data"]["id"]
@@ -545,7 +545,7 @@ def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
         note = note_read.get(conn, tx.lid, nid)
         note["markdown"] = f"![原件](asset:{aid})"
         note["content_hash"] = content_hash(note["title"], note["markdown"])
-        ids = sorted(service.snapshot_version(tx, note, uid(), "manual") for _ in range(4))
+        ids = sorted(history.snapshot(tx, note, uid(), "manual") for _ in range(4))
         conn.execute(versions.update().where(versions.c.note_id == nid).values(created_at=now()))
 
     before = preview(client, {"version_limit": 1})
@@ -553,8 +553,8 @@ def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
         tx = locked_tx(db, conn)
         for kind in ("export", "draft", "pending_insert"):
             conn.execute(refs.insert().values(asset_id=aid, ref_kind=kind, ref_owner_id=uid()))
-            history_limit.rotate(tx, nid, 3)
-            entry = history_limit.plan(tx, 1)[nid]
+            history.rotate(tx, nid, 3)
+            entry = history.plan(tx, 1)[nid]
             assert entry["protected"] == ids[::-1] and entry["remove"] == []
             if kind != "pending_insert":
                 conn.execute(refs.delete().where(refs.c.asset_id == aid, refs.c.ref_kind == kind))
@@ -562,9 +562,9 @@ def test_history_checks_live_attachment_pins_and_tied_dates(client, db):
     with db.engine.begin() as conn:
         tx = locked_tx(db, conn)
         conn.execute(refs.delete().where(refs.c.asset_id == aid, refs.c.ref_kind == "pending_insert"))
-        history_limit.rotate(tx, nid, 1)
-        assert history_limit.plan(tx, 1)[nid]["remove"] == ids[-2::-1]
-        history_limit.rotate(tx, nid, 3)
+        history.rotate(tx, nid, 1)
+        assert history.plan(tx, 1)[nid]["remove"] == ids[-2::-1]
+        history.rotate(tx, nid, 3)
         assert set(conn.scalars(select(versions.c.id).where(versions.c.note_id == nid))) == set(ids[1:])
         assert set(conn.scalars(select(refs.c.ref_owner_id).where(
             refs.c.asset_id == aid, refs.c.ref_kind == "version"

@@ -170,7 +170,7 @@ def test_manual_save_rotates_only_one_unprotected_version_even_with_tied_dates(
     from app.infrastructure.uow import locked_tx
     from app.modules import features
     from app.modules.assets.schema import refs
-    from app.modules.notes import service
+    from app.modules.notes import history
     from note_commands import edit
 
     note = post(client, "/notes", title="原文", markdown="A").json()["data"]
@@ -188,8 +188,8 @@ def test_manual_save_rotates_only_one_unprotected_version_even_with_tied_dates(
                 dict(ref_kind="version", asset_id=asset, ref_owner_id=ids[0]),
                 dict(ref_kind="draft", asset_id=asset, ref_owner_id=uid()),
             ])
-    monkeypatch.setattr(service, "now", lambda: protected["created_at"])
-    monkeypatch.setattr(service, "uid", lambda: new)
+    monkeypatch.setattr(history, "now", lambda: protected["created_at"])
+    monkeypatch.setattr(history, "uid", lambda: new)
     edit(client, note, "B", save_kind="manual")
     kept = {**{key: key for key in ids}, new: "B", protected["id"]: "永远保留"}
     if count == cap and not pinned:

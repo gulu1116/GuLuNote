@@ -227,10 +227,6 @@ def backlinks(conn, lid, target):
     return [item for item in sources.values() if item is not None]
 
 
-def version(tx, ids, vid):
-    add_refs(tx, "version", vid, ids)
-
-
 def deleted(tx, ids):
     originals, busy = {}, set()
     for row in tx.conn.execute(select(

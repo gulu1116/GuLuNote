@@ -1,11 +1,13 @@
+from unittest import mock
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
-from app.core.types import uid
+from app.core.types import now, uid
 from app.core.errors import Problem
 from app.infrastructure.schema import metadata, libraries
 from app.main import create_app
-from app.modules.notes import service
+from app.modules.notes import history as snapshots
 from api_client import edit_scope as scope
 
 
@@ -65,15 +67,15 @@ def test_recovery(db):
         restore = preview()
         before = state()
 
+        add = snapshots.add_refs
+
         def fail(*args):
+            add(*args)
             raise Problem("TEST_FAILURE", "Snapshot failure")
 
-        service.version_hooks.append(fail)
-        try:
+        with mock.patch.object(snapshots, "add_refs", fail):
             assert c.post(url + "/restore", json=restore).status_code == 409
             assert before == state()
-        finally:
-            service.version_hooks.remove(fail)
         restored = c.post(url + "/restore", json=restore).json()["data"]
         assert restored["markdown"] == "1" and restored["tags"] == ["Tag"]
         assert c.post(url + "/restore", json=restore).json()["data"] == restored
@@ -86,11 +88,11 @@ def test_recovery(db):
         assert c.get(url + "/versions/" + history[0]["id"]).json()["data"]["markdown"] == "32"
         with db.engine.begin() as conn:
             from app.infrastructure.uow import locked_tx
-            from app.modules.notes.history_limit import rotate
+            from app.modules.notes.history import rotate
             rotate(locked_tx(db, conn), first["id"], 0)
             from app.modules.notes.schema import previews, versions
             assert len(conn.execute(select(versions).where(versions.c.note_id == first["id"])).all()) == 2
-            conn.execute(update(previews).where(previews.c.target_id == first["id"]).values(expires_at=service.now()))
+            conn.execute(update(previews).where(previews.c.target_id == first["id"]).values(expires_at=now()))
             rotate(locked_tx(db, conn), first["id"], 0)
         assert [r["kind"] for r in c.get(url + "/versions").json()["data"]["items"]] == ["before_restore"]
         for switch in (False, True):

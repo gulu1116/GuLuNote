@@ -541,7 +541,7 @@ def test_draft_release_recovers_missing_current_and_version_links(client, db):
     from app.core.types import content_hash
     from app.infrastructure.uow import locked_tx
     from app.modules.assets.schema import refs
-    from app.modules.notes import service, read as note_read
+    from app.modules.notes import history, read as note_read
     from app.modules.notes.schema import notes
 
     nid = post(client, "/notes", title="originals").json()["data"]["id"]
@@ -552,7 +552,7 @@ def test_draft_release_recovers_missing_current_and_version_links(client, db):
         note = note_read.get(conn, tx.lid, nid)
         note["markdown"] = f"[file](asset:{second})"
         note["content_hash"] = content_hash(note["title"], note["markdown"])
-        service.snapshot_version(tx, note, uid(), "manual")
+        history.snapshot(tx, note, uid(), "manual")
         body = f"![file](asset:{first})"
         conn.execute(notes.update().where(notes.c.id == nid).values(
             markdown=body, content_hash=content_hash(note["title"], body)

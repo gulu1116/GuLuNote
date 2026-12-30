@@ -1,17 +1,48 @@
-"""手动版本按原 ID 预览。恢复快照、未分类版本和仍在确认的内容不参与清理。"""
+"""笔记快照、手动版本轮换与清理预览。恢复快照、未分类版本和仍在确认的内容不参与清理。"""
 
 from itertools import groupby
 from operator import itemgetter
 
 from sqlalchemy import bindparam, delete, or_, select
-from app.core.types import now, digest_items
+from app.core.types import now, digest_items, uid
 from app.core.errors import require
+from app.modules import features
+from app.modules.assets.references import add_refs
 from app.modules.assets.schema import refs
 from app.infrastructure.schema import settings
-from app.modules.features import DEFAULTS
 from app.worker.jobs import publish
-from .read import VERSION_ORDER
+from .document_parser import linked_assets
+from .read import MANUAL_HISTORY, VERSION_ORDER
 from .schema import notes, previews, versions
+
+
+def manual(tx, n, flags, asset_ids):
+    nid = n["id"]
+    limit = flags["version_limit"] if flags else None
+    # One extra row distinguishes an exactly full history from an existing backlog.
+    bounded = type(limit) is int and 0 < limit <= 200
+    rows = tx.conn.execute(MANUAL_HISTORY, {"lid": tx.lid, "nid": nid, "take": limit + 1 if bounded else 1}).all()
+    if rows and rows[0].content_hash == n["content_hash"]:
+        return None
+    vid = snapshot(tx, n, tx.operation_id, "manual", asset_ids)
+    if not bounded:
+        rotate(tx, nid, limit if flags else features.setting(tx.conn, tx.library, "version_limit"))
+    elif len(rows) == limit:
+        # Both timestamps and the ID tie-breaker matter, especially with imported history.
+        rotate(tx, nid, 1, candidates=(rows[-1].id, vid))
+    return vid
+
+
+def snapshot(tx, n, op, kind, asset_ids=None):
+    vid = uid()
+    tx.conn.execute(versions.insert().values(
+        id=vid, note_id=n["id"], library_id=tx.lid, title=n["title"], markdown=n["markdown"],
+        content_hash=n["content_hash"], operation_id=op, created_at=now(), kind=kind,
+    ))
+    if asset_ids is None:
+        asset_ids = linked_assets(n["markdown"])
+    add_refs(tx, "version", vid, asset_ids)
+    return vid
 
 
 def _inventory():
@@ -100,7 +131,7 @@ def execute(tx, job):
         settings.c.library_id == tx.lid, settings.c.key == "version_limit"
     )).mappings().first()
     revision = row["revision"] if row else 0
-    limit = row["value_json"] if row else DEFAULTS["version_limit"]
+    limit = row["value_json"] if row else features.DEFAULTS["version_limit"]
     require(data.get("confirmed") and revision == data.get("revision")
             and limit == data.get("limit"),
             "PREVIEW_CHANGED", "Preview history again")

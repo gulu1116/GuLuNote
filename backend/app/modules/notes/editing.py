@@ -11,7 +11,7 @@ from app.modules.assets.references import write_links
 from app.modules.catalog.queries import location
 from app.modules.search.indexing import index
 from app.modules.properties import NOTE_FIELDS
-from . import service, read, tag_changes
+from . import history, read, tag_changes
 from .document_parser import linked_assets, parse
 from .previews import issue, matches
 from .proofs import edit_view, note_signer
@@ -158,7 +158,7 @@ def recovery(db, tx, note, cmd, confirm=False):
     require(matches(tx, cmd.preview_token, "restore", nid, signature) and not missing,
             "PREVIEW_CHANGED", "Recheck the version and attachments")
 
-    snapshot = service.snapshot_version(tx, note, cmd.operation_id, "before_restore", previous_ids)
+    snapshot = history.snapshot(tx, note, cmd.operation_id, "before_restore", previous_ids)
     stamp = now()
     values = dict(
         title=version["title"], markdown=version["markdown"], content_hash=version["content_hash"],

@@ -17,7 +17,7 @@ from app.http import read_response, response, write_command
 from app.modules import features
 from app.modules.ai.request_jobs import ACTIVE_PAIR, current_pair
 from app.modules.ai.schema import rules, requests
-from app.modules.notes.history_limit import plan
+from app.modules.notes.history import plan
 from app.worker.jobs import enqueue
 
 

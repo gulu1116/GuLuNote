@@ -8,7 +8,7 @@ def load_handlers(*, api=False):
         return
     from app.modules.ai import automation, documents, service as ai, withdrawal
     from app.modules.assets import service as assets
-    from app.modules.notes import history_limit, service as notes
+    from app.modules.notes import history, service as notes
     from app.modules.search import indexing
     from app.modules.tasks import service as tasks
     from app.modules.transfer import service as transfer
@@ -26,10 +26,9 @@ def load_handlers(*, api=False):
         notes.save_hooks[:] = [assets.saved, automation.on_save, indexing.index]
         notes.delete_hooks[:] = [assets.deleted, tasks.note_deleted, indexing.remove,
                                  withdrawal.delete_notes, writing.deleted]
-    notes.version_hooks[:] = [assets.version]
     handlers.update(
         delete=notes.cleanup, thumbnail=assets.thumbnail, asset_delete=assets.remove,
-        history_prune=history_limit.prune, export=transfer.export, pdf_extract=documents.run,
+        history_prune=history.prune, export=transfer.export, pdf_extract=documents.run,
         ai_question=ai.run, ai_analysis=ai.run, ai_auto_prepare=ai.run_prepare,
         ai_auto_apply=automation.run_apply, provider_test=ai.test_provider,
         codex_auth_cleanup=ai.cleanup_codex_auth,

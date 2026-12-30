@@ -499,6 +499,10 @@ def test_expired_ai_jobs_need_confirmation_even_with_attempts_left(db):
 
 
 def test_background_registration_keeps_api_hook_order(client):
+    from unittest.mock import patch
+    from api_client import post
+    from note_commands import edit
+    from app.modules.notes import history
     from app.modules.ai import automation, service as ai, withdrawal
     from app.modules.assets import service as assets
     from app.modules.captures import inline
@@ -515,7 +519,12 @@ def test_background_registration_keeps_api_hook_order(client):
         load_handlers(api=api)
         assert handlers == original
         assert notes.save_hooks == [indexing.index, assets.saved, automation.on_save, inline.saved]
-        assert notes.version_hooks == [assets.version]
+        note = post(client, "/notes", title="注册顺序").json()["data"]
+        with patch.object(history, "add_refs", wraps=history.add_refs) as record:
+            edit(client, note, "手动保存", save_kind="manual")
+        version, = client.get("/api/v1/notes/" + note["id"] + "/versions").json()["data"]["items"]
+        record.assert_called_once()
+        assert record.call_args.args[1:] == ("version", version["id"], set())
         assert notes.delete_hooks == [
             indexing.remove, tasks.note_deleted, assets.deleted, writing.deleted,
             withdrawal.delete_notes,
