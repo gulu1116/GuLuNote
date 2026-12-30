@@ -34,9 +34,7 @@ def require_target(tx, kind, id, *, with_owner=False):
         edges.subject(tx, kind, id, "id")
     else:
         table = clips if kind == "clip" else outcomes
-        query = select(table.c.id).where(table.c.library_id == tx.lid, table.c.id == id)
-        obj = tx.conn.scalar(query)
-        require(obj is not None, "NOT_FOUND", "Material unavailable", 404)
+        tx.require_row(table, id, "Material unavailable", columns=(table.c.id,))
 
 
 def schedule(start, end):

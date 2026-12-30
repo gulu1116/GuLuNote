@@ -9,11 +9,9 @@ from .schema import collections
 
 
 def current_revision(tx, id):
-    revision = tx.conn.scalar(select(collections.c.revision).where(
-        collections.c.id == id, collections.c.library_id == tx.lid
-    ))
-    require(revision is not None, "NOT_FOUND", "合集不存在", 404)
-    return revision
+    return tx.require_row(
+        collections, id, "合集不存在", columns=(collections.c.revision,)
+    )["revision"]
 
 
 def register(app):

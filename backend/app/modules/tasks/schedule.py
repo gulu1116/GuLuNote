@@ -3,28 +3,16 @@
 from datetime import date
 from hmac import compare_digest
 
-from sqlalchemy import select
-
 from app.core.errors import require
 from app.infrastructure.schema import events
 from . import dates
 
 
 def event(tx, old, event_id):
-    row = (
-        tx.conn.execute(
-            select(events).where(
-                events.c.library_id == tx.lid,
-                events.c.entity_type == "task",
-                events.c.entity_id == old["id"],
-                events.c.id == event_id,
-            )
-        )
-        .mappings()
-        .first()
+    return tx.require_row(
+        events, event_id, "Unknown task event",
+        events.c.entity_type == "task", events.c.entity_id == old["id"],
     )
-    require(row, "NOT_FOUND", "Unknown task event", 404)
-    return row
 
 
 def prepare(tx, old, fields, *, archive=False, restore=None):

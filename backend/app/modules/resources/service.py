@@ -7,6 +7,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Command, Counter, Expected, digest, now, uid
+from app.infrastructure.db import library_row
 from app.infrastructure.schema import id_key
 from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets
@@ -103,17 +104,15 @@ def attach(tx, kind, target, project_id, area_id=None):
     for owner, table, oid in [("project", projects, project_id), ("area", areas, area_id)]:
         if not oid:
             continue
-        row = tx.conn.execute(select(table.c.status, table.c.revision).where(
-            table.c.id == oid, table.c.library_id == tx.lid
-        )).first()
-        require(row and row.status not in (*CLOSED, "Archived"), "NOT_FOUND", "Unavailable owner", 404)
+        row = library_row(tx.conn, tx.lid, table, oid, columns=(table.c.status, table.c.revision))
+        require(row and row["status"] not in (*CLOSED, "Archived"), "NOT_FOUND", "Unavailable owner", 404)
         insert_links(tx, owner, kind, [(oid, target)])
         tx.conn.execute(
             update(table)
             .where(table.c.id == oid)
             .values(revision=table.c.revision + 1, updated_at=now())
         )
-        tx.change(owner, oid, row.revision + 1)
+        tx.change(owner, oid, row["revision"] + 1)
 
 
 def source_files(tx, ids, *, checked_note=None):

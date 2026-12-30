@@ -7,6 +7,7 @@ from sqlalchemy.dialects.mysql import insert
 
 from app.core.errors import require
 from app.core.types import now
+from app.infrastructure.db import library_row
 from app.infrastructure.schema import id_key, row_dicts
 from app.modules.reminders import service as reminders
 from app.modules.tasks.graph import task_event
@@ -21,9 +22,8 @@ CLOSED = ("Done", "Cancelled")
 
 def subject(tx, kind, id, *fields):
     table = areas if kind == "area" else projects
-    query = select(*(table.c[name] for name in fields)) if fields else select(table)
-    result = tx.conn.execute(query.where(table.c.library_id == tx.lid, table.c.id == id))
-    return require_subject(result.mappings().first())
+    columns = tuple(table.c[name] for name in fields)
+    return require_subject(library_row(tx.conn, tx.lid, table, id, columns=columns))
 
 
 def require_subject(item):

@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.mysql import insert
 from app.core.errors import require
 from app.core.types import uid, name_parts
+from app.infrastructure.db import library_row
 from .schema import fields, values
 
 
@@ -35,15 +36,14 @@ def apply(tx, cmd):
     id = cmd.id or uid()
     revision = 1
     if cmd.id:
-        field = tx.conn.execute(
-            select(fields.c.kind, fields.c.type, fields.c.revision)
-            .where(fields.c.library_id == tx.lid, fields.c.id == id)
-        ).first()
-        require(field and field.kind == cmd.kind, "NOT_FOUND", "Unknown field", 404)
-        revision = field.revision + 1
+        field = library_row(
+            tx.conn, tx.lid, fields, id, columns=(fields.c.kind, fields.c.type, fields.c.revision)
+        )
+        require(field and field["kind"] == cmd.kind, "NOT_FOUND", "Unknown field", 404)
+        revision = field["revision"] + 1
         where = (values.c.library_id == tx.lid) & (values.c.field_id == id)
         if cmd.action == "value":
-            value = convert(cmd.value, field.type)
+            value = convert(cmd.value, field["type"])
             matched = tx.conn.execute(
                 update(values).where(where, values.c.target_id == cmd.target_id).values(value=value)
             )
@@ -51,7 +51,7 @@ def apply(tx, cmd):
                 tx.conn.execute(values.insert().values(
                     library_id=tx.lid, field_id=id, target_id=cmd.target_id, value=value
                 ))
-        elif field.type != cmd.field_type:
+        elif field["type"] != cmd.field_type:
             # Validate the whole field first. Only update keys read under this library lock.
             rows = tx.conn.execute(select(values.c.target_id, values.c.value).where(where))
             converted = [(key, convert(value, cmd.field_type)) for key, value in rows]

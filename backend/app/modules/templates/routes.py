@@ -194,10 +194,9 @@ def register(app):
             )
             revision = None
             if cmd.id:
-                revision = tx.conn.scalar(select(t.c.revision).where(
-                    t.c.library_id == tx.lid, t.c.id == cmd.id, t.c.kind == cmd.kind
-                ))
-                require(revision is not None, "NOT_FOUND", "Template unavailable", 404)
+                revision = tx.require_row(
+                    t, cmd.id, "Template unavailable", t.c.kind == cmd.kind, columns=(t.c.revision,)
+                )["revision"]
             if cmd.action == "publish":
                 return publish(tx, cmd, revision)
             result = apply(tx, cmd)
