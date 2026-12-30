@@ -7,6 +7,7 @@ from uuid import UUID, uuid5
 
 import httpx
 from app.core.errors import Problem
+from app.core.json_output import http_json
 from app.codex_bridge import transport
 
 MESSAGES = {
@@ -39,9 +40,7 @@ def turn_fields(provider, request_id, messages, epoch):
 
 
 def wire(data):
-    if os.name == "nt":
-        return transport.encode(data)
-    return httpx.Request("POST", "http://codex/call", json=data).content
+    return transport.encode(data) if os.name == "nt" else http_json(data)
 
 
 def call(config, library_id, provider_id, action, _timeout=210, _authorize=None, **values):

@@ -3,6 +3,11 @@
 import json
 
 
+def http_json(value):
+    """Keep key order and HTTPX's exact compact bytes for signed model requests."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
 def _constant(value):
     raise ValueError("Non-finite JSON number")
 

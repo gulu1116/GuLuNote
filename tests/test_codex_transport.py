@@ -24,6 +24,19 @@ def payload():
             "messages": [{"role": "user", "content": "中文上下文" * 24000}]}
 
 
+def test_preview_keeps_http_and_pipe_bytes_separate(monkeypatch):
+    from app.modules.ai import codex
+
+    data = payload()
+    data["messages"].append({"role": "user", "content": '中🥟\\\n"\u0000'})
+    monkeypatch.setattr(codex, "os", SimpleNamespace(name="nt"))
+    assert codex.wire(data) == json.dumps(data, ensure_ascii=False).encode()
+    monkeypatch.setattr(codex, "os", SimpleNamespace(name="posix"))
+    assert codex.wire(data) == httpx.Request("POST", "http://codex/call", json=data).content
+    with pytest.raises(ValueError):
+        codex.wire({"invalid": float("nan")})
+
+
 def test_large_unicode_context_crosses_the_real_http_frame_without_truncation(tmp_path):
     calls = []
 

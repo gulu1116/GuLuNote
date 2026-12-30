@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlparse
 import httpx
 from app.core.errors import Problem, require
-from app.core.json_output import model_json, object_json
+from app.core.json_output import http_json, model_json, object_json
 
 dispatch_guard = ContextVar("ai_dispatch_guard", default=None)
 # Preserve request byte order. Agent mode and mock scenarios are local controls.
@@ -70,9 +70,11 @@ def _request_json(client, method, url, **values):
 
 def wire(provider, messages):
     params = provider["parameters_json"]
-    allowed = {k: params[k] for k in CHAT_PARAMETERS if k in params}
-    return httpx.Request("POST", "https://local.invalid", json={
-        "model": provider["model"], "messages": messages, **allowed}).content
+    body = {"model": provider["model"], "messages": messages}
+    for key in CHAT_PARAMETERS:
+        if key in params:
+            body[key] = params[key]
+    return http_json(body)
 
 
 def invoke(provider, secret, messages, kind, transport=None):
