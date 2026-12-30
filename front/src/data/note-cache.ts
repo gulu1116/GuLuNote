@@ -1,4 +1,4 @@
-import { atomicWrite } from "./idb";
+import { atomicWrite, startWrite } from "./idb";
 import { sameScope, type Authorization, type LibraryScope } from "./operations";
 import { noteLookup } from "../lib/domain";
 import { idSet, groupBy, indexById } from "../lib/group-by";
@@ -200,7 +200,7 @@ export async function sharedCursor(epoch: string) {
   return saved?.epoch === epoch ? String(saved.cursor) : "";
 }
 export async function invalidateCursor(epoch: string, expected: string) {
-  const tx = (await local).transaction("state", "readwrite");
+  const tx = startWrite(await local, "state");
   const saved = await tx.store.get("sync_cursor");
   if (saved?.epoch === epoch && saved.cursor === expected)
     await tx.store.delete("sync_cursor");

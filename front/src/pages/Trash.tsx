@@ -1,3 +1,4 @@
+import { startWrite } from "../data/idb";
 import {
   dangerButton,
   primaryButton,
@@ -524,7 +525,7 @@ async function clearRestore(
   pending: PendingRestore,
   valid?: () => void,
 ) {
-  const tx = (await local).transaction("state", "readwrite");
+  const tx = startWrite(await local, "state");
   const value = await tx.store.get(key);
   valid?.();
   if (matchesRestore(value, pending)) await tx.store.delete(key);
@@ -587,7 +588,7 @@ export async function restoreFromLink(
   // 查重和占用在同一事务完成。兼容此前按成员 ID 保留的未决号。
   let storedKey = key;
   async function reserve(reviewed?: Item, next?: PendingRestore) {
-    const tx = db.transaction("state", "readwrite");
+    const tx = startWrite(db, "state");
     let cursor = await tx.store.openCursor(restoreRange(library));
     let conflict: StoredRestore | undefined;
     while (cursor) {

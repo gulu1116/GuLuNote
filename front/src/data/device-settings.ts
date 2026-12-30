@@ -1,3 +1,4 @@
+import { startWrite } from "./idb";
 import { local } from "./note-cache";
 import { defaultPreferences, type Preferences } from "./types";
 
@@ -37,7 +38,7 @@ export async function mergeDevice(input: Preferences, previous: Preferences) {
   );
   if (!changed.length) return [];
   // 同一事务比较逐键修订并合并，防止其他页面先改后又改回同值。
-  const tx = (await local).transaction("state", "readwrite");
+  const tx = startWrite(await local, "state");
   const stored = (await tx.store.get("preferences")) || {};
   const current = values({ ...defaultPreferences, ...stored });
   const versions: DeviceOrigin["versions"] = { ...stored.versions };

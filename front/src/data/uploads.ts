@@ -1,3 +1,4 @@
+import { startWrite } from "./idb";
 import { api, boot, connect, write } from "./session";
 import { readBackNote } from "./server";
 import { submit } from "./requests";
@@ -95,7 +96,7 @@ export async function uploadServer(
     });
     slot.uploadId = u.upload_id;
     if (options.slot) {
-      const tx = (await local).transaction("state", "readwrite");
+      const tx = startWrite(await local, "state");
       const key = "upload:" + slot.id,
         original = await tx.store.get(key);
       if (!original || original.resolution || original.session !== slot.session)
@@ -216,7 +217,7 @@ export async function resolveUploadSlot(
 ) {
   const db = await local,
     key = "upload:" + slot.id;
-  const tx = db.transaction("state", "readwrite");
+  const tx = startWrite(db, "state");
   const current: UploadAnchor | undefined = await tx.store.get(key);
   if (
     !current ||
@@ -273,7 +274,7 @@ export async function protectAssets(
 ) {
   if (!session.origin || session.noteId !== id) return;
   const db = await local;
-  const tx = db.transaction("state", "readwrite");
+  const tx = startWrite(db, "state");
   const head = await tx.store.get(session.key);
   const origin: Origin = head?.origin || session.origin;
   if (
@@ -295,7 +296,7 @@ export async function protectAssets(
   if (!result.protected) await forgetGuard(key, attempt);
 }
 async function forgetGuard(key: string, attempt: string) {
-  const tx = (await local).transaction("state", "readwrite");
+  const tx = startWrite(await local, "state");
   if ((await tx.store.get(key)) === attempt) await tx.store.delete(key);
   await tx.done;
 }

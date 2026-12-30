@@ -1,3 +1,4 @@
+import { startWrite } from "../data/idb";
 import { secondaryButton } from "./buttons";
 import { folderRoute } from "../lib/routes";
 import { listCollections, requireCollection } from "../data/collections";
@@ -112,7 +113,7 @@ export async function checkNote(
   )
     throw Error("无法核实原文档");
   // 迟到成功不得解除请求开始后新增的拒读标记，跨页比较和删除在同一事务内。
-  const tx = db.transaction("state", "readwrite");
+  const tx = startWrite(db, "state");
   const latest = await tx.store.get(key);
   if (latest !== before || !active() || scope !== recoveryScope())
     throw Error("请重新核对原文档");

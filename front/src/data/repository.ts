@@ -6,7 +6,7 @@ import { executeServer, type Command } from "./commands";
 import { uploadServer } from "./uploads";
 import { askServer } from "./ai";
 import { openDB } from "idb";
-import { atomicWrite } from "./idb";
+import { atomicWrite, startWrite } from "./idb";
 import { seed } from "./seed";
 import {
   type LibraryData,
@@ -154,7 +154,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
 export async function execute(c: Command) {
   if (!demoMode) return executeServer(c);
   const database = await demoDB();
-  const tx = database.transaction("library", "readwrite");
+  const tx = startWrite(database, "library");
   const data = (await tx.store.get("state")) || seed();
   const next = applyCommand(data, c);
   await tx.store.put(next, "state");
@@ -180,7 +180,7 @@ export async function getDraft(
 }
 export async function clearDemoDraft(id: string, expected: Input) {
   // A peer may already have written newer input under this note ID.
-  const tx = (await demoDB()).transaction("drafts", "readwrite");
+  const tx = startWrite(await demoDB(), "drafts");
   const draft = await tx.store.get(id);
   if (draft?.title === expected.title && draft.body === expected.body)
     await tx.store.delete(id);
@@ -198,7 +198,7 @@ export async function uploadAsset(
   if (options.signal?.aborted)
     throw new DOMException("上传已取消", "AbortError");
   const database = await demoDB();
-  const tx = database.transaction("library", "readwrite");
+  const tx = startWrite(database, "library");
   const d: LibraryData = await tx.store.get("state");
   if (!d.notes.some((n) => n.id === noteId)) throw Error("笔记不存在");
   if (

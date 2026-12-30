@@ -1,3 +1,4 @@
+import { startWrite } from "./idb";
 import {
   persist,
   requireReceipt,
@@ -76,7 +77,7 @@ async function sendAll(ordered?: QueueEntry[]) {
       )
         continue;
       const boot = await connect();
-      const tx = db.transaction(["state", "outbox"], "readwrite");
+      const tx = startWrite(db, "state", "outbox");
       const state = tx.objectStore("state"),
         queue = tx.objectStore("outbox");
       const stored = await queue.get(id);
@@ -135,7 +136,7 @@ async function sendAll(ordered?: QueueEntry[]) {
       } catch (e) {
         const error = e as Error & { status?: number };
         if (![403, 404, 409, 410, 422].includes(error.status || 0)) throw e;
-        const block = db.transaction(["state", "outbox"], "readwrite");
+        const block = startWrite(db, "state", "outbox");
         if (
           (await block.objectStore("state").get("sender"))?.token === token &&
           (await block.objectStore("outbox").getKey(id)) !== undefined
@@ -152,7 +153,7 @@ async function sendAll(ordered?: QueueEntry[]) {
     }
     return sent;
   } finally {
-    const release = db.transaction("state", "readwrite");
+    const release = startWrite(db, "state");
     if ((await release.store.get("sender"))?.token === token)
       await release.store.delete("sender");
     await release.done;

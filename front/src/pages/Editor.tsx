@@ -1,3 +1,4 @@
+import { startWrite } from "../data/idb";
 import { bindValue } from "../components/options";
 import { menuItem, secondaryButton, textButton } from "../components/buttons";
 import { noteFolderRoute } from "../lib/routes";
@@ -772,7 +773,7 @@ function NoteEditor({
     const failures: string[] = [];
     try {
       const db = await local;
-      const tx = db.transaction("state", "readwrite");
+      const tx = startWrite(db, "state");
       for (const slot of slots) await tx.store.put(slot, "upload:" + slot.id);
       await tx.done;
       for (const slot of slots) {

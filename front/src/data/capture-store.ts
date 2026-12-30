@@ -1,5 +1,5 @@
 import { openDB } from "idb";
-import { atomicWrite } from "./idb";
+import { atomicWrite, startWrite } from "./idb";
 import { receiptPath, type Authorization } from "./operations";
 import { activeAuthorization, api, connect, write } from "./session";
 import { today, uid } from "./types";
@@ -71,7 +71,7 @@ export async function saveDraft(key: string, input: Input, previous: Input) {
   await (await store()).put("draft", input, key);
 }
 export async function draft(key: string): Promise<Input | undefined> {
-  const tx = (await store()).transaction("draft", "readwrite");
+  const tx = startWrite(await store(), "draft");
   const input: Input | undefined = await tx.store.get(key);
   if (input?.files.length && !input.draftVersion) {
     // 给带附件的旧草稿补上标识，不能仅用文件名和大小判断原件。
