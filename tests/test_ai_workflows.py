@@ -174,6 +174,17 @@ def test_excerpt_keeps_tail_windows_ties_and_the_first_zero_score():
     assert excerpt("abc" * 3000, [], 6000) == ("abc" * 3000)[:1400]
 
 
+def test_retrieval_preserves_term_order_and_caps_distinct_terms_and_nonoverlapping_hits():
+    from app.modules.ai.retrieval import norm, score, terms
+
+    assert norm("字　\r\n间 \t隔\nＡ  B") == "字间隔\na  b"
+    assert terms("数据库，数据库！timeout") == ["数据库", "数据", "据库", "timeout", "database", "超时"]
+    keys = [f"term{i}" for i in range(160)]
+    assert terms("the " + " ".join(keys[:20] + keys)) == keys[:128]
+    assert score("ＡＡＡＡＡ", ["aa", "aa", "", "a"]) == 2 * 2 * 2 + 3
+    assert score("abcdefghij" * 7, ["abcdefghij"]) == 24
+
+
 def test_lexical_retrieval_explains_synonyms_and_multiple_parts():
     from app.modules.ai.retrieval import terms, rank, excerpt
 

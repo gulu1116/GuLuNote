@@ -34,32 +34,54 @@ ALIASES = [
 ]
 
 
+# Start at whitespace to avoid testing the lookbehind at every character.
+HAN_GAP = re.compile(r"\s(?<=[\u4e00-\u9fff]\s)\s*(?=[\u4e00-\u9fff])")
+
+
 def norm(text):
     value = unicodedata.normalize("NFKC", text).casefold()
-    return re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", value)
+    return value if value.isascii() else HAN_GAP.sub("", value)
+
+
+def _tokens(text):
+    for match in re.finditer(r"[a-z0-9_+#.-]+|[\u4e00-\u9fff]+", text):
+        word = match[0]
+        if word in STOP:
+            continue
+        yield word
+        if "\u4e00" <= word[0] <= "\u9fff":
+            for i in range(len(word) - 1):
+                pair = word[i : i + 2]
+                if pair not in STOP:
+                    yield pair
+    for group in ALIASES:
+        if any(v in text for v in group):
+            yield from group
 
 
 def terms(text):
-    text = norm(text)
-    words = re.findall(r"[a-z0-9_+#.-]+|[\u4e00-\u9fff]+", text)
-    values = []
-    for word in words:
-        if word in STOP:
-            continue
-        values.append(word)
-        if any("\u4e00" <= c <= "\u9fff" for c in word):
-            values.extend(
-                word[i : i + 2] for i in range(len(word) - 1) if word[i : i + 2] not in STOP
-            )
-    for group in ALIASES:
-        if any(v in text for v in group):
-            values.extend(group)
-    return list(dict.fromkeys(values))[:128]
+    values = {}
+    for word in _tokens(norm(text)):
+        values[word] = None
+        if len(values) == 128:
+            break
+    return list(values)
 
 
 def score(text, words):
+    if not words:
+        return 0
     value = norm(text)
-    return sum(min(3, value.count(w)) * min(len(w), 8) for w in words if w)
+    total = 0
+    for word in words:
+        if not word or (first := value.find(word)) < 0:
+            continue
+        # Score at most three non-overlapping occurrences, even for long documents.
+        width = len(word)
+        second = value.find(word, first + width)
+        hits = 1 if second < 0 else 2 + (value.find(word, second + width) >= 0)
+        total += hits * min(width, 8)
+    return total
 
 
 def rank(note, words):
@@ -67,6 +89,9 @@ def rank(note, words):
 
 
 def best_notes(rows, words, limit, include_unmatched):
+    if not words and not include_unmatched:
+        return []
+
     def scored():
         for n in rows:
             weight = rank(n, words)

@@ -90,6 +90,35 @@ def test_exact_scope(client, db):
     assert gone["state"] == "sources_deleted" and gone["result_json"] is None
 
 
+def test_empty_query_terms_keep_explicit_and_recalled_notes_without_a_body_scan(client, db, sql_calls):
+    note, values = question(client)
+    other = post(client, "/notes", title="two", markdown="another text").json()["data"]
+    prompt = "什么？"
+    assert not retrieval.terms(prompt)
+    _, selected = review(client, **dict(values, question=prompt))
+    assert [row["note_id"] for row in selected["sources"]] == [note["id"]]
+
+    values["scope"] = {"kind": "all"}
+    sql_calls.clear()
+    pending, view = review(client, **dict(values, question=prompt))
+    scans = [q for q in sql_calls if "notes.markdown" in q]
+    assert not view["sources"]
+    assert [row["id"] for row in view["excluded"]] == sorted((note["id"], other["id"]))
+    first = submit(client, review(client, **values)[0])
+    assert run_once(db)
+    followup = dict(values, question=prompt, session_id=first["session_id"])
+    sql_calls.clear()
+    _, view = review(client, **followup)
+    bodies = [q for q in sql_calls if "notes.markdown" in q]
+    assert [row["note_id"] for row in view["sources"]] == [note["id"]]
+    assert view["history_ids"] == [first["request_id"]]
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == other["id"]).values(revision=2))
+    assert client.post(API+"questions", json=pending).status_code == 409
+    assert not scans
+    assert len(bodies) == 1 and "notes.id IN" in bodies[0]
+
+
 def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client, db):
     first, data = question(client)
     ids = [first["id"]] + [
