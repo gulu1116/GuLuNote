@@ -1,8 +1,7 @@
 import type { IDBPTransaction } from "idb";
-import { groupBy } from "../lib/group-by";
 import { sameScope, type EditGrant } from "./operations";
 import { capabilities } from "./session";
-import { local, deviceId, scanStore, type ReadableStore } from "./note-cache";
+import { local, deviceId, scanStore } from "./note-cache";
 import { uid, type Note } from "./types";
 
 export type Origin = EditGrant & {
@@ -183,14 +182,6 @@ export async function persist(
   return operation;
 }
 
-async function writerOperations(queue: ReadableStore, key: string, accepted?: string) {
-  const pending: any[] = [];
-  await scanStore(queue, (op) => {
-    if (op.key === key && (accepted === undefined || op.operation_id !== accepted)) pending.push(op);
-  });
-  return pending;
-}
-
 export async function acknowledge(op: any, result: any, lease: string) {
   const next = proof(result);
   const { key, body, note_id, operation_id } = op;
@@ -228,8 +219,14 @@ export async function acknowledge(op: any, result: any, lease: string) {
       queue.count(),
     ]);
     // 已核对当前操作。只有这一条时不必再次加载正文。
-    const suffix = count > 1 ? await writerOperations(queue, key, operation_id) : [];
-    const successors = groupBy(suffix, (child) => child.after);
+    const successors = new Map<string, any>();
+    if (count > 1)
+      await scanStore(queue, (child) => {
+        if (child.key !== key || child.operation_id === operation_id) return;
+        // Ambiguous forks stop the chain, including branches on different pages.
+        const parent = child.after;
+        successors.set(parent, successors.has(parent) ? null : child);
+      });
     const sameBase = (value?: Origin) =>
       !!value &&
       sameScope(value, body) &&
@@ -238,7 +235,7 @@ export async function acknowledge(op: any, result: any, lease: string) {
       value.base_content_hash === body.base_content_hash &&
       value.edit_token === body.edit_token;
     // put 同步抛错也交给同一批 Promise 处理，回滚时不能遗留未处理的请求。
-    const relink = async (child: (typeof suffix)[number], after: string) =>
+    const relink = async (child: any, after: string) =>
       queue.put({
         ...child,
         after: after === operation_id ? undefined : after,
@@ -248,9 +245,8 @@ export async function acknowledge(op: any, result: any, lease: string) {
     let parent = operation_id,
       last = accepted;
     for (;;) {
-      const children = successors.get(parent);
-      if (children?.length !== 1) break;
-      const [child] = children;
+      const child = successors.get(parent);
+      if (!child) break;
       const seq = Number(child.body?.client_seq);
       if (
         child.sent ||
@@ -326,7 +322,7 @@ export async function discardDraft(
       drafts = tx.objectStore("drafts");
     const draft = await drafts.get(key),
       head = await state.get(key);
-    const pending = await writerOperations(queue, key);
+    const pending: string[] = [];
     if (
       !draft ||
       draft.seq !== seq ||
@@ -336,20 +332,19 @@ export async function discardDraft(
           expected.title !== draft.title ||
           expected.body !== draft.body ||
           expected.updatedAt !== draft.updatedAt)) ||
-      pending.some(
-        (op) =>
-          (op.sent && !op.rejected) ||
+      await scanStore(queue, (op) => {
+        if (op.key !== key) return;
+        pending.push(op.operation_id);
+        return (op.sent && !op.rejected) ||
           !seq ||
           op.body?.writer_id !== draft.session ||
           [op.library_epoch, op.body?.writer_id, op.note_id].join(":") !== key ||
-          !(Number(op.body?.client_seq) <= seq),
-      ) ||
-      (head?.tail &&
-        (head.seq > Number(seq) ||
-          !pending.some((op) => op.operation_id === head.tail)))
+          !(Number(op.body?.client_seq) <= seq);
+      }) ||
+      (head?.tail && (head.seq > Number(seq) || !pending.includes(head.tail)))
     )
       throw Error("存在未决请求或新输入，请重新核对");
-    for (const op of pending) await queue.delete(op.operation_id);
+    for (const id of pending) await queue.delete(id);
     if (seq !== undefined)
       await state.put({ ...head, tail: undefined, cancelled: seq }, key);
     await drafts.delete(key);

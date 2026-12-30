@@ -14,7 +14,7 @@ export const local = openDB("gulunote-server-v1", 3, {
     if (!db.objectStoreNames.contains("bodies")) db.createObjectStore("bodies");
   },
 });
-export type ReadableStore = Pick<IDBPObjectStore, "getAll" | "getAllKeys" | "keyPath">;
+type ReadableStore = Pick<IDBPObjectStore, "getAll" | "getAllKeys" | "keyPath">;
 
 // Keep one transaction open across all pages. Legacy drafts may have no key
 // inside the value; the object store's actual primary key defines the next page.

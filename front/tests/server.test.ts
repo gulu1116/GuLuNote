@@ -2187,6 +2187,32 @@ it("stops at an ambiguous offline fork and retains both unsent versions", async 
   expect(exported.drafts[0].body).toBe("B");
 });
 
+it("does not relink a successor when the same parent forks on a later page", async () => {
+  const { acknowledge, persist } = await import("../src/data/edit-session");
+  const db = await (await import("../src/data/note-cache")).local;
+  const editor = openEditor((await server.loadServer()).notes[0]);
+  const id = (await persist(editor, { title: "A", body: "A" }, false))!;
+  const nextId = (await persist(editor, { title: "B", body: "B" }, false))!;
+  const first = { ...await db.get("outbox", id), sent: true };
+  await db.put("outbox", first);
+  await db.put("state", { token: "lease" }, "sender");
+  const next = await db.get("outbox", nextId);
+  const fork = {
+    ...next, operation_id: "z", body: { ...next.body, operation_id: "z", markdown: "C" },
+  };
+  await db.put("outbox", fork);
+  for (let i = 0; i < 96; i++)
+    await db.put("outbox", { key: "other", operation_id: "x" + i });
+  await acknowledge(first, {
+    ...first.body, id: editor.noteId, accepted_client_seq: first.body.client_seq,
+    revision: "2", content_hash: "h2", edit_token: "t2",
+  }, "lease");
+  expect(await db.get("outbox", id)).toBeUndefined();
+  expect(await db.get("outbox", nextId)).toEqual(next);
+  expect(await db.get("outbox", "z")).toEqual(fork);
+  expect((await db.get("drafts", editor.key)).body).toBe("B");
+});
+
 it("rechecks the original queue under lease and keeps input arriving during delivery", async () => {
   const { persist } = await import("../src/data/edit-session");
   const editor = openEditor((await server.loadServer()).notes[0]);
