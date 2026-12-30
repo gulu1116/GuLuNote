@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import { primaryButton, textButton } from "../components/buttons";
 import { bindValue, checkbox, toggleOption, textOption } from "../components/options";
 import { useState, type ReactNode } from "react";
@@ -232,7 +233,7 @@ function ConversionDialog({
   const [uncertain, pending] = useState(false);
   const source =
     kind === "note" ? origin.id : capture?.source || capture?.note_id;
-  const selected = source && data?.notes.find((n) => n.id === source);
+  const selected = source && findNote(data?.notes, source);
   const folders = data?.folders || [];
   async function review() {
     setBusy(true);

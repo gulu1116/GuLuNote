@@ -18,6 +18,7 @@ import {
   uid,
 } from "../data/types";
 import {
+  findNote,
   addAncestors,
   compareNames,
   descendants,
@@ -111,10 +112,7 @@ export function FolderTree({
   const [query, setQuery] = useState("");
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const { notes, folders, openedBranches } = data!;
-  const currentNote = useMemo(
-    () => currentNoteId ? notes.find((n) => n.id === currentNoteId) : undefined,
-    [notes, currentNoteId],
-  );
+  const currentNote = currentNoteId ? findNote(notes, currentNoteId) : undefined;
   const selectedFolderId = currentNote?.folderId || currentId;
   const opened = useMemo(() => new Set(openedBranches), [openedBranches]);
   const folded = useMemo(() => new Set(closed), [closed]);

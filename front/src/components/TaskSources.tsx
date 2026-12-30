@@ -14,7 +14,7 @@ import { sectionNames, type Note, type Task, type NoteLink } from "../data/types
 
 function Source({ edge, task }: { edge: NoteLink; task: Task }) {
   const { data, mode } = useLibrary();
-  const note = findNote(data!.notes, edge.note_id);
+  const note = findNote(data!.notes, edge.note_id, "batch");
   const [title, setTitle] = useState("");
   const current = sameScope(data!.taskScope, task.scope);
   useEffect(() => {

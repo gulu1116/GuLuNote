@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -19,7 +20,7 @@ export default function ReferencePane({
   const [result, set] = useState<
     { title: string; body: string } | { error: string }
   >();
-  const source = data?.notes.find((n) => n.id === id);
+  const source = findNote(data?.notes, id);
   useEffect(() => {
     let live = true;
     set(undefined);

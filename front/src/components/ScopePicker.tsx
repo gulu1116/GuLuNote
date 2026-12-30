@@ -2,7 +2,7 @@ import { bindValue, checkbox, toggleOption } from "./options";
 import { useMemo, useState } from "react";
 import { useLibrary } from "../data/context";
 import { sectionNames, type Section } from "../data/types";
-import { addAncestors, noteTree, notesInScope } from "../lib/domain";
+import { findNote, addAncestors, noteTree, notesInScope } from "../lib/domain";
 import { Icon } from "./Primitives";
 
 export function ScopePicker({
@@ -25,7 +25,7 @@ export function ScopePicker({
   const checked = new Set(value === "selected" ? selected : undefined);
   const revealFolders = addAncestors(
     data!.folders,
-    data!.notes.find((n) => n.id === value)?.folderId || value,
+    findNote(data!.notes, value)?.folderId || value,
   );
   const noteRows = (section: Section, parent: string | null) =>
     (notesByParent.get(parent) || [])

@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import { textButton } from "../components/buttons";
 import { checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
@@ -232,7 +233,7 @@ function CaptureDraft({
           onClick={() => change({ ...input, source: undefined })}
         >
           来源 ·{" "}
-          {data?.notes.find((n) => n.id === input.source)?.title || "当前笔记"}{" "}
+          {findNote(data?.notes, input.source)?.title || "当前笔记"}{" "}
           ×
         </button>
       )}

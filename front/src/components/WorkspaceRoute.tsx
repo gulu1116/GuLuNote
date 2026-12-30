@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import { scopeKey } from "../data/operations";
 import { startWrite } from "../data/idb";
 import { secondaryButton } from "./buttons";
@@ -72,7 +73,7 @@ export async function checkNote(
   demo: boolean,
   active = () => true,
 ) {
-  const note = data.notes.find((n) => n.id === id);
+  const note = findNote(data.notes, id);
   if (demo) {
     if (!note) throw Error("原文档已失效");
     return { title: note.title, body: note.body };

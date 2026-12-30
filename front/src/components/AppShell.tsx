@@ -24,7 +24,7 @@ import {
 import { useLocation, useNavigate, Outlet } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
-import { newNote } from "../lib/domain";
+import { findNote, newNote } from "../lib/domain";
 import { type Section, uid } from "../data/types";
 import { Icon, ErrorMessage, Modal } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
@@ -278,7 +278,7 @@ export function AppShell() {
     const bits = path.split("/");
     const currentNote =
       bits[1] === "notes"
-        ? data?.notes.find((n) => n.id === bits[2])
+        ? findNote(data?.notes, bits[2])
         : undefined;
     const section = (currentNote?.section ||
       (bits[1] === "sections" ? bits[2] : "inbox")) as Section;

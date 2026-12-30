@@ -7,7 +7,7 @@ import { api, write, capabilities } from "../data/session";
 import { useLibrary } from "../data/context";
 import { folderOptions } from "./FolderPicker";
 import { findById } from "../lib/group-by";
-import { folderPath } from "../lib/domain";
+import { findNote, folderPath } from "../lib/domain";
 import { ErrorMessage } from "./Primitives";
 
 const preferencesPath = "/ai/classification/preferences";
@@ -171,7 +171,7 @@ export function RememberClassification({
   keyword: string;
 }) {
   const { data } = useLibrary();
-  const note = data!.notes.find((n) => n.id === noteId);
+  const note = findNote(data!.notes, noteId);
   const [keyword, setKeyword] = useState(initial),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");

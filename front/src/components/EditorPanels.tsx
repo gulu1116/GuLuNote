@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import {
   dangerButton,
   primaryButton,
@@ -477,7 +478,7 @@ export function References({
       {secondaryButton(
         "插入引用",
         () => {
-          const n = data!.notes.find((n) => n.id === id)!;
+          const n = findNote(data!.notes, id)!;
           onInsert(`[${n.title.replace(/[[\]]/g, "")}](note:${n.id})`);
           onClose();
         },
@@ -520,8 +521,7 @@ function DemoAnalysis({ note, onClose }: { note: Note; onClose: () => void }) {
     [tag, setTag] = useState(false),
     [error, setError] = useState("");
   const [revision] = useState(note.revision);
-  const stale =
-    data!.notes.find((n) => n.id === note.id)?.revision !== revision;
+  const stale = findNote(data!.notes, note.id)?.revision !== revision;
   return (
     <Inspector title="分析当前笔记" onClose={onClose}>
       <span className="tag">分析前确认</span>

@@ -129,7 +129,7 @@ function FavoriteNotes({
           {prefs.opened.map((id) =>
             link({
               id,
-              title: findNote(data!.notes, id)?.title || "核对原笔记",
+              title: findNote(data!.notes, id, "batch")?.title || "核对原笔记",
             }),
           )}
         </>

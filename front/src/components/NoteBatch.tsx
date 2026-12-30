@@ -160,7 +160,7 @@ export function NoteBatch({
                     (on) => setIds(toggleOption(ids, id, on)),
                     !ready.has(id) || !!failures[id] || busy,
                   )}
-                  {findNote(data!.notes, id)?.title || id} · r
+                  {findNote(data!.notes, id, "batch")?.title || id} · r
                   {selection[id]}{" "}
                   {actions[failures[id] || preview.reasons[id]] || failures[id]}
                   {preview.impacts[id] && (

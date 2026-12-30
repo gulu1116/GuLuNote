@@ -50,12 +50,23 @@ export function noteLookup(
     indexById(ids.size ? notes.filter((n) => ids.has(n.id)) : []);
 }
 
-// Individual title lookups use the first match, even in an overlapping page.
-export function findNote(notes: Note[], id: string) {
-  const catalog = notesById(notes);
-  return catalog.size === notes.length
-    ? catalog.get(id)
-    : notes.find((note) => note.id === id);
+// The shell, editor and panels repeatedly ask for the same note. Index a
+// collection for batches only. Overlap still uses the first row for display.
+const selected = new WeakMap<Note[], number>();
+export function findNote(
+  notes: Note[] | undefined,
+  id: string | null | undefined,
+  mode?: "batch",
+) {
+  if (!notes || id == null) return;
+  const catalog = mode ? notesById(notes) : catalogs.get(notes);
+  if (catalog?.size === notes.length) return catalog.get(id);
+  const hit = catalog ? undefined : notes[selected.get(notes) ?? -1];
+  if (hit?.id === id) return hit;
+  let index = 0;
+  while (index < notes.length && notes[index].id !== id) index++;
+  if (!catalog && index < notes.length) selected.set(notes, index);
+  return notes[index];
 }
 
 // Each pass consumes child lists so overlapping roots never expand the same branch twice.

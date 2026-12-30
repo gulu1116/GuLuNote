@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import { formSubmit, bindValue } from "./options";
 import { menuItem } from "./buttons";
 import { noteFolderRoute } from "../lib/routes";
@@ -68,7 +69,7 @@ function NoteMenu({
 }) {
   const { data, run, notify, replace } = useLibrary();
   const reference = useContext(ReferenceContext);
-  const current = data!.notes.find((n) => n.id === note.id) || note;
+  const current = findNote(data!.notes, note.id) || note;
   const navigate = useNavigate();
   const { busy, error, setError, submit } = useSubmission();
   useEffect(() => {

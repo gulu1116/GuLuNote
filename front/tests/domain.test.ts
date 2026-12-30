@@ -295,6 +295,33 @@ describe("检索、计划与原文保护", () => {
     expect(old.get(a.id)).toBe(newer);
   });
 
+  it("单篇查找只读到第一条匹配，换页、替换和批量查找仍按各自快照读取", () => {
+    const [a, b, c] = seed().notes;
+    const before = vi.fn(() => a.id);
+    const after = vi.fn(() => c.id);
+    const rows = [
+      { ...a, get id() { return before(); } },
+      b,
+      { ...c, get id() { return after(); } },
+    ];
+    expect(findNote(rows, b.id)).toBe(b);
+    rows[1] = { ...b, title: "替换" };
+    expect(findNote(rows, b.id)).toBe(rows[1]);
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(after).not.toHaveBeenCalled();
+    rows.shift();
+    expect(findNote(rows, b.id)).toBe(rows[0]);
+    expect(findNote([b, a], b.id)).toBe(b);
+    expect(findNote(undefined, b.id)).toBeUndefined();
+    expect(findNote(rows, undefined)).toBeUndefined();
+    const pages = [b, a, rows[0]];
+    expect(findNote(pages, b.id, "batch")).toBe(b);
+    expect(notesById(pages).get(b.id)).toBe(rows[0]);
+    pages.reverse();
+    expect(findNote(pages, b.id)).toBe(rows[0]);
+    expect(findNote(pages, "missing", "batch")).toBeUndefined();
+  });
+
   it("只读目录索引按列表快照隔离，重复笔记展示最后一份内容", () => {
     const [a, b] = seed().notes;
     const renamed = { ...a, title: "新名称" };

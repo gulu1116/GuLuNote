@@ -74,7 +74,7 @@ import {
   uploadAsset,
 } from "../data/repository";
 import { type Note } from "../data/types";
-import { folderPath } from "../lib/domain";
+import { findNote, folderPath } from "../lib/domain";
 import { downloadMarkdown, exportNote } from "../lib/export";
 import {
   PageHead,
@@ -127,7 +127,7 @@ export function Editor() {
   };
   const { data, replace } = useLibrary();
   const [loadError, setLoadError] = useState("");
-  const note = data!.notes.find((n) => n.id === id);
+  const note = findNote(data!.notes, id);
   const missing = !!id && !note && !!data!.listingGeneration;
   useEffect(() => {
     if (!demoMode && note && note.bodyLoaded !== false) rememberNote(note.id);

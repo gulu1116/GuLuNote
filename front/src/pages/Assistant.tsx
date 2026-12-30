@@ -31,7 +31,7 @@ import { api, write, capabilities, recoveryScope } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type QuestionOptions, sectionNames, uid } from "../data/types";
 import { askLibrary, demoMode } from "../data/repository";
-import { folderPath, notesInScope } from "../lib/domain";
+import { findNote, folderPath, notesInScope } from "../lib/domain";
 import { findById, idSet, withoutExisting } from "../lib/group-by";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { ScopePicker } from "../components/ScopePicker";
@@ -553,7 +553,7 @@ export function Assistant() {
     if (scope === "selected") return `已选 ${selected.length} 篇笔记`;
     if (scope === "all") return "全部笔记";
     const label = (sectionNames as Record<string, string>)[scope] ||
-      data!.notes.find((n) => n.id === scope)?.title;
+      findNote(data!.notes, scope)?.title;
     if (label) return label;
     const folder = findById(data!.folders, scope);
     return folder ? folderPath(data!.folders, folder.id, folder.section) : "请选择范围";
