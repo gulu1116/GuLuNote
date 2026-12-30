@@ -33,6 +33,12 @@ def local(moment, zone):
     return moment.replace(tzinfo=UTC).astimezone(ZoneInfo(zone))
 
 
+def day_range(start, end):
+    """Calendar days including both endpoints."""
+    day = timedelta(days=1)
+    return (start + day * i for i in range((end - start).days + 1))
+
+
 def midnight(day, zone):
     return datetime.combine(day, time(), ZoneInfo(zone)).astimezone(UTC).replace(tzinfo=None)
 

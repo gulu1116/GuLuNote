@@ -13,7 +13,7 @@ from app.core.types import Command, digest, uid
 from app.modules.ai.withdrawal import invalidate
 from app.modules.captures import diary
 from app.modules.projects.schema import areas
-from app.modules.tasks.dates import midnight
+from app.modules.tasks.dates import day_range, midnight
 from .schema import habits as h, habit_checks as c, routine_preferences as p
 
 DAY = timedelta(days=1)
@@ -78,12 +78,8 @@ def planned(row, day):
     return day.weekday() in next(r["weekdays"] for r in reversed(row["rules"]) if r["from"] <= key)
 
 
-def span(start, end):
-    return (start + DAY * i for i in range((end - start).days + 1))
-
-
 def planned_days(row, start, end):
-    days = span(max(start, row["start_day"]), min(end, row["end_day"] or end))
+    days = day_range(max(start, row["start_day"]), min(end, row["end_day"] or end))
     return (day for day in days if planned(row, day))
 
 
@@ -112,7 +108,7 @@ def streaks(row, checked, end, today):
 
 
 def _summary(goals, checks, start, end, today, *, totals_only=False):
-    days = {d: dict(day=str(d), done=0, due=0) for d in span(start, end)}
+    days = {d: dict(day=str(d), done=0, due=0) for d in day_range(start, end)}
     targets = []
     for row in goals:
         key = row["id"]
@@ -175,8 +171,8 @@ def snapshot(conn, library, clock, flags, week, month):
     month = (month or today).replace(day=1)
     lid = library["id"]
     goals = rows(conn, lid)
-    days = list(span(week, week + DAY * 6))
-    calendar = list(span(month, (month + DAY * 32).replace(day=1) - DAY))
+    days = list(day_range(week, week + DAY * 6))
+    calendar = list(day_range(month, (month + DAY * 32).replace(day=1) - DAY))
     visible = {*calendar, *days, today}
     checks = records(conn, lid, visible=visible) if goals else {}
     info = _summary(goals, checks, today - DAY * today.weekday(), today, today)

@@ -53,6 +53,65 @@ def test_pause_and_stop_each_advance_the_running_clock_once(client, clock, monke
     assert row["seconds"] == row["total"] == 300
 
 
+def test_timer_reads_each_distinct_calendar_range_once(client, clock, sql_calls):
+    clock("2026-11-22T23:50")
+    key = post(client, F, action="start")["id"]
+    clock("2026-11-23T00:15")
+    post(client, F, action="finish", id=key)
+    clock("2026-11-25T12:00")
+    for day, seconds, completed, shared in [
+        ("2026-11-22", 600, 0, False),
+        ("2026-11-23", 900, 1, True),
+        ("2026-11-25", 0, 0, True),
+        ("2025-01-01", 0, 0, False),
+    ]:
+        sql_calls.clear()
+        state = get(client, F + "?day=" + day)
+        week, details = state["week"], state["details"]
+        assert (week["seconds"], week["starts"], week["completed"]) == (900, 1, 1)
+        assert (details["seconds"], details["completed"]) == (seconds, completed)
+        assert [item["total"] for item in details["items"]] == ([1500] if seconds else [])
+        history = [q for q in sql_calls if "FROM focus_sessions" in q and "ORDER BY focus_sessions.started_at" in q]
+        if shared:
+            query, = history
+            assert "CASE WHEN" in query and "focus_sessions.remark" in query
+        else:
+            # Independent indexed ranges avoid sorting the intervening dates or rereading a tied week.
+            weekly, selected = history
+            assert "focus_sessions.remark" not in weekly and "focus_sessions.remark" in selected
+            assert all(query.count("focus_sessions.started_at <") == 1 for query in history)
+
+
+def test_focus_same_second_order_matches_the_selected_day_query(client, clock):
+    from datetime import datetime, timedelta
+    from uuid import UUID
+    from app.modules.routines.schema import focus_sessions as sessions
+
+    db = client.app.state.db
+    clock("2026-11-29T12:00")
+    left = datetime(2026, 11, 23, 16)
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        rows = []
+        for i in range(90):
+            # Immediate stops may collide within one second, even on different targets.
+            when = left + timedelta(hours=i // 3)
+            rows.append(dict(
+                library_id=lid, id=str(UUID(int=(i * 41) % 97 + 1)), status="stopped", revision=2,
+                minutes=25, started_at=when, ended_at=when, segments=[], remark=str(i),
+                target=dict(kind="note", id=str(UUID(int=i + 1)), title=str(i)),
+            ))
+        conn.execute(sessions.insert(), rows)
+        expected = conn.execute(select(sessions).where(
+            sessions.c.library_id == lid, sessions.c.status != "cancelled",
+            sessions.c.started_at < left + timedelta(days=1),
+            sessions.c.ended_at.is_(None) | (sessions.c.ended_at >= left),
+        ).order_by(sessions.c.started_at.desc())).mappings().all()
+    details = get(client, F + "?day=2026-11-24")["details"]
+    assert [item["id"] for item in details["items"]] == [row["id"] for row in expected]
+    assert [item["title"] for item in details["targets"]] == [row["remark"] for row in expected]
+
+
 def test_serial_focus_and_midnight(client, clock):
     clock("2026-11-23T23:50")
 

@@ -42,7 +42,7 @@ def _item(kind, row, text, **meta):
 def _focus(tx, start, end):
     # Use the report's exact midnight splits and pauses. Never expose linked target snapshots.
     zone = features.setting(tx.conn, tx.library, "timezone")
-    data = focus.summary(tx.conn, dict(id=tx.lid, timezone=zone), start, end - DAY, mode="totals")
+    data = focus.summary(tx.conn, dict(id=tx.lid, timezone=zone), start, end - DAY, totals_only=True)
     latest = data["latest"]
     if not latest:
         return []

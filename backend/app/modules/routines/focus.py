@@ -1,17 +1,18 @@
 """库头锁内串行控制计时。记录半开区间 [start, stop)，暂停时间永不入账。"""
 
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Literal
 
 from pydantic import Field
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from app.core.errors import require
 from app.core.types import Command, iso, now, uid
 from app.modules.catalog.queries import blocked_folders
 from app.modules.notes.schema import notes
 from app.modules.projects.schema import projects
-from app.modules.tasks.dates import local, midnight
+from app.modules.tasks.dates import day_range, local, midnight
 from app.modules.tasks.read import OPEN_TASK
 from app.modules.tasks.schema import tasks
 from .schema import focus_sessions as f
@@ -213,90 +214,108 @@ def correct(tx, cmd, stamp):
     return {"id": row["id"]}
 
 
-def _sessions(conn, lid, left, right, mode):
+class _Window:
+    """One reporting interval. The timer reads the week and one selected day together."""
+
+    def __init__(self, start, end, zone, *, details=False, totals_only=False):
+        self.left, self.right = midnight(start, zone), midnight(end + DAY, zone)
+        self.days = {
+            d: dict(day=str(d), seconds=0, completed=0, stopped=0) for d in day_range(start, end)
+        }
+        self.hours = [0] * 24
+        self.targets = None if totals_only else {}
+        self.latest = None
+        self.items = [] if details else None
+
+    def overlaps(self):
+        return (f.c.started_at < self.right) & (f.c.ended_at.is_(None) | (f.c.ended_at >= self.left))
+
+    def record(self, row, started, ended, spans, durations):
+        if ended in self.days:
+            self.days[ended][row["status"]] += 1
+        if started.date() in self.days:
+            self.hours[started.hour] += 1
+        seconds = 0
+        for day, duration in durations.items():
+            if day in self.days:
+                self.days[day]["seconds"] += duration
+                seconds += duration
+        if not seconds and ended not in self.days:
+            return
+        if self.targets is None:
+            latest = self.latest
+            if latest is None or (row["started_at"], row["id"]) > (latest["started_at"], latest["id"]):
+                self.latest = row
+            return
+        target = row["target"] or dict(title="纯专注", id=None, kind=None)
+        key = target["kind"], target["id"]
+        if key not in self.targets:
+            self.targets[key] = dict(**target, seconds=0)
+        self.targets[key]["seconds"] += seconds
+        if self.items is not None:
+            self.items.append(dict(
+                id=row["id"], revision=row["revision"], seconds=seconds,
+                start=iso(row["started_at"]), end=iso(row["ended_at"]),
+                target=target, status=row["status"], remark=row["remark"], total=elapsed(spans),
+            ))
+
+    def result(self):
+        counts = {k: sum(d[k] for d in self.days.values()) for k in ("seconds", "completed", "stopped")}
+        counts["starts"] = counts["completed"] + counts["stopped"]
+        if self.targets is None:
+            return dict(**counts, latest=self.latest)
+        result = dict(
+            **counts, active_days=sum(d["seconds"] > 0 for d in self.days.values()),
+            hours=self.hours, targets=sorted(self.targets.values(), key=lambda r: -r["seconds"]),
+            days=list(self.days.values()),
+        )
+        if self.items is not None:
+            result["items"] = self.items
+        return result
+
+
+def _read(conn, library, stamp, report, detail=None):
+    zone = library["timezone"]
     fields = [f.c.id, f.c.revision, f.c.started_at, f.c.ended_at, f.c.status,
               f.c.minutes, f.c.running_since, f.c.segments]
-    if mode != "totals":
+    if report.targets is not None:
         fields.append(f.c.target)
-    if mode == "details":
+    if report.items is not None:
         fields.append(f.c.remark)
+    if detail:
+        fields.append(case((detail.overlaps(), f.c.remark)).label("remark"))
     query = select(*fields).where(
-        f.c.library_id == lid, f.c.status != "cancelled", f.c.started_at < right,
-        f.c.ended_at.is_(None) | (f.c.ended_at >= left),
+        f.c.library_id == library["id"], f.c.status != "cancelled", report.overlaps(),
     ).order_by(f.c.started_at.desc())
+    midnights = {}
     with conn.execute(query.execution_options(yield_per=128)) as rows:
-        yield from rows.mappings()
+        for raw in rows.mappings():
+            row = advance(raw, stamp)
+            if not row["ended_at"]:
+                continue
+            started = local(row["started_at"], zone)
+            ended = local(row["ended_at"], zone).date()
+            spans = segments(row)
+            durations = {}
+            for start, end in spans:
+                a, b = max(start, report.left), min(end, report.right)
+                while a < b:
+                    day = local(a, zone).date()
+                    if day not in midnights:
+                        midnights[day] = midnight(day + DAY, zone)
+                    stop = min(b, midnights[day])
+                    durations[day] = durations.get(day, 0) + int((stop - a).total_seconds())
+                    a = stop
+            report.record(row, started, ended, spans, durations)
+            if detail and row["remark"] is not None:
+                detail.record(row, started, ended, spans, durations)
 
 
-def summary(conn, library, start, end, *, mode: Literal["report", "details", "totals"] = "report", stamp=None):
-    zone = library["timezone"]
-    stamp = stamp or now()
-    left, right = midnight(start, zone), midnight(end + DAY, zone)
-    latest = None
-    days = {
-        start + DAY * i: dict(day=str(start + DAY * i), seconds=0, completed=0, stopped=0)
-        for i in range((end - start).days + 1)
-    }
-    hours, targets, items = [0] * 24, {}, []
-    for raw in _sessions(conn, library["id"], left, right, mode):
-        row = advance(raw, stamp)
-        if not row["ended_at"]:
-            continue
-        start_time = local(row["started_at"], zone)
-        ended = local(row["ended_at"], zone).date()
-        if ended in days:
-            days[ended][row["status"]] += 1
-        if start_time.date() in days:
-            hours[start_time.hour] += 1
-        seconds = 0
-        spans = segments(row)
-        for a, b in spans:
-            a, b = max(a, left), min(b, right)
-            while a < b:
-                day = local(a, zone).date()
-                stop = min(b, midnight(day + DAY, zone))
-                delta = int((stop - a).total_seconds())
-                days[day]["seconds"] += delta
-                seconds += delta
-                a = stop
-        if not seconds and ended not in days:
-            continue
-        if mode == "totals":
-            if latest is None or (row["started_at"], row["id"]) > (latest["started_at"], latest["id"]):
-                latest = row
-            continue
-        target = row["target"] or dict(title="纯专注", id=None, kind=None)
-        bucket = targets.setdefault((target["kind"], target["id"]), dict(**target, seconds=0))
-        bucket["seconds"] += seconds
-        if mode == "details":
-            items.append(
-                dict(
-                    id=row["id"],
-                    revision=row["revision"],
-                    seconds=seconds,
-                    start=iso(row["started_at"]),
-                    end=iso(row["ended_at"]),
-                    target=target,
-                    status=row["status"],
-                    remark=row["remark"],
-                    total=elapsed(spans),
-                )
-            )
-
-    totals = {key: sum(d[key] for d in days.values()) for key in ("seconds", "completed", "stopped")}
-    totals["starts"] = totals["completed"] + totals["stopped"]
-    if mode == "totals":
-        return dict(**totals, latest=latest)
-    result = dict(
-        **totals,
-        active_days=sum(d["seconds"] > 0 for d in days.values()),
-        hours=hours,
-        targets=sorted(targets.values(), key=lambda r: -r["seconds"]),
-        days=list(days.values()),
-    )
-    if mode == "details":
-        result["items"] = items
-    return result
+def summary(conn, library, start, end, *, totals_only=False):
+    stamp = now()
+    report = _Window(start, end, library["timezone"], totals_only=totals_only)
+    _read(conn, library, stamp, report)
+    return report.result()
 
 
 def snapshot(conn, library, clock, day):
@@ -314,6 +333,15 @@ def snapshot(conn, library, clock, day):
             started_at=iso(row["started_at"]),
         )
     today = clock.today
-    week = summary(conn, library, today - DAY * today.weekday(), today, stamp=clock.as_of)
-    details = summary(conn, library, day or today, day or today, mode="details", stamp=clock.as_of)
-    return dict(active=item, week=week, details=details)
+    day = day or today
+    start, zone = today - DAY * today.weekday(), library["timezone"]
+    week = _Window(start, today, zone)
+    details = _Window(day, day, zone, details=True) if day in week.days else None
+    _read(conn, library, clock.as_of, week, details)
+    # MySQL's order within a tied second depends on the range being sorted.
+    if details is None or (
+        len(week.days) > 1 and any(a["start"] == b["start"] for a, b in pairwise(details.items))
+    ):
+        details = _Window(day, day, zone, details=True)
+        _read(conn, library, clock.as_of, details)
+    return dict(active=item, week=week.result(), details=details.result())
