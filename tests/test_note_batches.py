@@ -339,6 +339,36 @@ def test_mixed_eligibility(client):
     assert client.get("/api/v1/notes/"+a["id"]).json()["data"]["revision"] == "3"
 
 
+def test_new_confirmation_only_rechecks_pending_items(client, db, sql_calls):
+    from app.modules.notes.schema import batches
+
+    rows = [post(client, "/notes", title=str(i)).json()["data"] for i in range(4)]
+    lid = rows[0]["library_id"]
+    first, second, stale, other = (row["id"] for row in rows)
+    preview = post(client, "/notes/batch-preview", library_id=lid, action="add", target="共同",
+                   selected={first: "1", second: "1", stale: "9"}).json()["data"]
+    assert preview["conflicts"] == [stale]
+    bid = preview["batch_id"]
+
+    def confirm(*ids):
+        return post(client, "/notes/batch", library_id=lid, batch_id=bid, note_ids=list(ids))
+
+    assert confirm(first).json()["data"]["items"] == {first: "success"}
+    for invalid in [first, stale, other]:
+        assert confirm(first, invalid).status_code == 422
+    done = confirm(first, second).json()["data"]
+    assert done["items"] == {first: "success", second: "success"}
+    sql_calls.clear()
+    assert confirm(first, second).json()["data"] == done
+    assert not any("FROM notes " in q or "FROM tags " in q or "FROM note_tags " in q for q in sql_calls)
+    with db.engine.begin() as conn:
+        assert dict(conn.execute(select(notes.c.id, notes.c.revision)).all()) == {
+            first: 2, second: 2, stale: 1, other: 1,
+        }
+        conn.execute(update(batches).where(batches.c.id == bid).values(epoch=uid()))
+    assert confirm(first, second).json()["error"]["code"] == "PREVIEW_CHANGED"
+
+
 def test_confirm_rechecks_ancestors_without_revising_blocked_notes(client, db):
     from app.modules.catalog.schema import folders
 

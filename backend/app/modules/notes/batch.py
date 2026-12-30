@@ -75,14 +75,19 @@ def selection(tx, cmd):
     return {nid: str(rev) for nid, rev in tx.conn.execute(q)}
 
 
-def eligibility(tx, params, selected):
+def eligibility(tx, params, selected, *, preview):
     """Resolve the same action against the current snapshot for both steps."""
     action, target, value = params["action"], params["target"], params["value"]
+    fields = {
+        "favorite": (notes.c.is_favorite, sections.c.code),
+        "archive": (notes.c.archived_at, notes.c.folder_id),
+        "move": (notes.c.folder_id, notes.c.manual_folder, notes.c.is_favorite),
+    }.get(action, ())
+    if not preview or action == "trash":
+        fields += (folders.c.library_id.label("folder_owner"),
+                   folders.c.id.in_(blocked_descendants()).label("blocked"))
     current = {r.id: r for r in tx.conn.execute(
-        select(notes.c.id, notes.c.revision, notes.c.folder_id, notes.c.is_favorite,
-               notes.c.archived_at, notes.c.manual_folder, sections.c.code,
-               folders.c.library_id.label("folder_owner"),
-               folders.c.id.in_(blocked_descendants()).label("blocked"))
+        select(notes.c.id, notes.c.revision, *fields)
         .join(folders, folders.c.id == notes.c.folder_id)
         .join(sections, sections.c.id == folders.c.section_id)
         .where(notes.c.library_id == tx.lid, notes.c.state == "active",
@@ -131,7 +136,7 @@ def preview(tx, cmd):
     if cmd.matching:
         params["matching"] = cmd.matching.model_dump()
     bid, expiry = uid(), now() + timedelta(minutes=5)
-    reasons, current, _ = eligibility(tx, params, selected)
+    reasons, current, _ = eligibility(tx, params, selected, preview=True)
     groups = {"ready": [], "conflict": [], "skipped": []}
     rows, scopes = [], []
     for nid, rev in selected.items():
@@ -223,22 +228,30 @@ def confirm(tx, cmd):
     require(params and params["authorization"] == str(tx.head["authorization_version"]),
             "PREVIEW_CHANGED", "Recheck the selection")
     require(params["action"] != "select", "INVALID_INPUT", "请先预览具体操作", 422)
-    items = tx.conn.execute(select(batch_items).where(
-        batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(cmd.note_ids))).mappings().all()
-    require(len(items) == len(cmd.note_ids) and all(i["status"] not in {"conflict", "skipped"} for i in items),
+    c = batch_items.c
+    result, pending = {}, {}
+    for nid, rev, status in tx.conn.execute(select(c.note_id, c.revision, c.status).where(
+        c.batch_id == cmd.batch_id, c.note_id.in_(cmd.note_ids)
+    )):
+        if status == "ready":
+            pending[nid] = rev
+        elif status not in {"conflict", "skipped"}:
+            result[nid] = status
+    require(len(result) + len(pending) == len(cmd.note_ids),
             "INVALID_INPUT", "Confirm only available items", 422)
-    result = {i["note_id"]: i["status"] for i in items if i["status"] != "ready"}
-    pending = {i["note_id"]: i["revision"] for i in items if i["status"] == "ready"}
-    reasons, current, target = eligibility(tx, params, pending)
+    data = {"items": result, "batch_id": cmd.batch_id}
+    if not pending:
+        return data
+    reasons, current, target = eligibility(tx, params, pending, preview=False)
     result.update(reasons)
-    ready = {nid: rev for nid, rev in pending.items() if nid not in reasons}
+    ready = (current[nid] for nid in pending if nid not in reasons)
     action = params["action"]
     rows = {}
     if action == "trash":
-        trash(tx, params, result, [current[nid] for nid in ready])
+        trash(tx, params, result, ready)
     else:
-        for nid in ready:
-            row = current[nid]
+        for row in ready:
+            nid = row.id
             try:
                 require_folder(row.folder_owner == tx.lid, row.blocked)
                 rows[nid] = dict(row._mapping)
@@ -253,8 +266,7 @@ def confirm(tx, cmd):
         statuses[result[nid]].append(nid)
     for status, ids in statuses.items():
         tx.conn.execute(update(batch_items).where(
-            batch_items.c.batch_id == cmd.batch_id, batch_items.c.note_id.in_(ids)).values(status=status))
-    data = {"items": result, "batch_id": cmd.batch_id}
+            c.batch_id == cmd.batch_id, c.note_id.in_(ids)).values(status=status))
     if action == "export" and rows:
         from app.modules.transfer.service import create_export
         data.update(create_export(tx, SimpleNamespace(
