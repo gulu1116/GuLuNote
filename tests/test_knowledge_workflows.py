@@ -723,6 +723,47 @@ def test_card_read_keeps_source_title_and_folder_in_one_snapshot(client, db, mon
     assert read() == ("新标题", "新目录", True)
 
 
+def test_changed_card_sources_share_excerpts_only_within_one_note_and_snapshot(client, db, monkeypatch):
+    from app.core.types import digest
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai import knowledge_sources, retrieval
+    from app.modules.notes.schema import notes
+
+    ids = [post(client, "/notes", title=title).json()["data"]["id"] for title in ("甲", "乙")]
+    bodies = ["甲" * 9000 + " needle ", "乙" * 10000 + " needle "]
+    prefix = "needle".ljust(300)
+    original = retrieval.excerpt
+    seen = []
+
+    def read(body, words):
+        seen.append((body, words))
+        return original(body, words)
+
+    monkeypatch.setattr(retrieval, "excerpt", read)
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        for nid, body in zip(ids, bodies, strict=True):
+            conn.execute(notes.update().where(notes.c.id == nid).values(markdown=body))
+
+        def source(nid, text):
+            return dict(kind="note", id=nid, body_hash="old", title="甲", excerpt=text, path=[])
+
+        refs = [source(ids[0], prefix + "1"), source(ids[0], prefix + "2"),
+                source(ids[0], "甲"), source(ids[1], prefix), source(uid(), prefix)]
+        first, again, other, second, missing = knowledge_sources.inspect(tx, refs)
+        assert first["current_excerpt"] == again["current_excerpt"] == original(bodies[0], retrieval.terms(prefix))
+        assert other["current_excerpt"] == original(bodies[0], retrieval.terms("甲"))
+        assert second["current_excerpt"] == original(bodies[1], retrieval.terms(prefix))
+        assert missing["status"] == "missing" and missing["current_excerpt"] == ""
+        assert first["current_path"] == again["current_path"] and first["current_path"] is not again["current_path"]
+        assert len(seen) == 3
+        conn.execute(notes.update().where(notes.c.id == ids[0]).values(markdown="更新后"))
+        fresh, current = knowledge_sources.inspect(tx, [refs[0], dict(refs[0], body_hash=digest("更新后"))])
+        assert fresh["current_excerpt"] == "更新后"
+        assert current["current_excerpt"] == prefix + "1" and current["status"] == "current"
+        assert all("status" not in item for item in refs)
+
+
 def test_card_source_body_bytes_and_unavailable_ancestors(client, db):
     import pytest
     from sqlalchemy import select, update

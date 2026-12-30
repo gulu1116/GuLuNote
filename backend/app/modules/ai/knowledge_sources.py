@@ -69,21 +69,27 @@ def inspect_notes(tx, items):
     for nid, title, folder, body in visible_bodies(tx, items):
         folders[nid] = folder
         current = digest(body)
+        # Cards and earlier revisions often cite the same passage of this note.
+        excerpts = {}
         for item in items[nid]:
             item["metadata_changed"] = title != item["title"]
             item["current_title"] = title
             if current != item["body_hash"]:
                 item["status"] = "changed"
-                item["current_excerpt"] = retrieval.excerpt(body, retrieval.terms(item["excerpt"][:300]))
+                prefix = item["excerpt"][:300]
+                if prefix not in excerpts:
+                    excerpts[prefix] = retrieval.excerpt(body, retrieval.terms(prefix))
+                item["current_excerpt"] = excerpts[prefix]
     paths = paths_for(tx.conn, tx.lid, folders.values())
     for nid, group in items.items():
-        for item in group:
-            if nid not in folders:
+        if nid not in folders:
+            for item in group:
                 missing(item)
-                continue
-            names = [f["name"] for f in paths[folders[nid]]]
+            continue
+        names = [f["name"] for f in paths[folders[nid]]]
+        for item in group:
             item["metadata_changed"] |= names != item["path"]
-            item["current_path"] = names
+            item["current_path"] = names.copy()
 
 
 def inspect_assets(tx, items):
