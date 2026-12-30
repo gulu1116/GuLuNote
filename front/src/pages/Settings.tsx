@@ -24,7 +24,7 @@ import {
   SupersededSettings,
   settleSettings,
 } from "../data/settings";
-import { api, capabilities } from "../data/session";
+import { api, capabilities, write } from "../data/session";
 import { type JobSummary, jobFailed, transferUrl } from "../data/jobs";
 import { ProviderSettings } from "../components/ServerSettings";
 import { RuntimeAccess } from "../components/RuntimeAccess";
@@ -826,8 +826,7 @@ export function Activity() {
               secondaryButton(
                 "停止任务",
                 () =>
-                  void import("../data/session")
-                    .then((s) => s.write(`/jobs/${j.id}/cancel`))
+                  void write(`/jobs/${j.id}/cancel`)
                     .then(load)
                     .catch((e) => setError(e.message)),
               )}
