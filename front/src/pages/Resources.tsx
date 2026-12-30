@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { api, write, libraryScope } from "../data/session";
 import { Icon, PageHead, ErrorMessage } from "../components/Primitives";
-import { type Snapshot } from "../resources/model";
+import { starIndex, type Snapshot } from "../resources/model";
 import { Clippings, Collect } from "../resources/Clippings";
 import { Deliveries, Files } from "../resources/Deliveries";
 import { Favorites, Views } from "../resources/Views";
@@ -60,7 +60,8 @@ export default function Resources() {
       lock.current = false;
     }
   }
-  const c = data && { data, busy, refresh, save };
+  const star = useMemo(() => starIndex(data?.stars ?? []), [data]);
+  const c = data && { data, busy, refresh, save, star };
   return (
     <section className="content-panel resources">
       <PageHead

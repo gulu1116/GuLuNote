@@ -1,4 +1,4 @@
-import { findById } from "../lib/group-by";
+import { findById, groupBy } from "../lib/group-by";
 import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
 import { entryOption, selectOption, titleOption } from "../components/options";
@@ -130,6 +130,9 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           (!words.length || titled(x)),
       );
   const columns = states[kind];
+  const groups = layout === "board" || layout === "calendar"
+    ? groupBy(rows, layout === "board" ? tag : (x) => when(x) || "未安排")
+    : new Map<string, Entry[]>();
   async function move(row: Entry, to: string, undoing = false) {
     if (moving || tag(row) === to || !columns.includes(to)) return;
     if (kind === "project" && to === "Done") {
@@ -484,7 +487,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
       )}
       {layout === "board" ? (
         <div className="resource-board">
-          {[...new Set([...columns, ...rows.map(tag)])].map((k) => (
+          {[...new Set([...columns, ...groups.keys()])].map((k) => (
             <section
               key={k}
               onDragOver={(e) => e.preventDefault()}
@@ -499,10 +502,9 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               }}
             >
               <b>
-                {labels[k] || "未映射"} ·{" "}
-                {rows.filter((r) => tag(r) === k).length}
+                {labels[k] || "未映射"} · {groups.get(k)?.length || 0}
               </b>
-              {rows.filter((r) => tag(r) === k).map(item)}
+              {groups.get(k)?.map(item)}
               {kind === "task" && k !== "Done" && !project && !area && (
                 <form onSubmit={(e) => createTask(e, k)}>
                   <input
@@ -517,10 +519,10 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           ))}
         </div>
       ) : layout === "calendar" ? (
-        [...new Set(rows.map((x) => when(x) || "未安排"))].sort().map((day) => (
+        [...groups.keys()].sort().map((day) => (
           <section key={day}>
             <b>{day}</b>
-            {rows.filter((x) => (when(x) || "未安排") === day).map(item)}
+            {groups.get(day)?.map(item)}
           </section>
         ))
       ) : layout === "table" ? (
@@ -560,34 +562,28 @@ export function Favorites({ c }: { c: Controls }) {
       localStorage.getItem(historyKey() + ".paused") === "yes",
     ),
     [history, update] = useState(noteHistory);
+  const targets: Record<string, Entry[]> = { clip: d.clips, project: d.projects, view: d.views };
   const entries = [
-    ...d.notes
-      .filter((n) => n.is_favorite)
-      .map((n) => ({ kind: "note", x: n })),
-    ...d.stars.flatMap((s) => {
-      const x = (
-        { clip: d.clips, project: d.projects, view: d.views } as Record<
-          string,
-          Entry[]
-        >
-      )[s.kind]?.find((x) => x.id === s.target_id);
-      return x ? [{ kind: s.kind, x }] : [];
+    ...d.notes.filter((n) => n.is_favorite).map((x) => ({ kind: "note", x })),
+    ...d.stars.flatMap(({ kind, target_id }) => {
+      const source = targets[kind];
+      const x = source && findById(source, target_id);
+      return x ? [{ kind, x }] : [];
     }),
-  ].map(({ kind, x }) => ({
-    kind,
-    x,
-    group:
-      d.stars.find((s) => s.kind === kind && s.target_id === x.id)?.group_id ||
-      "",
-  }));
+  ];
+  const group = ({ kind, x }: (typeof entries)[number]) =>
+    c.star(kind, x.id)?.group_id || "";
+  const byGroup = groupBy(entries, group);
   function move(id: string, to: string) {
     const item = entries.find((e) => e.x.id === id);
-    if (item && item.group !== to)
+    if (!item) return;
+    const previous = group(item);
+    if (previous !== to)
       void c
         .save("stars", {
           target_id: id,
           kind: item.kind,
-          previous_group: item.group || null,
+          previous_group: previous || null,
           group_id: to || null,
         })
         .catch(() => {});
@@ -636,31 +632,29 @@ export function Favorites({ c }: { c: Controls }) {
               删除组
             </button>
           )}
-          {entries
-            .filter((e) => e.group === g.id)
-            .map(({ kind, x }) => (
-              <div
-                className="resource-row"
-                key={x.id}
-                draggable
-                onDragStart={(e) =>
-                  e.dataTransfer.setData("application/gulunote-star", x.id)
-                }
-              >
-                <div>
-                  <Link to={href(kind, x.id)}>{x.title}</Link>
-                </div>
-                {kind !== "note" && <Star c={c} kind={kind} id={x.id} />}
-                <select
-                  value={g.id}
-                  aria-label={x.title + " · 移动到组"}
-                  onChange={(e) => move(x.id, e.target.value)}
-                >
-                  <option value="">未分组</option>
-                  {d.groups.map(titleOption)}
-                </select>
+          {byGroup.get(g.id)?.map(({ kind, x }) => (
+            <div
+              className="resource-row"
+              key={x.id}
+              draggable
+              onDragStart={(e) =>
+                e.dataTransfer.setData("application/gulunote-star", x.id)
+              }
+            >
+              <div>
+                <Link to={href(kind, x.id)}>{x.title}</Link>
               </div>
-            ))}
+              {kind !== "note" && <Star c={c} kind={kind} id={x.id} />}
+              <select
+                value={g.id}
+                aria-label={x.title + " · 移动到组"}
+                onChange={(e) => move(x.id, e.target.value)}
+              >
+                <option value="">未分组</option>
+                {d.groups.map(titleOption)}
+              </select>
+            </div>
+          ))}
         </section>
       ))}
       <div className="resource-tools">

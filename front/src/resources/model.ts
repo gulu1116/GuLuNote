@@ -66,8 +66,20 @@ export type Snapshot = {
   stars: { kind: string; target_id: string; group_id: string | null }[];
   collections: Pick<Collection, "id" | "name" | "filters_json">[];
 };
+export function starIndex(stars: Snapshot["stars"]) {
+  // A missing record and an ungrouped favorite have different write commands.
+  const byTarget = new Map<string, (typeof stars)[number]>();
+  const key = (kind: string, id: string) => kind + ":" + id;
+  for (const star of stars) {
+    const target = key(star.kind, star.target_id);
+    if (!byTarget.has(target)) byTarget.set(target, star);
+  }
+  return (kind: string, id: string) => byTarget.get(key(kind, id));
+}
+
 export type Controls = {
   data: Snapshot;
+  star: ReturnType<typeof starIndex>;
   save: (path: string, fields: object) => Promise<any>;
   busy: boolean;
   refresh: () => Promise<void>;

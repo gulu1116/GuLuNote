@@ -2,19 +2,55 @@ import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Favorites } from "../src/resources/Views";
 import { Clippings } from "../src/resources/Clippings";
-import { scope, type Snapshot, type Controls } from "../src/resources/model";
+import { scope, starIndex, type Snapshot, type Controls } from "../src/resources/model";
 import { TaskDetail } from "../src/projects/TaskDetail";
 import { Detail } from "../src/projects/Detail";
 import type { Project, Board } from "../src/projects/model";
 
 vi.mock("../src/data/session", () => ({
+  libraryScope: () => "lib.epoch",
   capabilities: () => ({ clips_enabled: true }),
 }));
+
+const resources: Snapshot = {
+  projects: [],
+  enabled: { projects: true, views: true, clips: true },
+  notes: [],
+  tasks: [],
+  outcomes: [],
+  files: [],
+  views: [],
+  groups: [],
+  collections: [],
+  areas: [],
+  links: [],
+  stars: [],
+  clips: ["unread", "reading", "read", "archived"].map((status) => ({
+    title: status,
+    id: status,
+    status,
+    archived: status === "archived",
+    media: "文章",
+    url: "",
+    author: "",
+    derived: [],
+    progress: "",
+    revision: 1,
+    created_at: "2026-12-21",
+    tags: [],
+  })),
+};
+
+function controls(data: Snapshot): Controls {
+  return { data, star: starIndex(data.stars), busy: false, save: vi.fn(), refresh: vi.fn() };
+}
 
 it("intersects project and area filters without following deleted, foreign or nested projects", () => {
   const row = (id: string) => ({ id, title: id, revision: 1 });
   const data = {
+    ...resources,
     projects: ["p", "child", "foreign"].map(row),
     notes: ["gone", "via", "direct", "nest", "wrong", "via", "both", "other"].map(row),
     links: [
@@ -35,7 +71,7 @@ it("intersects project and area filters without following deleted, foreign or ne
     ].map(([owner_type, owner_id, kind, target_id]) => ({
       owner_type, owner_id, kind, target_id,
     })),
-  } as Snapshot;
+  } satisfies Snapshot;
   const ids = (project: string, area: string) =>
     data.notes.filter(scope(data, "note", project, area)).map((x) => x.id);
   expect(ids("", "")).toEqual(data.notes.map((x) => x.id));
@@ -48,36 +84,39 @@ it("intersects project and area filters without following deleted, foreign or ne
   ]);
 });
 
-it("keeps unread and reading links directly accessible before opening clip filters", () => {
+it("keeps stars of different kinds separate and renders the original group order", () => {
+  const entry = { id: "same", title: "项目", revision: 1 };
   const data = {
-    projects: [],
-    enabled: { projects: true, views: true, clips: true },
-    notes: [],
-    tasks: [],
-    outcomes: [],
-    files: [],
-    views: [],
-    groups: [],
-    collections: [],
-    areas: [],
-    links: [],
-    stars: [],
-    clips: ["unread", "reading", "read", "archived"].map((status) => ({
-      title: status,
-      id: status,
-      status,
-      archived: status === "archived",
-      media: "文章",
-      url: "",
-      author: "",
-      derived: [],
-      progress: "",
-      revision: 1,
-      created_at: "2026-12-21",
-      tags: [],
-    })),
-  };
-  const c: Controls = { data, busy: false, save: vi.fn(), refresh: vi.fn() };
+    ...resources,
+    notes: [{ ...entry, title: "原文", is_favorite: true }],
+    groups: [{ ...entry, id: "team", title: "小组" }],
+    projects: [entry],
+    clips: [{ ...resources.clips[0], ...entry, title: "片段" }],
+    stars: [
+      { kind: "clip", target_id: "same", group_id: "team" },
+      { kind: "project", target_id: "same", group_id: null },
+      { kind: "project", target_id: "missing", group_id: null },
+      { kind: "note", target_id: "same", group_id: "team" },
+    ],
+  } satisfies Snapshot;
+  const c = controls(data);
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  try {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <Favorites c={c} />
+      </MemoryRouter>,
+    );
+    expect(html).toMatch(/未分组.*\/projects\/same.*小组.*\/notes\/same.*\/clips\/same/);
+    expect(html).not.toContain("missing");
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps unread and reading links directly accessible before opening clip filters", () => {
+  const c = controls(resources);
   const html = renderToStaticMarkup(
     <MemoryRouter>
       <Clippings c={c} />

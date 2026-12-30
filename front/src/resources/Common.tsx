@@ -16,7 +16,7 @@ export function Star({
   kind: string;
   id: string;
 }) {
-  const saved = c.data.stars.find((s) => s.kind === kind && s.target_id === id);
+  const saved = c.star(kind, id);
   return (
     <button
       type="button"
