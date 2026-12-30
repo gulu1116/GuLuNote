@@ -1,6 +1,6 @@
 from contextlib import contextmanager
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import bindparam, delete, func, select, update
 from app.core.errors import require
 from app.core.types import uid, now, iso, content_hash
 from app.infrastructure.schema import cursors, tombstones
@@ -20,6 +20,12 @@ from .schema import notes, versions
 save_hooks = []
 version_hooks = []
 delete_hooks = []
+
+_WRITER = dict(library_id=bindparam("lid"), epoch=bindparam("generation"),
+               writer_id=bindparam("writer"), note_id=bindparam("nid"))
+_LAST = select(cursors.c.last_seq).filter_by(**_WRITER)
+_START = cursors.insert().values(**_WRITER, last_seq=bindparam("seq"))
+_ADVANCE = cursors.update().filter_by(**_WRITER).values(last_seq=bindparam("seq"))
 
 
 def _document(tx, nid, text, flags=None):
@@ -83,15 +89,11 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
     if writer_id is None:
         writer_id = tx.operation_id
     id, revision = original["id"], int(original["revision"])
-    key = (
-        (cursors.c.library_id == tx.lid)
-        & (cursors.c.epoch == tx.epoch)
-        & (cursors.c.writer_id == writer_id)
-        & (cursors.c.note_id == id)
-    )
-    last = tx.conn.scalar(select(cursors.c.last_seq).where(key))
+    cursor = dict(lid=tx.lid, generation=tx.epoch, writer=writer_id, nid=id)
+    last = tx.conn.scalar(_LAST, cursor)
+    seq = int(client_seq)
     require(
-        last is None or int(client_seq) > last,
+        last is None or seq > last,
         "STALE_CLIENT_OPERATION",
         "旧保存序号已停止，草稿仍可取出",
     )
@@ -128,18 +130,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
             snapshot = snapshot_version(tx, n, tx.operation_id, "manual", asset_ids)
             limit = flags["version_limit"] if flags else features.setting(tx.conn, tx.library, "version_limit")
             rotate(tx, id, limit)
-    if last is None:
-        tx.conn.execute(
-            cursors.insert().values(
-                library_id=tx.lid,
-                epoch=tx.epoch,
-                writer_id=writer_id,
-                note_id=id,
-                last_seq=int(client_seq),
-            )
-        )
-    else:
-        tx.conn.execute(update(cursors).where(key).values(last_seq=int(client_seq)))
+    tx.conn.execute(_START if last is None else _ADVANCE, {**cursor, "seq": seq})
     tx.head["search_revision"] += 1
     tx.change("note", id, n["revision"])
     stamp = now()

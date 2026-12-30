@@ -74,3 +74,51 @@ def test_permanent_delete_leaves_unowned_rows_intact(client, db, kind):
     assert client.get("/api/v1/notes/" + nid).status_code == 410
     with db.engine.connect() as conn:
         assert conn.execute(select(table)).mappings().all() == [other]
+
+
+def test_save_cursor_is_scoped_to_library_epoch_writer_and_note(client, db):
+    from app.infrastructure.schema import cursors
+
+    first, second = [post(client, "/notes", title=t).json()["data"] for t in ("甲", "乙")]
+    lid, epoch, nid = first["library_id"], client.epoch, first["id"]
+    writer, peer = uid(), uid()
+    maximum = (1 << 64) - 1
+    prior = {(uid(), epoch, writer, nid): maximum, (lid, uid(), writer, nid): maximum}
+
+    def save(note, wid, seq, *, stale=False):
+        path = "/api/v1/notes/" + note["id"]
+        row = client.get(path).json()["data"]
+        payload = dict(
+            library_id=lid, library_epoch=epoch, operation_id=uid(), writer_id=wid, client_seq=str(seq),
+            base_revision=row["revision"], edit_token=row["edit_token"], base_content_hash=row["content_hash"],
+            title=row["title"], markdown=str(seq), save_kind="manual" if stale else "auto",
+        )
+        reply = client.put(path + "/content", json=payload)
+        if stale:
+            assert reply.status_code == 409
+            assert reply.json()["error"]["code"] == "STALE_CLIENT_OPERATION"
+            assert client.get(path).json()["data"] == row
+            assert not client.get(path + "/versions").json()["data"]["items"]
+        else:
+            assert reply.status_code == 200
+            assert reply.json()["data"]["accepted_client_seq"] == str(seq)
+            assert client.put(path + "/content", json=payload).headers["x-operation-replayed"] == "true"
+
+    with db.engine.begin() as conn:
+        conn.execute(cursors.insert(), [
+            dict(library_id=lib, epoch=gen, writer_id=w, note_id=n, last_seq=value)
+            for (lib, gen, w, n), value in prior.items()
+        ])
+    save(first, writer, 0)
+    save(first, writer, 7)
+    save(first, writer, 7, stale=True)
+    save(first, writer, 2, stale=True)
+    save(second, writer, 1)
+    save(first, peer, 1)
+    save(first, writer, maximum)
+    save(first, writer, maximum, stale=True)
+    with db.engine.connect() as conn:
+        assert {tuple(row[:4]): row.last_seq for row in conn.execute(select(cursors))} == {
+            **prior, (lid, epoch, writer, nid): maximum, (lid, epoch, writer, second["id"]): 1,
+            (lid, epoch, peer, nid): 1,
+        }
