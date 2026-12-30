@@ -31,8 +31,7 @@ export function Knowledge() {
     [next, setNext] = useState<number | null>(null),
     [error, setError] = useState(""),
     [offline, setOffline] = useState(false),
-    [updating, setUpdating] = useState<KnowledgeCard>(),
-    [scope, setScope] = useState<Record<string, unknown>>();
+    [updating, setUpdating] = useState<KnowledgeCard>();
   const cache = "gulunote.cards." + getLibraryEpoch() + "." + tab + "." + due;
   const { current: currentView } = useAccessView(cache);
   const view = useMemo(() => ({ read: 0, selection: 0 }), [currentView]);
@@ -78,7 +77,6 @@ export function Knowledge() {
           }
           setCards([]);
           setUpdating(undefined);
-          setScope(undefined);
           setNext(null);
           setOffline(false);
           setError((e as Error).message);
@@ -100,7 +98,6 @@ export function Knowledge() {
   useLayoutEffect(() => {
     setCards([]);
     setUpdating(undefined);
-    setScope(undefined);
     setNext(null);
     return () => { view.selection++; };
   }, [view]);
@@ -119,6 +116,7 @@ export function Knowledge() {
     const current = () => currentView() && selection === view.selection;
     try {
       const ref = c.payload.scope_ref;
+      const draft = { ...c, scope_json: { ...c.scope_json } };
       if (ref?.collection) {
         const all = await listCollections();
         if (!current()) return;
@@ -130,13 +128,13 @@ export function Knowledge() {
         const matched = await matchNotes(chosen.filters_json);
         if (!current()) return;
         if (!matched.note_ids.length) throw Error("合集当前没有匹配笔记");
-        setScope({
+        draft.scope_json = {
           kind: "selected_notes",
           note_ids: matched.note_ids,
           collection_id: chosen.id,
-        });
-      } else setScope({ ...c.scope_json });
-      setUpdating({ ...c });
+        };
+      }
+      setUpdating(draft);
       setError("");
     } catch (e) {
       if (current()) setError((e as Error).message);
@@ -202,11 +200,11 @@ export function Knowledge() {
                   onSaved={() => void load()}
                 />
               )}
-              {updating && scope && (
+              {updating && (
                 <ProjectCard
                   key={updating.id}
                   card={updating}
-                  scope={scope}
+                  scope={updating.scope_json}
                   scopeRef={updating.payload.scope_ref || {}}
                   title={updating.title}
                   onSaved={() => {

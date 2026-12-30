@@ -553,6 +553,22 @@ it("ignores a missing page and drops late older entries after a complete empty f
   expect(messages().entries).toEqual([]);
 });
 
+it("keeps the matched collection scope on the draft only", async () => {
+  await open(false);
+  const saved = {
+    ...card,
+    payload: { scope_ref: { collection: "c" } },
+    scope_json: { kind: "selected_notes", note_ids: ["previous"] },
+  };
+  page.api.mockResolvedValueOnce({ items: [{ id: "c", filters_json: { tag: "new" } }] });
+  page.write.mockReset().mockResolvedValue({ note_ids: ["current"] });
+  await act(async () => slot(KnowledgeCardView).onRegenerate(saved));
+  expect(slot(ProjectCard).scope).toEqual({
+    kind: "selected_notes", note_ids: ["current"], collection_id: "c",
+  });
+  expect(saved.scope_json.note_ids).toEqual(["previous"]);
+});
+
 it.each([false, true])("keeps a newer project draft when a previous save completes (reopened %s)", async (reopen) => {
   await open(false);
   const first = { ...card, scope_json: { folder_id: "a" } };
