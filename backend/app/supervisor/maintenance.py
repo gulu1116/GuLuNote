@@ -86,7 +86,7 @@ def publish_backup(snapshot, target, *, program=None):
     def validate(path):
         # The archive is closed. Release both serialized database members before reading it back.
         files.clear()
-        read_package(path)
+        read_package(path, retain_files=False)
 
     pack(
         target,

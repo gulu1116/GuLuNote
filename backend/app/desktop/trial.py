@@ -146,7 +146,7 @@ class Trial:
             root = Path(temp)
             shutil.copytree(directory / "trial-originals", root / "attachments")
             self.run(engine, root, create=False)
-            revision, rows, files = read_package(root / "backups/readback.zip")
+            revision, rows, files = read_package(root / "backups/readback.zip", retain_files=False)
             error = "Source build readback mismatch"
             valid(revision == snapshot[0], error)
             report = inventory(rows, files)

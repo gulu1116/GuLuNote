@@ -38,9 +38,46 @@ def test_unpack_counts_single_and_multiple_chunks_against_the_same_limit(tmp_pat
             archive.writestr(name, contents)
     total = sum(map(len, files.values()))
     assert unpack(path, max_bytes=total) == files
+    with pytest.raises(Problem, match="解压总大小超限"):
+        unpack(path, max_bytes=total - 1, fingerprint=lambda name: name == "split")
     with pytest.raises(Problem, match="解压总大小超限") as failed:
         unpack(path, max_bytes=total - 1)
     assert (failed.value.code, failed.value.status) == ("INVALID_ARCHIVE", 422)
+
+
+def test_preview_checks_every_byte_without_retaining_originals(client, db, tmp_path):
+    from api_client import post
+    from asset_commands import upload
+    from app.modules.transfer.archive import sha
+    from app.platform.files import FileFingerprint
+
+    source = tmp_path / "library.zip"
+    note = post(client, "/notes", title="校验").json()["data"]
+    originals = {}
+    for content in (b"small", bytes(range(256)) * 4096 + b"!"):
+        aid = upload(client, note["id"], content)
+        originals[f"assets/{aid}/original"] = content
+    backup(db, source)
+    full = read_package(source)
+    preview = read_package(source, retain_files=False)
+    assert full[:2] == preview[:2]
+    assert full[2] == originals
+    assert preview[2] == {name: FileFingerprint(len(data), sha(data)) for name, data in originals.items()}
+    assert inventory(*full[1:]) == inventory(*preview[1:])
+
+    members = unpack(source)
+    # Keep file sizes and ZIP CRCs valid. Only the manifest can detect these changes.
+    for key in [*originals, "database.sql"]:
+        invalid = tmp_path / "invalid.zip"
+        with ZipFile(invalid, "w") as z:
+            for name, data in members.items():
+                if name == key:
+                    data = data[:-1] + bytes([data[-1] ^ 1])
+                z.writestr(name, data)
+        for retain in (False, True):
+            with pytest.raises(Problem, match="文件完整性校验失败") as failed:
+                read_package(invalid, retain_files=retain)
+            assert (failed.value.code, failed.value.status) == ("INVALID_ARCHIVE", 422)
 
 
 def test_roundtrip(db, tmp_path):

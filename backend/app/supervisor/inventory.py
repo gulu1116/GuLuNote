@@ -211,8 +211,11 @@ def strip_authority(tables):
     tables["deletion_previews"] = []
 
 
-def read_package(path):
-    files = unpack(path)
+def read_package(path, *, retain_files=True):
+    def fingerprint(name):
+        return name == "database.sql" or (not retain_files and name.startswith("assets/"))
+
+    files = unpack(path, fingerprint=fingerprint)
     manifest = verify(files, "gulunote-backup")
     try:
         valid(manifest["restore_encoding"] == "typed-json-v1", "Unknown encoding")
@@ -238,14 +241,14 @@ def read_package(path):
             revision = OLD
         # verify() has already checked the size and digest of these exact bytes.
         originals = {
-            entry["path"]: (entry["bytes"], entry["sha256"])
+            entry["path"]: FileFingerprint(entry["bytes"], entry["sha256"])
             for entry in manifest["files"] if entry["path"] in files
         }
         check(data, originals, revision, columns(revision))
         for name, rows in sorted(data.items()):
             _key_rows(name, rows, _check_encoding)
         strip_authority(data)
-        return revision, data, files
+        return revision, data, files if retain_files else originals
     except (TypeError, ValueError, KeyError, IndexError, AttributeError, RecursionError):
         valid(False, "Invalid typed snapshot")
 

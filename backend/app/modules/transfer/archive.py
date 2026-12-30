@@ -1,6 +1,6 @@
 """Strict archive boundary shared by import and restore."""
 
-from app.platform.files import durable_replace
+from app.platform.files import FileFingerprint, durable_replace, stream_fingerprint
 
 import hashlib
 import json
@@ -18,16 +18,23 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def unpack(path, max_bytes=2 * 1024**3):
+def unpack(path, max_bytes=2 * 1024**3, *, fingerprint=None):
+    """Keep bytes by default. Read verification-only members to EOF without retaining them."""
     try:
-        return _unpack(path, max_bytes)
+        return _unpack(path, max_bytes, fingerprint)
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
         require(False, "INVALID_ARCHIVE", "压缩包损坏或使用了不支持的编码", 422)
 
 
-def _unpack(path, max_bytes):
+def _unpack(path, max_bytes, fingerprint):
     files = {}
     total = 0
+
+    def count(chunk):
+        nonlocal total
+        total += len(chunk)
+        require(total <= max_bytes, "INVALID_ARCHIVE", "解压总大小超限", 422)
+
     with zipfile.ZipFile(path) as z:
         require(len(z.infolist()) <= 10000, "INVALID_ARCHIVE", "文件数量超限", 422)
         for entry in z.infolist():
@@ -63,11 +70,14 @@ def _unpack(path, max_bytes):
                 "解压资源限制超出",
                 422,
             )
-            content = BytesIO()
             with z.open(entry) as f:
+                # Tiny members cost less to keep than a separate digest and file record.
+                if entry.file_size > 256 and fingerprint and fingerprint(name):
+                    files[name] = stream_fingerprint(f, size_hint=entry.file_size, write=count)
+                    continue
+                content = BytesIO()
                 while chunk := f.read(1024 * 1024):
-                    total += len(chunk)
-                    require(total <= max_bytes, "INVALID_ARCHIVE", "解压总大小超限", 422)
+                    count(chunk)
                     if len(chunk) == entry.file_size:
                         files[name] = chunk
                         break
@@ -106,7 +116,8 @@ def pack(path, files, manifest, *, validate=None):
         if validate:
             validate(tmp)
         else:
-            verify(unpack(tmp), manifest["format"])
+            written = unpack(tmp, fingerprint=lambda name: name != "manifest.json")
+            verify(written, manifest["format"])
         durable_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -149,11 +160,11 @@ def verify(files, format):
         "包内文件与清单不一致",
         422,
     )
-    for f in m["files"]:
-        require(
-            len(files[f["path"]]) == f["bytes"] and sha(files[f["path"]]) == f["sha256"],
-            "INVALID_ARCHIVE",
-            "文件完整性校验失败",
-            422,
-        )
+    for f in entries:
+        data = files[f["path"]]
+        if isinstance(data, FileFingerprint):
+            matches = data == (f["bytes"], f["sha256"])
+        else:
+            matches = len(data) == f["bytes"] and sha(data) == f["sha256"]
+        require(matches, "INVALID_ARCHIVE", "文件完整性校验失败", 422)
     return m

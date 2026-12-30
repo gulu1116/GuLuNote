@@ -53,7 +53,7 @@ def describe(db, snapshot, mode, source, preview_id):
     if source:
         valid(source.is_file() and not source.is_symlink(), "Missing or linked package")
         package = file_sha256(source)
-        selected = read_package(source)
+        selected = read_package(source, retain_files=False)
         valid(file_sha256(source) == package, "Package changed")
         expected = inventory(*selected[1:])
     conversions = {}
@@ -259,13 +259,17 @@ def prepare(db, report, confirmation, *, candidate, trial, source=None, resume=F
         return switch(db, record, directory)
 
 
+def package_inventory(path):
+    return inventory(*read_package(path, retain_files=False)[1:])
+
+
 def switch(db, record, directory):
     program = getattr(db, "trial_program", None)
     if program:
         program.verify()
         valid(record.get("source_build") == program.identity
               and record["new"].get("build") == program.target
-              and record.get("trial_readback") == digest(inventory(*read_package(directory / "before.zip")[1:])),
+              and record.get("trial_readback") == digest(package_inventory(directory / "before.zip")),
               "Unverified original build or trial")
     record["phase"] = "switching"
     atomic_json(directory / "journal.json", record)
@@ -335,7 +339,7 @@ def finish_rollback(db, record, directory):
     )
     with isolated(db, record["trial"]) as trial, trial.connect() as conn:
         actual = readback(conn, directory / "trial-originals")
-        valid(actual == inventory(*read_package(retained)[1:]), "Trial changed")
+        valid(actual == package_inventory(retained), "Trial changed")
     target = record["new"]
     with isolated(db, target["db_schema"]) as engine, engine.connect() as conn:
         actual = readback(conn, db.config.root / target["asset_root"])
