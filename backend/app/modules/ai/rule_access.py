@@ -57,7 +57,7 @@ def save_grant(tx, rule, provider):
     if rule["enabled"]:
         # The save already checked both folders. Read feature defaults after the rule write.
         folders = paths_for(tx.conn, tx.lid, _folders(rule))
-        version = features.read(tx.conn, tx.library)[1]["version"]
+        version = features.permissions(tx)["version"]
         token = _approval(tx, rule, provider, folders, version).token
     features.store(tx, {"rule_scope_" + rule["id"]: token})
 
@@ -74,7 +74,7 @@ def approvals(tx, candidates, state=None, *, with_config=False):
     query = select(*fields).where(providers.c.id.in_(ids), providers.c.library_id == tx.lid)
     configs = {p["id"]: p for p in row_dicts(tx.conn.execute(query))}
     folders = paths_for(tx.conn, tx.lid, (fid for r, _ in active for fid in _folders(r)), unavailable="skip")
-    version = (state or features.read(tx.conn, tx.library)[1])["version"]
+    version = (state or features.permissions(tx))["version"]
     for rule, token in active:
         p = configs.get(rule["provider_id"])
         if p and all(fid in folders for fid in _folders(rule)):

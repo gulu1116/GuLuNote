@@ -21,7 +21,7 @@ def enqueue_many(tx, kind, entries, max_attempts=3, *, permissions=None, debounc
     state = None
     if features.outbound(kind):
         # Reuse only the caller’s current read under this same library lock.
-        state = permissions or features.read(tx.conn, tx.library)[1]
+        state = permissions or features.permissions(tx)
         manual = (tx.source == "api" and not payload.get("rule_id") for payload, _ in entries)
         for direct in dict.fromkeys(manual):
             if direct:

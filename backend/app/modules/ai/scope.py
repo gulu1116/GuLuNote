@@ -328,7 +328,7 @@ def apply_inputs(tx, ids):
         requests.c.state == "completed", jobs.c.library_id == tx.lid, jobs.c.epoch == tx.epoch,
         jobs.c.state == "succeeded")
     grants = {r.rid: r for r in tx.conn.execute(query)}
-    state = features.read(tx.conn, tx.library)[1]
+    state = features.permissions(tx)
     note_ids = {r.origin["id"] for r in grants.values() if r.origin and r.version == state["version"]}
     try:
         current = edit_rows(tx, notes.visible_rows(tx.conn, tx.lid, note_ids, *notes.HEADER_COLUMNS))

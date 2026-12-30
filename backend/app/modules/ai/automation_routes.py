@@ -38,12 +38,12 @@ def register(app):
     def listing(request: Request, preview: str | None = None):
         with db.versioned_library() as (conn, library, head):
             tx = SignedSnapshot(db, conn, library, head)
-            settings, state = features.read(conn, library)
+            state = features.permissions(tx)
             if preview:
                 require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
                 features.require_access(state, automatic=True)
                 rule = rule_access.get_rule(tx, preview)
-                result, _ = automation.preview(tx, rule, state, settings["timezone"]["value"])
+                result, _ = automation.preview(tx, rule, state, state["timezone"])
                 return response(request, result)
             rows = library_rows(conn, library["id"], rules)
             verified = set(state["verified"]) if state["automation"] else set()
@@ -167,11 +167,10 @@ def register(app):
         require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
 
         def action(tx):
-            settings, state = features.read(tx.conn, tx.library)
-            features.require_access(state, automatic=True)
+            state = features.authorize(tx, automatic=True)
             rule = rule_access.get_rule(tx, id)
             require(rule["enabled"], "RULE_PAUSED", "请先启用规则", 422)
-            view, selected = automation.preview(tx, rule, state, settings["timezone"]["value"])
+            view, selected = automation.preview(tx, rule, state, state["timezone"])
             require(
                 (not selected and not cmd.edit_token) or cmd.edit_token == view["edit_token"],
                 "PREVIEW_CHANGED",

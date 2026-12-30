@@ -91,8 +91,8 @@ def _verified(conn, library):
     return sorted(id for id, tests in statuses.items() if tests.get(False) == "succeeded")
 
 
-def _ai_settings(conn, library, keys=None, configured=None):
-    names = DEFAULTS if keys is None else ("ai_enabled", *_local_keys(keys))
+def _ai_settings(conn, library, names, configured=None):
+    review = "automation_enabled" in names
     values = {
         k: {"value": _default(library, k), "revision": "0", "source": "default"} for k in names
     }
@@ -108,19 +108,19 @@ def _ai_settings(conn, library, keys=None, configured=None):
     ai = values["ai_enabled"]
     infer = epoch is None and ai["source"] == "default"
     if configured is None:
-        configured = _verified(conn, library) if infer or keys is None else []
+        configured = _verified(conn, library) if infer or review else []
     if infer:
         ai["value"] = bool(configured)
     same = epoch is None or epoch == library["epoch"]
     ai["effective"] = same and ai["value"] is True
-    if keys is None:
+    if review:
         ai["reason"] = "review" if not same else "configure" if not configured else ""
     return values, epoch, configured
 
 
 def visibility(conn, library, *keys):
     """Local display flags, including effective AI visibility. Outbound work needs authorize()."""
-    values, _, _ = _ai_settings(conn, library, keys)
+    values, _, _ = _ai_settings(conn, library, ("ai_enabled", *_local_keys(keys)))
     return {key: row["effective" if key == "ai_enabled" else "value"] for key, row in values.items()}
 
 
@@ -138,31 +138,44 @@ def enabled_rules(conn, lid, *, revisions=False):
     return enabled, affected
 
 
-def read(conn, library, *, enabled=None, verified=None):
-    """Only the settings writer supplies rule counts and completed checks from this same locked review."""
+def read(conn, library, *, enabled=None, verified=None, details=True):
+    """The settings writer may supply counts and verification from the same locked review."""
     lid = library["id"]
-    values, epoch, configured = _ai_settings(conn, library, configured=verified)
-    if enabled is None:
-        enabled, _ = enabled_rules(conn, lid)
+    names = DEFAULTS if details else (*SCOPES, "timezone")
+    values, epoch, configured = _ai_settings(conn, library, names, verified)
     ai, auto = (values[k] for k in SCOPES)
-    if epoch is None and auto["source"] == "default":
-        auto["value"] = not enabled.keys().isdisjoint(configured) and ai["value"] is True
+    # Only older libraries without explicit preferences infer automation from live rules.
+    infer = epoch is None and auto["source"] == "default" and ai["value"] is True and bool(configured)
+    if enabled is None and (details or infer):
+        enabled, _ = enabled_rules(conn, lid)
+    if infer:
+        auto["value"] = not enabled.keys().isdisjoint(configured)
     auto["effective"] = ai["effective"] and auto["value"] is True and bool(configured)
     auto["reason"] = "requires_verified_ai" if not ai["effective"] or not configured else ""
-    version = digest([lid, library["epoch"], epoch, ai, auto, configured])
-    return values, {
-        "revision": str(sum(int(v["revision"]) for v in values.values())),
-        "version": version,
+    state = {
+        "version": digest([lid, library["epoch"], epoch, ai, auto, configured]),
         "ai": ai["effective"],
         "automation": auto["effective"],
         "verified": configured,
-        "enabled_rules": sum(enabled.values()),
-        "reasons": {key: values[key]["reason"] for key in SCOPES},
     }
+    if details:
+        state.update(
+            revision=str(sum(int(v["revision"]) for v in values.values())),
+            enabled_rules=sum(enabled.values()),
+            reasons={key: values[key]["reason"] for key in SCOPES},
+        )
+    return values, state
+
+
+def permissions(tx):
+    """Current permissions and the timezone used by automatic rules in this snapshot."""
+    values, state = read(tx.conn, tx.library, details=False)
+    state["timezone"] = values["timezone"]["value"]
+    return state
 
 
 def authorize(tx, *, automatic=False):
-    return require_access(read(tx.conn, tx.library)[1], automatic=automatic)
+    return require_access(permissions(tx), automatic=automatic)
 
 
 def require_access(state, *, automatic=False):
@@ -187,7 +200,7 @@ def job_access(tx, row, state=None):
     if not outbound(row["type"]):
         return {}
     data = row["payload_json"]
-    state = state or read(tx.conn, tx.library)[1]
+    state = state or permissions(tx)
     if not state["ai"] or data.get("feature_version") != state["version"]:
         return None
     if data.get("rule_id") and not (state["automation"] and tx.conn.scalar(select(rules.c.id).where(

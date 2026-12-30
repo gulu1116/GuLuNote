@@ -88,6 +88,40 @@ def test_local_reads_skip_unrequested_settings_and_authority(client, db):
         assert counts == [2]
 
 
+def test_permission_checks_match_host_settings_and_only_infer_rules_for_legacy_libraries(client, db):
+    from sqlalchemy import event
+    from ai_commands import rule_setup
+    from app.infrastructure.schema import settings
+    from app.infrastructure.uow import ReadContext
+    from app.modules import features
+
+    rule_setup(client, db)
+    with db.engine.connect() as conn:
+        tx = ReadContext(conn, db.identity(conn))
+        calls = []
+        event.listen(conn, "before_cursor_execute", lambda c, cur, sql, *args: calls.append(sql))
+
+        def compare(expected, count):
+            values, state = features.read(conn, tx.library)
+            calls.clear()
+            permissions = features.permissions(tx)
+            assert permissions["automation"] is expected
+            assert permissions["timezone"] == values["timezone"]["value"]
+            for key in ("ai", "automation", "version", "verified"):
+                assert permissions[key] == state[key]
+            assert sum("FROM ai_automation_rules" in sql for sql in calls) == count
+
+        compare(True, 0)
+        conn.execute(settings.delete().where(
+            settings.c.library_id == tx.lid, settings.c.key.in_([*features.SCOPES, "feature_epoch"])
+        ))
+        compare(True, 1)
+        conn.execute(rules.update().where(rules.c.library_id == tx.lid).values(enabled=False))
+        compare(False, 1)
+        features.store(tx, {"feature_epoch": uid(), "ai_enabled": True, "timezone": "UTC"})
+        compare(False, 0)
+
+
 def test_features(client, db):
     boot = bootstrap(client)
     lid = boot["library_id"]

@@ -98,7 +98,7 @@ def on_save(tx, note, document):
     ).mappings().all()
     if not candidates:
         return
-    state = features.read(tx.conn, tx.library)[1]
+    state = features.permissions(tx)
     if not state["automation"]:
         return
     verified = set(state["verified"])
