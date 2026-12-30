@@ -11,16 +11,33 @@ import {
   today,
 } from "../data/types";
 
-// Views share the same immutable list snapshot. Merge operations use a fresh
-// indexById instead, as they need to replace rows without mutating this view.
-const catalogs = new WeakMap<Note[], ReadonlyMap<string, Note>>();
-export function notesById(notes: Note[]) {
+// Once published, a snapshot's index is read-only, including across overlapping pages.
+const catalogs = new WeakMap<Note[], Map<string, Note>>();
+export function notesById(notes: Note[]): ReadonlyMap<string, Note> {
   let index = catalogs.get(notes);
   if (!index) {
     index = indexById(notes);
     catalogs.set(notes, index);
   }
   return index;
+}
+
+export function mergeNotePage(
+  notes: Note[],
+  headers: readonly Note[],
+  isCached: (note: Note) => boolean,
+) {
+  const previous = catalogs.get(notes);
+  let merged = previous ?? indexById(notes);
+  for (const header of headers) {
+    const old = merged.get(header.id);
+    if (old && BigInt(old.revision) >= BigInt(header.revision)) continue;
+    if (merged === previous) merged = new Map(previous);
+    merged.set(header.id, { ...header, cached: isCached(header) });
+  }
+  const result = [...merged.values()];
+  catalogs.set(result, merged);
+  return result;
 }
 
 // A sync patch needs last-match lookups, not a full catalog on every read.

@@ -1,3 +1,4 @@
+import { mergeNotePage } from "../lib/domain";
 import { idSet, indexById } from "../lib/group-by";
 import { sectionByCode, type SectionRoot } from "./sections";
 import { proof } from "./edit-session";
@@ -404,14 +405,10 @@ export async function readNotePage(
   const headers = (page.items as any[]).map((n) =>
     readNote(n, "preview", directory),
   );
-  const existing = indexById(state.notes);
-  for (const h of headers) {
-    const old = existing.get(h.id);
-    if (old && BigInt(old.revision) >= BigInt(h.revision)) continue;
-    h.cached = cacheMatches(h, index[h.id]);
-    existing.set(h.id, h);
-  }
-  state = { ...state, notes: [...existing.values()] };
+  const notes = mergeNotePage(state.notes, headers, (h) =>
+    cacheMatches(h, index[h.id]),
+  );
+  state = { ...state, notes };
   return {
     data: state,
     total: page.total as number,

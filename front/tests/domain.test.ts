@@ -17,6 +17,7 @@ import {
   newNote,
   noteTree,
   noteLookup,
+  mergeNotePage,
   notesById,
   noteTags,
   validateFolder,
@@ -307,6 +308,33 @@ describe("检索、计划与原文保护", () => {
     const writable = indexById(rows);
     writable.delete(a.id);
     expect(notesById(rows).get(a.id)).toBe(renamed);
+  });
+
+  it("重叠分页只采纳更高修订，已展示的目录和正文保持独立", () => {
+    const [a, b, c] = seed().notes;
+    const loaded = { ...a, revision: "9007199254740992", body: "原文" };
+    const original = [a, b, loaded];
+    const before = notesById(original);
+    const equal = { ...loaded, body: "" };
+    const kept = mergeNotePage(original, [equal, a], () => {
+      throw Error("旧行不应检查缓存");
+    });
+    expect(kept).toEqual([loaded, b]);
+    expect(kept[0]).toBe(loaded);
+    expect(notesById(kept)).toBe(before);
+
+    const fresh = { ...equal, revision: "9007199254740993" };
+    const snapshot = mergeNotePage(kept, [c, fresh, equal], (n) => n.id === a.id);
+    expect(snapshot).toEqual([
+      { ...fresh, cached: true },
+      b,
+      { ...c, cached: false },
+    ]);
+    expect(notesById(snapshot).get(a.id)).toBe(snapshot[0]);
+    expect(before.get(a.id)).toBe(loaded);
+    expect(before.has(c.id)).toBe(false);
+    expect(loaded.body).toBe("原文");
+    expect(fresh.cached).toBe(equal.cached);
   });
 
   it("按位置查找附件保留首次匹配，替换、删除和改序后不会返回旧行", () => {
