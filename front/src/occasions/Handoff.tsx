@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Primitives";
 import { Link } from "react-router-dom";
 import { api, write } from "../data/session";
-import { expected, type Proof } from "../captures/client";
+import { expected, type Proof } from "../data/operations";
 import { savePendingEditor } from "../data/pending-editor";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";

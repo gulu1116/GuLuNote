@@ -1,4 +1,4 @@
-import { authorization, checkScope, receiptPath } from "../src/data/operations";
+import { authorization, checkScope, expected, receiptPath } from "../src/data/operations";
 import { expect, it } from "vitest";
 import { pageNumbers, originalProof } from "../src/lib/scope-preview";
 it("retains the selected page order and rejects ambiguous ranges", () => {
@@ -20,6 +20,8 @@ it("passes only the captured grant for apply", () => {
     authorization_version: "9",
   });
   expect(originalProof(origin)).toEqual(grant);
+  expect(expected({ ...origin, revision: "11", content_hash: "keep-local" }))
+    .toEqual({ ...grant, expected_revision: "11" });
   expect(() => originalProof()).toThrow();
 });
 

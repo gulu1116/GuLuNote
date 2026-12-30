@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
-import { api } from "../data/session";
+import { activeAuthorization, api } from "../data/session";
 import { ensureServerNote } from "../data/server";
 import { writeRecoverable } from "../data/requests";
-import { scope, message, type Proof, expected } from "./client";
+import { expected, type Proof } from "../data/operations";
+import { message } from "./client";
 
 type Period = Partial<Proof> & {
   label: string;
@@ -71,7 +72,7 @@ export function Periods({
               await writeRecoverable(
                 url,
                 {
-                  ...(info.note_id ? expected(info as Proof) : scope()),
+                  ...(info.note_id ? expected(info as Proof) : activeAuthorization()),
                   action,
                 },
                 day,

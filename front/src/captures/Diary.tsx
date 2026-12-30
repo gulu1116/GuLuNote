@@ -3,11 +3,11 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Modal } from "../components/Primitives";
 import { useLibrary } from "../data/context";
-import { api } from "../data/session";
+import { activeAuthorization, api } from "../data/session";
 import { ensureServerNote } from "../data/server";
 import { writeRecoverable } from "../data/requests";
 import { calendarLabel } from "./calendar";
-import { message, scope, settleDay } from "./client";
+import { message, settleDay } from "./client";
 
 export function useDiary(timeline?: { capture: boolean; current: string }) {
   const { notify, replace } = useLibrary();
@@ -21,7 +21,7 @@ export function useDiary(timeline?: { capture: boolean; current: string }) {
     try {
       if (!create && timeline?.capture) await settleDay(key);
       const result = create
-        ? await writeRecoverable("/day-records/" + key + "/open", scope(), key)
+        ? await writeRecoverable("/day-records/" + key + "/open", activeAuthorization(), key)
         : await api("/day-records/" + key);
       if (result.projection_state === "trashed") {
         navigate("/trash");

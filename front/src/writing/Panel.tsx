@@ -21,7 +21,7 @@ import { writeRecoverable } from "../data/requests";
 import { savePendingEditor } from "../data/pending-editor";
 import { useLibrary } from "../data/context";
 import { copyText } from "../lib/clipboard";
-import { expected } from "../captures/client";
+import { expected } from "../data/operations";
 import { advance, type Sprint, wordCount } from "./count";
 import "./writing.css";
 

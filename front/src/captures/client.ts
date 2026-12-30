@@ -1,12 +1,11 @@
-import { authorization, receiptPath, type Authorization, type EditGrant } from "../data/operations";
+import { receiptPath, type Authorization, type Proof } from "../data/operations";
 import { openDB } from "idb";
 import { atomicWrite } from "../data/idb";
 import {
   api,
   capabilities,
   connect,
-  getAuthorizationVersion,
-  libraryScope,
+  activeAuthorization,
   write,
 } from "../data/session";
 import { checksum, describeFile, uploadStatusPath } from "../data/upload-anchor";
@@ -14,11 +13,6 @@ import { today, uid } from "../data/types";
 
 export const CAPTURE_LIMIT = 20_000;
 
-export type Proof = EditGrant & {
-  id: string;
-  revision: string;
-  content_hash?: string;
-};
 export type Target = {
   conversion_id: string;
   target_id: string;
@@ -55,19 +49,6 @@ export type Timeline = {
   today: string;
 };
 export const flags = () => capabilities() || {};
-export function scope(): Authorization {
-  const [library_id, library_epoch] = libraryScope().split(".");
-  const authorization_version = getAuthorizationVersion();
-  if (!library_epoch || !authorization_version) throw Error("请先连接笔记库");
-  return { library_id, library_epoch, authorization_version };
-}
-export function expected(row: Proof) {
-  return {
-    ...authorization(row),
-    expected_revision: row.revision,
-    edit_token: row.edit_token,
-  };
-}
 export function timeLabel(row: Capture) {
   return new Date(row.captured_at).toLocaleTimeString("zh-CN", {
     timeZone: row.timezone,
@@ -118,7 +99,7 @@ export function freeze(
 ): Pending {
   const at = new Date();
   return {
-    origin: scope(),
+    origin: activeAuthorization(),
     capture_id: uid(),
     operation_id: uid(),
     timezone: zone,
@@ -192,7 +173,7 @@ export async function finishDraft(key: string, input: Input, row?: Pending) {
 export async function pending(): Promise<Pending[]> {
   const rows: Pending[] = await (await store()).getAll("pending");
   return rows
-    .filter((p) => p.origin.library_id === scope().library_id)
+    .filter((p) => p.origin.library_id === activeAuthorization().library_id)
     .sort((a, b) => a.captured_at.localeCompare(b.captured_at));
 }
 

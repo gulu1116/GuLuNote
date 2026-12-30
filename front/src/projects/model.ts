@@ -1,4 +1,4 @@
-import type { Proof } from "../captures/client";
+import type { Proof } from "../data/operations";
 import { taskStateLabels } from "../data/types";
 import { groupBy } from "../lib/group-by";
 export type Item = { id: string; title: string };

@@ -9,8 +9,8 @@ import { api, libraryScope, write } from "../data/session";
 import { draftGet } from "../data/drafts";
 import { flush } from "../data/outbox";
 import { type Note, uid } from "../data/types";
+import { expected } from "../data/operations";
 import {
-  expected,
   toggleLine,
   type Check,
   flags,

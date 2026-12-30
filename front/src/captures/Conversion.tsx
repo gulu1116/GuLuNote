@@ -14,8 +14,8 @@ import { savePendingEditor } from "../data/pending-editor";
 import { ask } from "../lib/confirm";
 import { sectionNames, uid, type Section } from "../data/types";
 import { folderOptions } from "../components/FolderPicker";
+import { expected } from "../data/operations";
 import {
-  expected,
   flags,
   message,
   targetUrl,

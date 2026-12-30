@@ -19,8 +19,8 @@ import { writeRecoverable } from "../data/requests";
 import { useDiary } from "./Diary";
 import { useLibraryDay } from "../hooks/library-day";
 import { copyText } from "../lib/clipboard";
+import { expected } from "../data/operations";
 import {
-  expected,
   toggleLine,
   CAPTURE_LIMIT,
   flags,

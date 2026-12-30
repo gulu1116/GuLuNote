@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, capabilities } from "../data/session";
 import { writeRecoverable } from "../data/requests";
 import { savePendingEditor } from "../data/pending-editor";
-import { expected, type Proof } from "../captures/client";
+import { expected, type Proof } from "../data/operations";
 import { useLibrary } from "../data/context";
 import { PageHead, Icon } from "../components/Primitives";
 import { MarkdownView } from "../components/MarkdownView";

@@ -4,8 +4,8 @@ import { moveDay } from "../lib/plan-date";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, write } from "../data/session";
-import { expected, scope, type Proof } from "../captures/client";
+import { activeAuthorization, api, write } from "../data/session";
+import { expected, type Proof } from "../data/operations";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import { Modal, Icon } from "../components/Primitives";
@@ -316,7 +316,7 @@ export default function Dates() {
               e.preventDefault();
               void (editing
                 ? update(editing, draft, sync)
-                : save("", { ...scope(), ...draft }));
+                : save("", { ...activeAuthorization(), ...draft }));
             }}
           >
             <label>

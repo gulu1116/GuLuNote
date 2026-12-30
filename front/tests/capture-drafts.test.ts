@@ -13,17 +13,17 @@ import {
 } from "../src/captures/client";
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock("../src/data/session", () => ({
-  api,
-  connect: async () => ({
+vi.mock("../src/data/session", async (load) => {
+  const session = await load<typeof import("../src/data/session")>();
+  const boot = {
     library_id: "library",
     library_epoch: "epoch",
     authorization_version: "access",
     capabilities: { capture_enabled: true },
-  }),
-  libraryScope: () => "library.epoch",
-  getAuthorizationVersion: () => "access",
-}));
+  };
+  session.restoreSession(boot);
+  return { ...session, api, connect: async () => boot };
+});
 
 const empty: Input = { markdown: "", files: [] };
 beforeEach(() => {

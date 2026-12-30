@@ -1,3 +1,4 @@
+import type { Authorization } from "./operations";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { local } from "./note-cache";
 import { uid } from "./types";
@@ -10,6 +11,13 @@ export const libraryScope = () =>
   boot ? boot.library_id + "." + boot.library_epoch : "demo";
 export const getAuthorizationVersion = () => boot?.authorization_version;
 export const getLibraryEpoch = () => boot?.library_epoch || "";
+
+export function activeAuthorization(): Authorization {
+  const [library_id, library_epoch] = libraryScope().split(".");
+  const authorization_version = getAuthorizationVersion();
+  if (!library_epoch || !authorization_version) throw Error("请先连接笔记库");
+  return { library_id, library_epoch, authorization_version };
+}
 
 export async function api<T = any>(
   path: string,

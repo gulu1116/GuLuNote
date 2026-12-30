@@ -1,6 +1,11 @@
 export type LibraryScope = { library_id: string; library_epoch: string };
 export type Authorization = LibraryScope & { authorization_version: string };
 export type EditGrant = Authorization & { edit_token: string };
+export type Proof = EditGrant & {
+  id: string;
+  revision: string;
+  content_hash?: string;
+};
 
 // Canonical unsigned decimal strings of the same length sort numerically.
 export function validCounter(value: unknown): value is string {
@@ -24,6 +29,14 @@ export function authorization({
 
 export function editGrant(origin: EditGrant) {
   return { ...authorization(origin), edit_token: origin.edit_token };
+}
+
+export function expected(row: Proof) {
+  return {
+    ...authorization(row),
+    expected_revision: row.revision,
+    edit_token: row.edit_token,
+  };
 }
 
 export function checkScope(
