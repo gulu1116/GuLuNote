@@ -1,5 +1,6 @@
+import { findNote } from "../lib/domain";
 import { entryOption } from "./options";
-import { findById, idSet } from "../lib/group-by";
+import { idSet } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -11,7 +12,7 @@ import { sectionNames, type Note, type Task, type NoteLink } from "../data/types
 
 function Source({ edge, task }: { edge: NoteLink; task: Task }) {
   const { data, mode } = useLibrary();
-  const note = findById(data!.notes, edge.note_id);
+  const note = findNote(data!.notes, edge.note_id);
   const [title, setTitle] = useState("");
   const current = sameScope(data!.taskScope, task.scope);
   useEffect(() => {

@@ -23,6 +23,14 @@ export function notesById(notes: Note[]) {
   return index;
 }
 
+// Individual title lookups use the first match, even in an overlapping page.
+export function findNote(notes: Note[], id: string) {
+  const catalog = notesById(notes);
+  return catalog.size === notes.length
+    ? catalog.get(id)
+    : notes.find((note) => note.id === id);
+}
+
 export function descendants(folders: Folder[], root: string | string[]): Set<string> {
   const out = new Set(Array.isArray(root) ? root : [root]);
   if (!out.size) return out;

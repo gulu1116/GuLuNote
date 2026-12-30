@@ -1,3 +1,4 @@
+import { findById } from "../lib/group-by";
 import { selectOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -348,7 +349,7 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
         )}
         {r.derived.map((id) => (
           <Link key={id} to={"/notes/" + id}>
-            {c.data.notes.find((n) => n.id === id)?.title || "查看已提炼笔记"}
+            {findById(c.data.notes, id)?.title || "查看已提炼笔记"}
           </Link>
         ))}
       </div>

@@ -1,3 +1,4 @@
+import { findNote } from "../lib/domain";
 import { observeResult } from "../lib/observe";
 import { Icon } from "./Primitives";
 import type { Workspace } from "../data/workspace";
@@ -137,8 +138,7 @@ function FavoriteNotes({
           {prefs.opened.map((id) =>
             link({
               id,
-              title:
-                data!.notes.find((n) => n.id === id)?.title || "核对原笔记",
+              title: findNote(data!.notes, id)?.title || "核对原笔记",
             }),
           )}
         </>

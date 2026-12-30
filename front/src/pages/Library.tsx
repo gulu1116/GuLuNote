@@ -1,7 +1,7 @@
 import { folderRoute } from "../lib/routes";
 import { ask, askText } from "../lib/confirm";
 import "../styles/note-workspace.css";
-import { moveNoteFocus, toggleSelection } from "./note-list";
+import { moveNoteFocus, type NoteSelection, toggleSelection } from "./note-list";
 import { NoteBatch } from "../components/NoteBatch";
 import { DirectoryTransfer } from "../components/DirectoryTransfer";
 import { api, recoveryScope, write } from "../data/session";
@@ -32,6 +32,10 @@ import {
 } from "../components/ResizeHandle";
 import { AnchoredMenu, PageHead, Icon } from "../components/Primitives";
 import { NoteList } from "../components/NoteList";
+function noteRevisions(notes: Note[]) {
+  return Object.fromEntries(notes.map((n) => [n.id, String(n.revision)]));
+}
+
 export function Library() {
   const { data, notify, replace, reload } = useLibrary();
   // The transfer carries only an id. Keep the displayed revision inside this view.
@@ -45,18 +49,15 @@ export function Library() {
   const saved =
     position?.library?.scope === scope ? position.library : undefined;
   const restoreTop = useRef(saved ? position?.top : undefined);
-  const archivedOnly =
-    location.pathname === "/library" &&
-    new URLSearchParams(location.search).get("archived") === "1";
-  const all = location.pathname === "/library" || archivedOnly;
+  const params = new URLSearchParams(location.search);
+  const all = location.pathname === "/library";
+  const archivedOnly = all && params.get("archived") === "1";
   const [folderMenu, setFolderMenu] = useState<HTMLElement | null>(null);
-  const organizing =
-    new URLSearchParams(location.search).get("select") === "organize";
+  const organizing = params.get("select") === "organize";
   const [selecting, setSelecting] = useState(organizing);
   const [batch, setBatch] = useState(false);
   const [tag, setTag] = useState(saved?.tag ?? "");
   const [compact, setCompact] = useState(saved?.compact ?? false);
-  const [revisions, setRevisions] = useState<Record<string, string>>({});
   const section: Section =
     location.pathname === "/inbox"
       ? "inbox"
@@ -76,30 +77,25 @@ export function Library() {
     Math.max(150, Math.min(440, availableWidth - 360)),
   );
   const [transfer, setTransfer] = useState<"import" | "export" | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [selectionId, setSelectionId] = useState<string>();
+  const [selection, setSelection] = useState<NoteSelection>({
+    ids: [],
+    revisions: {},
+  });
+  const { ids: selected, selectionId, revisions } = selection;
   const request = useRef(0);
   const multiButton = useRef<HTMLButtonElement>(null);
   const [matching, setMatching] = useState(false);
-  function clearSelection() {
+  function replaceSelection(next: NoteSelection = { ids: [], revisions: {} }) {
     request.current++;
     setMatching(false);
-    setSelected([]);
-    setSelectionId(undefined);
-    setAnchor(undefined);
-    setRevisions({});
+    setSelection(next);
   }
   async function selectMatching() {
     const version = ++request.current;
     setMatching(true);
     try {
       const result = demoMode
-        ? {
-            batch_id: undefined,
-            revisions: Object.fromEntries(
-              rows.map((n) => [n.id, String(n.revision)]),
-            ),
-          }
+        ? { batch_id: undefined, revisions: noteRevisions(rows) }
         : await selectNotes(
             all ? undefined : section,
             folderId,
@@ -107,17 +103,17 @@ export function Library() {
             archivedOnly,
           );
       if (request.current !== version) return;
-      setSelectionId(result.batch_id);
-      setAnchor(undefined);
-      setSelected(Object.keys(result.revisions));
-      setRevisions(result.revisions);
+      setSelection({
+        ids: Object.keys(result.revisions),
+        revisions: result.revisions,
+        selectionId: result.batch_id,
+      });
     } catch (e) {
       if (request.current === version) notify((e as Error).message);
     } finally {
       if (request.current === version) setMatching(false);
     }
   }
-  const [anchor, setAnchor] = useState<string>();
   const [cacheBusy, setCacheBusy] = useState(false),
     [pinnedOffline, setPinnedOffline] = useState(false);
   const current = d.folders.find((f) => f.id === folderId);
@@ -228,7 +224,7 @@ export function Library() {
   useEffect(() => {
     setShowTree(false);
     setSelecting(organizing);
-    clearSelection();
+    replaceSelection();
     return () => {
       request.current++;
     };
@@ -284,31 +280,19 @@ export function Library() {
   const visible = rows.slice(0, limit);
   const more = !!page.cursor || rows.length > limit;
   function selectPage() {
-    clearSelection();
-    setSelected(visible.map((n) => n.id));
-    setRevisions(
-      Object.fromEntries(visible.map((n) => [n.id, String(n.revision)])),
-    );
+    replaceSelection({
+      ids: visible.map((n) => n.id),
+      revisions: noteRevisions(visible),
+    });
   }
   function toggleNote(id: string, range: boolean) {
-    request.current++;
-    setMatching(false);
-    const next = toggleSelection(
-      visible,
-      { ids: selected, anchor, selectionId, revisions },
-      id,
-      range,
-    );
+    const next = toggleSelection(visible, selection, id, range);
     if (!next) {
+      replaceSelection(selection);
       notify("匹配范围已变化，请重新全选");
       return;
     }
-    if (!next.ids.length) clearSelection();
-    else {
-      setSelected(next.ids);
-      setRevisions(next.revisions);
-      setAnchor(next.anchor);
-    }
+    replaceSelection(next.ids.length ? next : undefined);
   }
   return (
     <section
@@ -330,7 +314,7 @@ export function Library() {
           return;
         if (selecting && e.key === "Escape") {
           e.preventDefault();
-          clearSelection();
+          replaceSelection();
           setSelecting(false);
           multiButton.current?.focus();
         } else if (
@@ -352,10 +336,11 @@ export function Library() {
           )}
           onClose={() => setBatch(false)}
           onComplete={(ids) => {
-            const remaining = selected.filter((id) => !ids.includes(id));
-            if (remaining.length) setSelected(remaining);
+            const remaining = selected.filter((id) => !ids.has(id));
+            if (remaining.length)
+              setSelection((current) => ({ ...current, ids: remaining }));
             else {
-              clearSelection();
+              replaceSelection();
               setSelecting(false);
             }
           }}
@@ -513,7 +498,7 @@ export function Library() {
               disabled={!selecting && !rows.length}
               aria-pressed={selecting}
               onClick={() => {
-                if (selecting) clearSelection();
+                if (selecting) replaceSelection();
                 setSelecting(!selecting);
               }}
             >
@@ -539,7 +524,7 @@ export function Library() {
                   className="text-button"
                   disabled={!selected.length && !matching}
                   onClick={() => {
-                    clearSelection();
+                    replaceSelection();
                     multiButton.current?.focus();
                   }}
                 >

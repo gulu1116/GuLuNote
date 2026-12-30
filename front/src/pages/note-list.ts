@@ -36,7 +36,7 @@ export function moveNoteFocus(
   }
 }
 
-type Selection = {
+export type NoteSelection = {
   ids: string[];
   revisions: Record<string, string>;
   selectionId?: string;
@@ -47,7 +47,7 @@ type Selection = {
 // does not remove it from that snapshot, and rechecking must not refresh it.
 export function toggleSelection(
   rows: { id: string; revision: string | number }[],
-  current: Selection,
+  current: NoteSelection,
   id: string,
   range: boolean,
 ) {
@@ -74,5 +74,10 @@ export function toggleSelection(
       ids.add(note.id);
     }
   }
-  return { ids: [...ids], revisions, anchor: start < 0 ? id : current.anchor };
+  return {
+    ...current,
+    ids: [...ids],
+    revisions,
+    anchor: start < 0 ? id : current.anchor,
+  };
 }

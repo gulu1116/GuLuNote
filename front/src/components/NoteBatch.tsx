@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { noteBatch } from "../data/commands";
 import { tagOptions } from "../data/listing";
+import { findNote } from "../lib/domain";
 import { downloadBlob } from "../lib/export";
 import { folderOptions } from "./FolderPicker";
 import { Modal, ErrorMessage } from "./Primitives";
@@ -42,7 +43,7 @@ export function NoteBatch({
 }: {
   selection: Record<string, string>;
   selectionId?: string;
-  onComplete: (ids: string[]) => void;
+  onComplete: (ids: ReadonlySet<string>) => void;
   onClose: () => void;
 }) {
   const { data, reload } = useLibrary();
@@ -77,15 +78,20 @@ export function NoteBatch({
         note_ids: ids,
       });
       const failed = { ...failures };
-      for (const id of ids)
-        if (result.items[id] !== "success") failed[id] = result.items[id];
-      onComplete(ids.filter((id) => result.items[id] === "success"));
+      const completed = new Set<string>();
+      for (const id of ids) {
+        if (result.items[id] === "success") completed.add(id);
+        else failed[id] = result.items[id];
+      }
+      onComplete(completed);
       setFailures(failed);
       setIds([]);
       await reload();
       if (!Object.keys(failed).length) onClose();
     });
   }
+  const ready = new Set(preview?.ready);
+  const checked = new Set(ids);
   return (
     <Modal title="批量管理" onClose={onClose}>
       <ErrorMessage message={error} />
@@ -153,10 +159,8 @@ export function NoteBatch({
                 <label>
                   <input
                     type="checkbox"
-                    disabled={
-                      !preview.ready.includes(id) || !!failures[id] || busy
-                    }
-                    checked={ids.includes(id)}
+                    disabled={!ready.has(id) || !!failures[id] || busy}
+                    checked={checked.has(id)}
                     onChange={(e) =>
                       setIds(
                         e.target.checked
@@ -165,7 +169,7 @@ export function NoteBatch({
                       )
                     }
                   />
-                  {data!.notes.find((n) => n.id === id)?.title || id} · r
+                  {findNote(data!.notes, id)?.title || id} · r
                   {selection[id]}{" "}
                   {actions[failures[id] || preview.reasons[id]] || failures[id]}
                   {preview.impacts[id] && (

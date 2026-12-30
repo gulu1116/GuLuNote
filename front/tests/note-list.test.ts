@@ -11,7 +11,9 @@ const snapshot = {
 it("跨页全选后取消再勾选，使用原始修订和原有页外选择", () => {
   const removed = toggleSelection(rows, snapshot, "b", false)!;
   expect(removed.ids).toEqual(["a", "c", "off-page"]);
-  const again = toggleSelection(rows, { ...snapshot, ...removed }, "b", false)!;
+  expect(removed.selectionId).toBe("all");
+  const again = toggleSelection(rows, removed, "b", false)!;
+  expect(again.selectionId).toBe("all");
   expect(again.ids).toContain("b");
   expect(again.revisions.b).toBe("3");
   expect(again.revisions).toEqual(snapshot.revisions);

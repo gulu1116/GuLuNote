@@ -12,6 +12,7 @@ import {
   restoreDemo,
 } from "../src/data/repository";
 import {
+  findNote,
   newNote,
   noteTree,
   notesById,
@@ -283,6 +284,9 @@ describe("检索、计划与原文保护", () => {
     const catalog = notesById(rows);
     expect(notesById(rows)).toBe(catalog);
     expect(catalog.get(a.id)).toBe(renamed);
+    expect(findNote(rows, a.id)).toBe(a);
+    expect(findNote([renamed], a.id)).toBe(renamed);
+    expect(findNote([a, b], "missing")).toBeUndefined();
     expect(notesById([a, b]).get(a.id)).toBe(a);
     const writable = indexById(rows);
     writable.delete(a.id);

@@ -1,3 +1,4 @@
+import { findById } from "../lib/group-by";
 import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
 import { entryOption, selectOption, titleOption } from "../components/options";
@@ -706,7 +707,7 @@ export function Favorites({ c }: { c: Controls }) {
         </button>
       </div>
       {history.map((id) => {
-        const n = d.notes.find((x) => x.id === id);
+        const n = findById(d.notes, id);
         return (
           n && (
             <div className="resource-row" key={id}>
