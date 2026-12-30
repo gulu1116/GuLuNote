@@ -1,3 +1,4 @@
+import { entryOption, selectOption, titleOption } from "../components/options";
 import { useState, useEffect, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, write } from "../data/session";
@@ -17,7 +18,7 @@ import {
   noteHistory,
   historyKey,
 } from "./model";
-import { Options, Star } from "./Common";
+import { Star } from "./Common";
 
 const labels: Record<string, string> = {
   Doing: "进行中",
@@ -264,11 +265,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           {!columns.includes(tag(x)) && (
             <option value={tag(x)}>{labels[tag(x)] || "未映射"}</option>
           )}
-          {columns.map((k) => (
-            <option key={k} value={k}>
-              {labels[k]}
-            </option>
-          ))}
+          {columns.map((k) => selectOption(k, labels[k]))}
         </select>
       )}
     </div>
@@ -286,7 +283,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               }
             >
               <option value="">对象总览</option>
-              <Options items={d.views} />
+              {d.views.map(titleOption)}
             </select>
             {saved && (
               <>
@@ -332,11 +329,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
                 (k !== "clip" || d.enabled.clips) &&
                 (!["project", "area"].includes(k) || d.enabled.projects),
             )
-            .map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
+            .map(entryOption)}
         </select>
         <select
           aria-label="布局"
@@ -431,11 +424,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               onChange={(e) => update({ collection: e.target.value })}
             >
               <option value="">全部笔记</option>
-              {d.collections.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name}
-                </option>
-              ))}
+              {d.collections.map((x) => selectOption(x.id, x.name))}
             </select>
           )}
           {kind === "task" && (
@@ -457,7 +446,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               onChange={(e) => update({ project: e.target.value })}
             >
               <option value="">所有项目</option>
-              <Options items={d.projects} />
+              {d.projects.map(titleOption)}
             </select>
           )}
           {d.enabled.projects && (
@@ -468,7 +457,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               onChange={(e) => update({ area: e.target.value })}
             >
               <option value="">所有领域</option>
-              <Options items={d.areas} />
+              {d.areas.map(titleOption)}
             </select>
           )}
           {!!(
@@ -690,7 +679,7 @@ export function Favorites({ c }: { c: Controls }) {
                   onChange={(e) => move(x.id, e.target.value)}
                 >
                   <option value="">未分组</option>
-                  <Options items={d.groups} />
+                  {d.groups.map(titleOption)}
                 </select>
               </div>
             ))}

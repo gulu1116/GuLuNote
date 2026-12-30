@@ -1,10 +1,11 @@
+import { entryOption, selectOption } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { noteBatch } from "../data/commands";
 import { tagOptions } from "../data/listing";
 import { downloadBlob } from "../lib/export";
-import { folderPath } from "../lib/domain";
+import { folderOptions } from "./FolderPicker";
 import { Modal, ErrorMessage } from "./Primitives";
 
 type Preview = {
@@ -106,11 +107,7 @@ export function NoteBatch({
             archive: "归档",
             export: "导出服务版本",
             trash: "移入回收站",
-          }).map(([key, name]) => (
-            <option key={key} value={key}>
-              {name}
-            </option>
-          ))}
+          }).map(entryOption)}
         </select>
         {action === "add" && (
           <input
@@ -128,17 +125,9 @@ export function NoteBatch({
             onChange={(e) => setTarget(e.target.value)}
           >
             <option value="">请选择</option>
-            {(action === "move"
-              ? data!.folders.map((f) => ({
-                  id: f.id,
-                  name: folderPath(data!.folders, f.id, f.section),
-                }))
-              : tagOptions()
-            ).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
+            {action === "move"
+              ? folderOptions(data!.folders)
+              : tagOptions().map((t) => selectOption(t.id, t.name))}
           </select>
         )}
         {(action === "favorite" || action === "archive") && (

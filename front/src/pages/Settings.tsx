@@ -1,3 +1,4 @@
+import { selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { discard } from "../lib/confirm";
@@ -479,11 +480,9 @@ function SettingsPanel({ tab }: { tab: string }) {
                       })
                     }
                   >
-                    {[0, 30, 90, 365].map((d) => (
-                      <option key={d} value={d}>
-                        {d || "永不自动清理"}
-                      </option>
-                    ))}
+                    {[0, 30, 90, 365].map((d) =>
+                      selectOption(d, d || "永不自动清理"),
+                    )}
                   </select>
                 </label>
               )}

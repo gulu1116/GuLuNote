@@ -1,3 +1,4 @@
+import { entryOption } from "./options";
 import { findById, idSet } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
@@ -165,11 +166,7 @@ export function TaskSources({
             onChange={(e) => setSection(e.target.value)}
           >
             <option value="">全部分区</option>
-            {Object.entries(sectionNames).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
+            {Object.entries(sectionNames).map(entryOption)}
           </select>
           <select
             className="form-input"

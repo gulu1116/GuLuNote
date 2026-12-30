@@ -1,3 +1,4 @@
+import { entryOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
@@ -341,11 +342,7 @@ export function Search() {
             onChange={(e) => filter("scope", e.target.value)}
           >
             <option value="all">范围：全部笔记</option>
-            {Object.entries(sectionNames).map(([id, t]) => (
-              <option key={id} value={id}>
-                {t}
-              </option>
-            ))}
+            {Object.entries(sectionNames).map(entryOption)}
             {folderOptions(data!.folders)}
           </select>
           <select

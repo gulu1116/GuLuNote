@@ -1,3 +1,4 @@
+import { entryOption } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
@@ -536,11 +537,7 @@ export function Planner() {
               </option>
               {Object.entries(views)
                 .filter(([key]) => !shortcuts.includes(key))
-                .map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
+                .map(entryOption)}
             </select>
           </label>
         </nav>

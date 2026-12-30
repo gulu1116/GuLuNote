@@ -1,10 +1,11 @@
+import { selectOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icon, Modal, Empty } from "../components/Primitives";
 import { api } from "../data/session";
 import { useLibrary } from "../data/context";
 import { type Controls, type Clip, scope } from "./model";
-import { Star, Options, Attachment } from "./Common";
+import { Star, projectOptions, Attachment } from "./Common";
 
 const media = [
   "网页",
@@ -108,9 +109,9 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
               defaultValue=""
             >
               <option value="">请选择</option>
-              <Options
-                items={method === "文件" ? c.data.files : c.data.notes}
-              />
+              {(method === "文件" ? c.data.files : c.data.notes).map(
+                titleOption,
+              )}
             </select>
           </label>
         ) : null}
@@ -158,20 +159,16 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
                 项目
                 <select name="project_id">
                   <option value="">不关联</option>
-                  <Options
-                    items={c.data.projects.filter(
-                      (x) => !["Done", "Cancelled"].includes(x.status!),
-                    )}
-                  />
+                  {projectOptions(c.data.projects)}
                 </select>
               </label>
               <label>
                 领域
                 <select name="area_id">
                   <option value="">不关联</option>
-                  <Options
-                    items={c.data.areas.filter((x) => x.status !== "Archived")}
-                  />
+                  {c.data.areas
+                    .filter((x) => x.status !== "Archived")
+                    .map(titleOption)}
                 </select>
               </label>
             </>
@@ -340,11 +337,7 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
                 提炼到
                 <select name="folder_id">
                   <option value="">待整理</option>
-                  {data!.folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
+                  {data!.folders.map((f) => selectOption(f.id, f.name))}
                 </select>
               </label>
               <button className="primary" value="extract" disabled={c.busy}>
@@ -469,7 +462,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
                   onChange={(e) => pick(e.target.value)}
                 >
                   <option value="">所有项目</option>
-                  <Options items={c.data.projects} />
+                  {c.data.projects.map(titleOption)}
                 </select>
               )}
               {c.data.areas.length > 0 && (
@@ -479,7 +472,7 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
                   onChange={(e) => selectArea(e.target.value)}
                 >
                   <option value="">所有领域</option>
-                  <Options items={c.data.areas} />
+                  {c.data.areas.map(titleOption)}
                 </select>
               )}
               <select

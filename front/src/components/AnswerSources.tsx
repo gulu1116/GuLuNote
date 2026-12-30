@@ -1,3 +1,4 @@
+import { selectOption } from "./options";
 import { useState } from "react";
 import type { Answer, Evidence } from "../data/types";
 import { globalCoverage, materialNames } from "../lib/question-materials";
@@ -72,11 +73,7 @@ function SourceList({ answer, global, onSelect }: Props) {
               onChange={(e) => setKind(e.target.value)}
             >
               <option value="">全部类型</option>
-              {kinds.map((k) => (
-                <option key={k} value={k}>
-                  {materialNames[k]}
-                </option>
-              ))}
+              {kinds.map((k) => selectOption(k, materialNames[k]))}
             </select>
           )}
         </div>

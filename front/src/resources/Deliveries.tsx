@@ -1,9 +1,10 @@
+import { entryOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Modal, Empty } from "../components/Primitives";
 import { api } from "../data/session";
 import { type Snapshot, type Controls } from "./model";
-import { Attachment, Options } from "./Common";
+import { Attachment, projectOptions } from "./Common";
 
 const formats: Record<string, string> = {
   fixed: "固定笔记快照",
@@ -97,28 +98,20 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
               项目
               <select name="project_id">
                 <option value="">选择项目</option>
-                <Options
-                  items={d.projects.filter(
-                    (p) => !["Done", "Cancelled"].includes(p.status!),
-                  )}
-                />
+                {projectOptions(d.projects)}
               </select>
             </label>
             <label>
               任务
               <select name="task_id">
                 <option value="">选择任务</option>
-                <Options items={d.tasks} />
+                {d.tasks.map(titleOption)}
               </select>
             </label>
             <label>
               交付方式
               <select value={kind} onChange={(e) => choose(e.target.value)}>
-                {Object.entries(formats).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
+                {Object.entries(formats).map(entryOption)}
               </select>
             </label>
             {kind === "text" ? (
@@ -145,7 +138,7 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
                 defaultValue=""
               >
                 <option value="">选择来源</option>
-                <Options items={kind === "file" ? d.files : d.notes} />
+                {(kind === "file" ? d.files : d.notes).map(titleOption)}
               </select>
             )}
             <label>

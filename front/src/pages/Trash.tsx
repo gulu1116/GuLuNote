@@ -1,3 +1,4 @@
+import { selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
 import { receiptPath, validCounter } from "../data/operations";
 import { CaptureTrash } from "../captures";
@@ -310,11 +311,7 @@ function RestoreDialog({
         onChange={(e) => setDestination(e.target.value)}
       >
         <option value="">原位置</option>
-        {rootOptions().map((r) => (
-          <option key={r.id} value={r.id}>
-            {sectionNames[r.code]}
-          </option>
-        ))}
+        {rootOptions().map((r) => selectOption(r.id, sectionNames[r.code]))}
         {folderOptions(data!.folders)}
       </select>
       {recover.kind === "folder" && (

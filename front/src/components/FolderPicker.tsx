@@ -1,3 +1,4 @@
+import { entryOption, selectOption } from "./options";
 import { openBranch } from "../data/listing";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
@@ -5,11 +6,9 @@ import { sectionNames, type Folder, type Section } from "../data/types";
 import { folderPath } from "../lib/domain";
 
 export function folderOptions(folders: Folder[], choices = folders) {
-  return choices.map((f) => (
-    <option key={f.id} value={f.id}>
-      {folderPath(folders, f.id, f.section)}
-    </option>
-  ));
+  return choices.map((f) =>
+    selectOption(f.id, folderPath(folders, f.id, f.section)),
+  );
 }
 
 export function FolderSelect({
@@ -46,11 +45,7 @@ export function FolderSelect({
               ([id]) =>
                 !allowedSections || allowedSections.includes(id as Section),
             )
-            .map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
+            .map(entryOption)}
         </select>
       </label>
       <input

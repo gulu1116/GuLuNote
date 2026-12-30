@@ -1,3 +1,4 @@
+import { titleOption } from "../components/options";
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Link,
@@ -413,11 +414,7 @@ function Workspace({ path }: { path: string }) {
                       defaultValue={current?.parent_id || ""}
                     >
                       <option value="">无</option>
-                      {parents.map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.title}
-                        </option>
-                      ))}
+                      {parents.map(titleOption)}
                     </select>
                   </label>
                 )}

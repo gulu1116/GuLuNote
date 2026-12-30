@@ -1,3 +1,4 @@
+import { titleOption } from "../components/options";
 import { discard } from "../lib/confirm";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -141,11 +142,7 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                       .filter(
                         (x) => active(x) && x.id !== t.id && !ids.has(x.id),
                       )
-                      .map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {x.title}
-                        </option>
-                      ))}
+                      .map(titleOption)}
                   </select>
                   {kind === "parent" && !pick && (
                     <input

@@ -1,15 +1,12 @@
 import { type Controls, type Entry, type FileEntry } from "./model";
-export function Options({ items }: { items: Entry[] }) {
-  return (
-    <>
-      {items.map((x) => (
-        <option key={x.id} value={x.id}>
-          {x.title}
-        </option>
-      ))}
-    </>
-  );
+import { titleOption } from "../components/options";
+
+export function projectOptions(projects: Entry[]) {
+  return projects
+    .filter((p) => p.status !== "Done" && p.status !== "Cancelled")
+    .map(titleOption);
 }
+
 export function Star({
   c,
   kind,

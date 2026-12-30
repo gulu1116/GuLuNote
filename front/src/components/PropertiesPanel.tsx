@@ -1,3 +1,4 @@
+import { entryOption } from "./options";
 import { codePointLength } from "../lib/unicode";
 import { isComposing } from "../lib/keyboard";
 import { useSubmission } from "../hooks/submission";
@@ -218,11 +219,7 @@ export function PropertiesPanel<T extends Note | Task>({
                                 待映射 {previous}
                               </option>
                             )}
-                            {[...types].map(([id, label]) => (
-                              <option key={id} value={id}>
-                                {label}
-                              </option>
-                            ))}
+                            {[...types].map(entryOption)}
                           </select>
                         ) : (
                           <Input

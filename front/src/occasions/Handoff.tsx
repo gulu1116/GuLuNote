@@ -1,3 +1,4 @@
+import { titleOption } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Primitives";
 import { Link } from "react-router-dom";
@@ -418,11 +419,7 @@ export default function Handoff() {
                               }
                             >
                               <option value="">不关联</option>
-                              {source.projects.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.title}
-                                </option>
-                              ))}
+                              {source.projects.map(titleOption)}
                             </select>
                           </label>
                         )}

@@ -1,3 +1,4 @@
+import { selectOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -851,11 +852,7 @@ export default function Reports() {
             else toggleDates(true);
           }}
         >
-          {ranges.map((r) => (
-            <option key={r.key} value={r.key}>
-              {r.label}
-            </option>
-          ))}
+          {ranges.map((r) => selectOption(r.key, r.label))}
           <option value="custom">自定义</option>
         </select>
         <button

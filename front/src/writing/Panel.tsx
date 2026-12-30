@@ -1,3 +1,4 @@
+import { selectOption } from "../components/options";
 import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -359,11 +360,9 @@ export function WritingPanel({
                 value={lines}
                 onChange={(e) => collapse(+e.target.value)}
               >
-                {[1, 2, 3, 4, 5, 0].map((i) => (
-                  <option key={i} value={i}>
-                    {i ? i + " 行" : "全部"}
-                  </option>
-                ))}
+                {[1, 2, 3, 4, 5, 0].map((i) =>
+                  selectOption(i, i ? i + " 行" : "全部"),
+                )}
               </select>
             </label>
             {data && !data.drafts.length && (

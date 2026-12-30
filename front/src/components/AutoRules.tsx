@@ -1,3 +1,4 @@
+import { selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -125,7 +126,7 @@ export function AutoRules({
     function add(id: string, label: string) {
       if (!names.has(id)) names.set(id, label);
       if (source === undefined) return;
-      const option = <option key={id} value={id}>{label}</option>;
+      const option = selectOption(id, label);
       source_folder_id.push(option);
       if (!excluded.has(id)) target_folder_id.push(option);
     }

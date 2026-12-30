@@ -10,7 +10,7 @@ import { rootOptions, tagOptions } from "../data/listing";
 import { savePendingEditor } from "../data/pending-editor";
 import { ask } from "../lib/confirm";
 import { sectionNames, uid, type Section } from "../data/types";
-import { folderPath } from "../lib/domain";
+import { folderOptions } from "../components/FolderPicker";
 import {
   expected,
   flags,
@@ -453,13 +453,10 @@ function ConversionDialog({
                   onChange={(e) => setFolder(e.target.value)}
                 >
                   <option value="">分区根目录</option>
-                  {folders
-                    .filter((f) => f.section === section)
-                    .map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {folderPath(folders, f.id, section)}
-                      </option>
-                    ))}
+                  {folderOptions(
+                    folders,
+                    folders.filter((f) => f.section === section),
+                  )}
                 </select>
               </label>
               <label>

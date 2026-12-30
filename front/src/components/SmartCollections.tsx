@@ -1,3 +1,4 @@
+import { entryOption } from "./options";
 import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
 import { ask } from "../lib/confirm";
@@ -291,11 +292,7 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
                 }
               >
                 <option value="">所有分区</option>
-                {Object.entries(sectionNames).map(([s, n]) => (
-                  <option key={s} value={s}>
-                    {n}
-                  </option>
-                ))}
+                {Object.entries(sectionNames).map(entryOption)}
               </select>
             </label>
             <label>

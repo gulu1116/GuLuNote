@@ -1,3 +1,4 @@
+import { selectOption } from "./options";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, connect, write } from "../data/session";
@@ -720,11 +721,7 @@ function APIModel({
               {value && !models.includes(value) && (
                 <option value={value}>{value}</option>
               )}
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
+              {models.map((m) => selectOption(m, m))}
             </select>
           ) : (
             <input

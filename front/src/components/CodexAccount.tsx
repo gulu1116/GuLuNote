@@ -1,3 +1,4 @@
+import { selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { useEffect, useState } from "react";
 import { pollStatus } from "../lib/observe";
@@ -203,11 +204,7 @@ export function CodexAccount({
                 <option value="" disabled>
                   {loadingModels ? "正在读取模型…" : "选择模型"}
                 </option>
-                {models.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
+                {models.map((m) => selectOption(m, m))}
                 {provider?.model && !models.includes(provider.model) && (
                   <option value={provider.model}>{provider.model}</option>
                 )}

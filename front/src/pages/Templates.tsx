@@ -1,3 +1,4 @@
+import { titleOption } from "../components/options";
 import { ask } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -388,11 +389,7 @@ export default function Templates() {
                   onChange={(e) => void chooseNote(e.target.value)}
                 >
                   <option value="">新建笔记</option>
-                  {data?.notes.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.title}
-                    </option>
-                  ))}
+                  {data?.notes.map(titleOption)}
                 </select>
               </label>
             )}
