@@ -1,6 +1,6 @@
 """Source access and revision checks shared by answers, tools and confirmed actions."""
 
-from sqlalchemy import false, select
+from sqlalchemy import case, false, select
 from app.core.errors import require
 from app.core.types import digest
 from app.infrastructure.schema import id_key, jobs
@@ -83,7 +83,10 @@ def global_notes(tx, query, members, links):
         *MEMBER_COLUMNS, c.title, c.created_at, c.updated_at, c.markdown,
         b.kind.label("period"), b.day_key.label("period_start"),
     ).outerjoin(period_bindings, (b.note_id == c.id) & (b.library_id == tx.lid))
-    query = mark_links(query, c.id, links)
+    return _stream_members(tx, mark_links(query, c.id, links), members)
+
+
+def _stream_members(tx, query, members):
     with tx.conn.execute(query.execution_options(yield_per=32)) as rows:
         for n in rows.mappings():
             members[n["id"]] = dict(
@@ -93,10 +96,10 @@ def global_notes(tx, query, members, links):
 
 
 def question_notes(tx, scope):
-    """Freeze every member under the library lock, but stream bodies only if needed."""
+    """Only explicit sources, PDFs and task links need membership before ranking."""
     selection = note_selection(scope)
     if selection is None:
-        return {}, ()
+        return {}, None
     ids = selection.get("note_ids")
     if selection.get("kind") == "selected_notes" and isinstance(ids, list) and len(ids) <= SOURCE_LIMIT:
         # get_many checks deletions and the entire folder chain while reading the originals.
@@ -104,19 +107,34 @@ def question_notes(tx, scope):
         archives = selection.get("include_archived", True)
         members = {n["id"]: n for n in get_many(tx.conn, tx.lid, ids)
                    if archives or n["archived_at"] is None}
-        return members, members.values()
+        return members, None
 
     query = scope_query(tx.conn, tx.lid, selection)
+    if not (ids or scope.get("task_ids") or scope.get("pdf_asset_ids")):
+        return {}, query
+    members = member_headers(tx, query, notes.c.title)
+    return members, query if members else None
+
+
+def question_bodies(tx, members, query, since):
+    if query is None:
+        yield from (n for n in members.values() if since is None or n["updated_at"] >= since)
+        return
     c = notes.c
-    members = member_headers(tx, query, c.title)
-
-    def bodies():
-        content = query.with_only_columns(c.id, c.created_at, c.updated_at, c.markdown)
-        with tx.conn.execute(content.execution_options(yield_per=32)) as rows:
-            for n in rows.mappings():
-                yield {**members[n["id"]], **n}
-
-    return members, bodies() if members else ()
+    if not members:
+        # Weekly reviews still sign the older members but don't need their Markdown.
+        body = c.markdown if since is None else case((c.updated_at >= since, c.markdown)).label("markdown")
+        content = query.with_only_columns(*MEMBER_COLUMNS, c.title, c.created_at, c.updated_at, body)
+        for n in _stream_members(tx, content, members):
+            if n["markdown"] is not None:
+                yield n
+        return
+    content = query.with_only_columns(c.id, c.created_at, c.updated_at, c.markdown)
+    if since is not None:
+        content = content.where(c.updated_at >= since)
+    with tx.conn.execute(content.execution_options(yield_per=32)) as rows:
+        for n in rows.mappings():
+            yield {**members[n["id"]], **n}
 
 
 def trim_scope(scope):

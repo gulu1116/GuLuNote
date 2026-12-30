@@ -107,9 +107,6 @@ def related_rank(note, words):
 
 
 def best_notes(rows, words, limit, include_unmatched):
-    if not words and not include_unmatched:
-        return []
-
     def scored():
         for n in rows:
             weight = rank(n, words)

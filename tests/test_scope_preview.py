@@ -95,6 +95,42 @@ def test_exact_scope(client, db, sql_calls):
     assert gone["state"] == "sources_deleted" and gone["result_json"] is None
 
 
+def test_weekly_scope_filters_bodies_at_the_library_boundary_but_binds_older_members(
+    client, db, monkeypatch, sql_calls
+):
+    from datetime import datetime, timedelta
+    from app.modules import features
+    from app.modules.ai import preparation
+    from app.modules.tasks import dates
+
+    first, values = question(client)
+    older = post(client, "/notes", title="earlier", markdown="sample old").json()["data"]
+    instant = datetime(2024, 3, 13, 10)
+    monkeypatch.setattr(preparation, "now", lambda: instant)
+    with db.read_library() as (conn, lib):
+        zone = features.setting(conn, lib, "timezone")
+    boundary = dates.midnight(datetime(2024, 3, 11).date(), zone)
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == first["id"]).values(updated_at=boundary))
+        conn.execute(update(notes).where(notes.c.id == older["id"]).values(
+            updated_at=boundary - timedelta(microseconds=1)
+        ))
+
+    values.update(workflow="weekly", scope={"kind": "all"})
+    sql_calls.clear()
+    body, view = review(client, **values)
+    reads = [q for q in sql_calls if "notes.markdown" in q]
+    assert [row["note_id"] for row in view["sources"]] == [first["id"]]
+    assert [row["id"] for row in view["excluded"]] == [older["id"]]
+    values["scope"] = {"kind": "selected_notes", "note_ids": [first["id"], older["id"]]}
+    _, explicit = review(client, **values)
+    assert explicit["members_digest"] == view["members_digest"]
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == older["id"]).values(revision=2))
+    assert client.post(API+"questions", json=body).status_code == 409
+    assert len(reads) == 1 and "notes.updated_at >=" in reads[0]
+
+
 def test_empty_query_terms_keep_explicit_and_recalled_notes_without_a_body_scan(client, db, sql_calls):
     note, values = question(client)
     other = post(client, "/notes", title="two", markdown="another text").json()["data"]
@@ -152,7 +188,7 @@ def test_followup_batches_prior_task_checks_but_excludes_only_the_stale_turn(cli
     assert [sum(f"FROM {table} " in sql for sql in reads) for table in ("tasks", "ai_citations")] == [1, 1]
 
 
-def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client, db):
+def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client, db, sql_calls):
     first, data = question(client)
     ids = [first["id"]] + [
         post(client, "/notes", title=str(i), markdown="sample text").json()["data"]["id"]
@@ -164,7 +200,10 @@ def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client,
         conn.execute(update(notes).where(notes.c.id.in_(ids)).values(updated_at=timestamp))
     with patch.object(retrieval, "rank", wraps=retrieval.rank) as rank, \
             patch.object(retrieval, "terms", wraps=retrieval.terms) as terms:
+        sql_calls.clear()
         body, view = review(client, **dict(data, scope={"kind": "all"}))
+    reads = [q for q in sql_calls if "FROM notes " in q and ("notes.content_hash" in q or "notes.markdown" in q)]
+    assert len(reads) == 1 and "notes.content_hash" in reads[0] and "notes.markdown" in reads[0]
     assert [e["note_id"] for e in view["sources"]] == sorted(ids)[:8]
     assert [m["id"] for m in view["excluded"]] == sorted([other, *sorted(ids)[8:]])
     with db.engine.begin() as conn:

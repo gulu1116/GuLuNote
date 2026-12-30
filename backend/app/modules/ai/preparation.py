@@ -68,13 +68,13 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
         source = source or notes.get(tx.conn, tx.lid, cmd.note_id)
         scoped, candidates = {source["id"]: source}, [source]
     elif cmd.workflow == "collection":
-        scoped, candidates = {}, []
+        scoped, query = {}, None
     elif global_search:
         # Validate here. Global questions forbid explicit sources, so membership can wait for ranking.
         global_query = sources.eligible(tx, scope)
         scoped = {}
     else:
-        scoped, candidates = sources.question_notes(tx, scope)
+        scoped, query = sources.question_notes(tx, scope)
     exact = scope["kind"] == "selected_objects"
     if exact or global_search:
         require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
@@ -119,13 +119,20 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
             tx, cmd, global_query, terms
         )
     elif kind == "question":
+        start = None
         if cmd.workflow == "weekly":
             instant = now()
             zone = features.setting(tx.conn, tx.library, "timezone")
             start = dates.midnight(dates.first_day("week", dates.local(instant, zone).date()), zone)
-            candidates = (n for n in candidates if n["updated_at"] >= start)
         keep_all = agent_mode or cmd.workflow != "general" or selected_notes
-        candidates = retrieval.best_notes(candidates, terms, note_limit, keep_all)
+        if terms or keep_all:
+            rows = sources.question_bodies(tx, scoped, query, start)
+            candidates = retrieval.best_notes(rows, terms, note_limit, keep_all)
+        else:
+            # Even an empty search signs all excluded members and can recall prior evidence.
+            if query is not None and not scoped:
+                scoped = sources.member_headers(tx, query)
+            candidates = []
     rid = str(UUID(digest([tx.lid, tx.epoch, cmd.operation_id])[:32], version=4))
     scope_hash = digest(
         [
