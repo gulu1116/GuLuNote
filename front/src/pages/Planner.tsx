@@ -11,7 +11,7 @@ import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
 import { taskPlan } from "../components/task-plan";
 import { ReminderPanel } from "../components/Reminders";
-import { Actions, TaskTime, useTaskAction } from "../components/Actions";
+import { Actions, taskCheck, taskTitle, TaskTime, useTaskAction } from "../components/Actions";
 import { CreateTask, newTask } from "../components/Timing";
 import { InactiveTasks } from "../components/InactiveTasks";
 import { InlineTodos } from "../captures";
@@ -323,28 +323,15 @@ export function Planner() {
         e.dataTransfer.effectAllowed = "move";
       }}
     >
-      <button
-        className="check"
-        aria-label={`${t.done ? "撤销完成" : "完成"}${t.title}`}
-        aria-pressed={t.done}
-        disabled={busy}
-        onClick={() => {
-          returnTo.current = { task: t, control: "check" };
-          void save(() => run({ type: "task.complete", task: t, completed: !t.done }));
-        }}
-      >
-        {t.done && <Icon name="check" />}
-      </button>
+      {taskCheck(t, busy, (command) => {
+        returnTo.current = { task: t, control: "check" };
+        void save(() => run(command));
+      })}
       <div className="task-main">
-        <button
-          className="text-button task-title"
-          onClick={() => {
-            returnTo.current = { task: t, control: "task-title" };
-            setEditing(t);
-          }}
-        >
-          {t.title}
-        </button>
+        {taskTitle(t, (task) => {
+          returnTo.current = { task, control: "task-title" };
+          setEditing(task);
+        })}
         <TaskTime task={t} base={now} />
         {taskOverdue(t, now) && (
           <small className="action-warning">已逾期</small>

@@ -13,7 +13,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, write } from "../data/session";
 import { useLibrary } from "../data/context";
-import { readTask } from "../data/tasks";
+import { readTask, taskCompletion } from "../data/tasks";
 import { expected } from "../data/operations";
 import { ask, askText, confirmDanger } from "../lib/confirm";
 import { Empty, Icon } from "../components/Primitives";
@@ -167,11 +167,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
         verify(data);
         const task = readTask(data);
         if (to === "Done" || task.done) {
-          const result = await runTask({
-            type: "task.complete",
-            task,
-            completed: to === "Done",
-          });
+          const result = await runTask(taskCompletion(task, to === "Done"));
           const latest = result.tasks.find((t) => t.id === row.id);
           revert(
             to === "Done" && latest

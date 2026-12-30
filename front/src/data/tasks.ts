@@ -90,6 +90,10 @@ export function readTask(t: any): Task {
   };
 }
 
+export function taskCompletion(task: Task, completed = !task.done): TaskCommand {
+  return { type: "task.complete", task, completed };
+}
+
 export function dueToday(task: Task, day: string): TaskCommand {
   return {
     type: "task.patch",

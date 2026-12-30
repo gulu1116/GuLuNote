@@ -7,7 +7,7 @@ import { groupBy } from "../lib/group-by";
 import { useLocalTasks, useTaskQuery } from "../hooks/task-query";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, capabilities } from "../data/session";
-import { dueToday, readTask, type TaskCommand } from "../data/tasks";
+import { dueToday, readTask, taskCompletion, type TaskCommand } from "../data/tasks";
 import { sameScope } from "../data/operations";
 import { type Task, today, taskStateLabels as stateLabels } from "../data/types";
 import {
@@ -62,6 +62,30 @@ function storedStates() {
   } catch {
     return defaults;
   }
+}
+
+export function taskCheck(task: Task, disabled: boolean, submit: (cmd: TaskCommand) => void) {
+  return (
+    <button
+      className="check"
+      disabled={disabled}
+      aria-label={(task.done ? "撤销完成" : "完成") + task.title}
+      aria-pressed={task.done}
+      onClick={() => void submit(taskCompletion(task))}
+    >
+      {task.done && <Icon name="check" />}
+    </button>
+  );
+}
+
+export function taskTitle(task: Task, open?: (task: Task) => void) {
+  return open ? (
+    <button className="text-button task-title" onClick={() => open(task)}>
+      {task.title}
+    </button>
+  ) : (
+    <Link to={"/planner?task=" + task.id}>{task.title}</Link>
+  );
 }
 
 export function TaskTime({
@@ -377,25 +401,9 @@ export function Actions({
         }
         data-task-id={t.id}
       >
-        <button
-          className="check"
-          disabled={disabled}
-          aria-label={(t.done ? "撤销完成" : "完成") + t.title}
-          aria-pressed={t.done}
-          onClick={() =>
-            void perform({ type: "task.complete", task: t, completed: !t.done })
-          }
-        >
-          {t.done && <Icon name="check" />}
-        </button>
+        {taskCheck(t, disabled, perform)}
         <div className="action-title">
-          {open ? (
-            <button className="text-button task-title" onClick={() => open(t)}>
-              {t.title}
-            </button>
-          ) : (
-            <Link to={"/planner?task=" + t.id}>{t.title}</Link>
-          )}
+          {taskTitle(t, open)}
           {(!compact || !overdue) && (
             <TaskTime task={t} base={date} compact={compact} />
           )}

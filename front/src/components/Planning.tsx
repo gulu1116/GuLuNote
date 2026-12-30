@@ -27,7 +27,7 @@ import { displayPlanLabel } from "../lib/domain";
 import { mondayIndex, planDate } from "../lib/plan-date";
 import { moveFields } from "../lib/plan-move";
 import { Icon } from "./Primitives";
-import { TaskTime, useTaskAction } from "./Actions";
+import { taskCheck, taskTitle, TaskTime, useTaskAction } from "./Actions";
 import { CreateTask, newTask } from "./Timing";
 
 type Entry = Task & { position: string; ongoing: boolean; conflict: boolean };
@@ -355,25 +355,9 @@ export function Planning({
         }}
         onDragEnd={cancel}
       >
-        <button
-          className="check"
-          disabled={disabled}
-          aria-pressed={item.done}
-          aria-label={(item.done ? "撤销完成" : "完成") + item.title}
-          onClick={() =>
-            void perform({
-              type: "task.complete",
-              task: item,
-              completed: !item.done,
-            })
-          }
-        >
-          {item.done && <Icon name="check" />}
-        </button>
+        {taskCheck(item, disabled, perform)}
         <div className="action-title">
-          <button className="text-button task-title" onClick={() => open(item)}>
-            {item.title}
-          </button>
+          {taskTitle(item, open)}
           <TaskTime task={item} base={snapshot!.today} />
           {item.conflict && (
             <small className="action-warning">日期或时刻冲突</small>

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { api, capabilities, libraryScope, write } from "../data/session";
-import { readTask } from "../data/tasks";
+import { readTask, taskCompletion } from "../data/tasks";
 import { type ReminderRule, type Task, uid } from "../data/types";
 import { inZone, offsets } from "../lib/task-time";
 import { Modal } from "./Primitives";
@@ -427,7 +427,7 @@ export function ReminderPanel() {
           !task.reminderIds?.includes(item.id)
         )
           throw Error("请刷新事项。");
-        await runTask({ type: "task.complete", task, completed: true });
+        await runTask(taskCompletion(task, true));
       } else
         await write("/reminders/" + item.id, { action, ...data?.taskScope });
       show(items?.filter((r) => r.id !== item.id));

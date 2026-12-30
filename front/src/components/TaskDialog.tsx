@@ -13,6 +13,7 @@ import { PropertiesPanel } from "./PropertiesPanel";
 import { noteAdditions, TaskSources } from "./TaskSources";
 import {
   dueToday,
+  taskCompletion,
   taskKey,
   taskDiff,
   taskLinks,
@@ -214,8 +215,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
       },
       follow,
     );
-  const complete = () =>
-    submit({ type: "task.complete", task: base, completed: !base.done });
+  const complete = () => submit(taskCompletion(base));
   const action = base.done ? "重开" : "完成";
   return (
     <Modal

@@ -538,7 +538,7 @@ it("跨月与跨年的周计划按实际周期重叠显示", () => {
 });
 
 it("keeps every demo link across independent completion and explicit edits", async () => {
-  const { taskLinks, taskDiff, taskRequest } = await import(
+  const { taskLinks, taskDiff, taskRequest, taskCompletion } = await import(
     "../src/data/tasks"
   );
   const data = seed();
@@ -560,6 +560,10 @@ it("keeps every demo link across independent completion and explicit edits", asy
     extra.id,
   ]);
   expect(taskDiff(row, done)).toEqual({});
+  expect(taskCompletion(done)).toEqual({ type: "task.complete", task: done, completed: false });
+  expect(taskCompletion(done, true)).toEqual({ type: "task.complete", task: done, completed: true });
+  expect(taskCompletion(row, false)).toEqual({ type: "task.complete", task: row, completed: false });
+  expect(applyCommand(edited, taskCompletion(row)).tasks[0]).toEqual(done);
   const origin = {
     ...row,
     scope: { library_id: "lib", library_epoch: "epoch" },
