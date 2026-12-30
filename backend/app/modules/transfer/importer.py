@@ -3,7 +3,6 @@
 from app.platform.files import file_sha256
 from app.modules.captures.diary import import_markdown
 import base64
-import hashlib
 import io
 import json
 import mimetypes
@@ -22,7 +21,7 @@ from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets
 from .schema import transfers
 from .service import find
-from .archive import unpack, verify
+from .archive import sha, unpack, verify
 from .links import local_links, rewrite
 
 
@@ -116,7 +115,7 @@ def prepare(db, tx, cmd):
         )
     payload = {
         "file": file.name,
-        "hash": hashlib.sha256(data).hexdigest(),
+        "hash": sha(data),
         "notes": plan,
         "target_folder_id": cmd.target_folder_id,
         "tree_revision": str(tx.head["tree_revision"]),
@@ -227,8 +226,38 @@ def commit(db, tx, id, cmd):
     return result
 
 
+def _stored_assets(conn, ids):
+    return set(conn.scalars(select(assets.c.id).where(assets.c.id.in_(ids))))
+
+
+def _write_originals(db, tx, nid, files, originals, digests):
+    # Limit live SQL parameters while the Markdown parser still holds the document.
+    for batch in batched(originals, 32):
+        rows = []
+        for aid, path in batch:
+            key = aid + "/original"
+            data = files[path]
+            durable_write(db.asset_root / key, data)
+            if path not in digests:
+                digests[path] = sha(data)
+            rows.append(dict(
+                id=aid, library_id=tx.lid, owner_note_id=nid, storage_key=key,
+                original_name=PurePosixPath(path).name, bytes=len(data), sha256=digests[path],
+                mime=mimetypes.guess_type(path)[0] or "application/octet-stream",
+                state="ready", thumbnail_status="unsupported", created_at=now(),
+            ))
+        tx.conn.execute(assets.insert(), rows)
+        add_refs(tx, "explicit", nid, (aid for aid, _ in batch))
+
+
 def _create_notes(db, tx, group, targets, files, mapping, asset_ids):
+    # Under the head lock each reserved ID can be materialized at most once, even for URL aliases.
+    reserved = (aid for n, _, _ in group for aid in asset_ids.get(n["id"], {}).values())
+    stored = {aid for batch in batched(reserved, 512) for aid in _stored_assets(tx.conn, batch)}
+    digests = {}
     for n, parent, title in group:
+        planned = asset_ids.get(n["id"], {})
+        originals = []
         body = import_markdown(tx.conn, tx.lid, n["markdown"])
         replacements = {}
         links, parsed = local_links(body, n["path"])
@@ -236,30 +265,18 @@ def _create_notes(db, tx, group, targets, files, mapping, asset_ids):
             if target in mapping:
                 replacements[url] = "note:" + mapping[target]
             elif target in files:
-                aid = asset_ids.get(n["id"], {}).get(target) or uid()
-                if not tx.conn.scalar(select(assets.c.id).where(assets.c.id == aid)):
-                    key = aid + "/original"
-                    dest = db.asset_root / key
-                    durable_write(dest, files[target])
-                    tx.conn.execute(
-                        assets.insert().values(
-                            id=aid,
-                            library_id=tx.lid,
-                            owner_note_id=n["id"],
-                            storage_key=key,
-                            original_name=PurePosixPath(target).name,
-                            mime=mimetypes.guess_type(target)[0] or "application/octet-stream",
-                            bytes=len(files[target]),
-                            sha256=hashlib.sha256(files[target]).hexdigest(),
-                            state="ready",
-                            thumbnail_status="unsupported",
-                            created_at=now(),
-                        )
-                    )
-                    add_refs(tx, "explicit", n["id"], [aid])
+                aid = planned.get(target)
+                if not aid:  # Older previews did not reserve original IDs.
+                    aid = uid()
+                    stored.update(_stored_assets(tx.conn, [aid]))
+                key = id_key(aid)
+                if key not in stored:
+                    stored.add(key)
+                    originals.append((aid, target))
                 replacements[url] = "asset:" + aid
+        _write_originals(db, tx, n["id"], files, originals, digests)
         body = rewrite(body, replacements, parsed=parsed)
-        del parsed, links
+        del parsed, links, replacements, originals
         # Materialize originals first so normal creation validates and indexes the final text once.
         notes.create(
             tx,
@@ -289,7 +306,7 @@ def recover_imports(db):
             for ids in json.loads(plan).values() for aid in ids.values()
         )
         for batch in batched(pending, 512):
-            found = set(c.scalars(select(assets.c.id).where(assets.c.id.in_(batch))))
+            found = _stored_assets(c, batch)
             for aid in batch:
                 if id_key(aid) not in found:
                     (db.asset_root / aid / "original").unlink(missing_ok=True)

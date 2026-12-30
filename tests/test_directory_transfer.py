@@ -1,8 +1,15 @@
 import base64
 import pytest
+from sqlalchemy import select
+from app.core.errors import Problem
+from app.core.types import uid
+from app.infrastructure.schema import changes, events
+from app.modules.assets.schema import assets, links, refs
+from app.modules.notes.schema import notes
+from app.modules.transfer.schema import transfers
 from app.modules.transfer.archive import unpack, verify
 from app.worker.main import run_once
-from api_client import post
+from api_client import data, post
 from settings_commands import configure
 from trash_commands import recycle
 from asset_commands import portable
@@ -10,8 +17,6 @@ from asset_commands import portable
 
 def test_export_checks_visible_notes_in_one_read_and_reports_first_failure(client, db):
     from sqlalchemy import event
-    from app.core.errors import Problem
-    from app.core.types import uid
     from app.modules.notes import service
     from app.modules.transfer.service import check_notes
 
@@ -143,9 +148,6 @@ def test_cross_folder_links_roundtrip_preserves_code_and_references(client, db, 
 
 
 def test_import_uses_first_existing_peer_and_keeps_both_new_names(client, db, tmp_path, sql_calls):
-    from sqlalchemy import select
-    from app.modules.notes.schema import notes
-
     c = client
     inbox = next(s["root_folder_id"] for s in c.get("/api/v1/sections").json()["data"]["items"]
                  if s["code"] == "inbox")
@@ -182,9 +184,7 @@ def test_import_uses_first_existing_peer_and_keeps_both_new_names(client, db, tm
 
 
 def test_import_keeps_trashed_name_reserved_and_rolls_back_new_paths(client, db, tmp_path):
-    from sqlalchemy import select
     from app.modules.catalog.schema import folders
-    from app.modules.notes.schema import notes
 
     c = client
     root = c.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
@@ -206,13 +206,8 @@ def test_import_keeps_trashed_name_reserved_and_rolls_back_new_paths(client, db,
 
 @pytest.mark.parametrize("enabled", [True, False])
 def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client, db, tmp_path, enabled, sql_calls):
-    from sqlalchemy import select
-    from app.core.types import uid
-    from app.infrastructure.schema import events, changes
-    from app.modules.assets.schema import links, refs
     from app.modules.captures.schema import inline_todos as todos
     from app.modules.search.schema import blocks
-    from app.modules.transfer.schema import transfers
 
     c = client
     outside = post(c, "/notes", title="保留", markdown="- [ ] 勾选").json()["data"]["id"]
@@ -266,14 +261,108 @@ def test_import_replaces_only_its_own_derived_data_and_keeps_event_order(client,
         assert sorted(recorded) == sorted([a, b, d])
 
 
-def test_import_late_asset_failure_rolls_back_earlier_notes_and_logs(client, db, tmp_path):
-    from sqlalchemy import select
-    from app.core.types import uid
-    from app.infrastructure.schema import changes, events
-    from app.modules.assets.schema import links
-    from app.modules.notes.schema import notes
-    from app.modules.transfer.schema import transfers
+def test_import_protects_occupied_original_and_retries_legacy_preview(client, db, tmp_path):
+    from asset_commands import upload
 
+    owner = data(post(client, "/notes", title="原有笔记"))
+    occupied = upload(client, owner["id"], b"original")
+    blob = portable(tmp_path, [dict(path="a.md", title="新笔记")],
+                    {"a.md": b"![a](a.png)", "a.png": b"new"})
+    plan = data(post(client, "/imports/prepare", archive_base64=blob))
+    where = transfers.c.id == plan["transfer_id"]
+    with db.engine.begin() as conn:
+        payload = conn.scalar(select(transfers.c.payload_json).where(where))
+        nid = payload["notes"][0]["id"]
+        payload["asset_ids"][nid]["a.png"] = occupied
+        conn.execute(transfers.update().where(where).values(payload_json=payload))
+
+    path = f"/imports/{plan['transfer_id']}/commit"
+    command = dict(preview_token=plan["preview_token"], operation_id=uid())
+    failed = post(client, path, **command)
+    assert failed.status_code == 422 and failed.json()["error"]["code"] == "ASSET_NOT_READY"
+    with db.engine.begin() as conn:
+        assert conn.scalar(select(transfers.c.state).where(where)) == "preview"
+        payload.pop("asset_ids")
+        conn.execute(transfers.update().where(where).values(payload_json=payload))
+
+    result = data(post(client, path, **command))
+    assert result["imported"] == [nid]
+    assert data(post(client, path, **command)) == result
+    with db.engine.connect() as conn:
+        paths = {row.owner_note_id: db.asset_root / row.storage_key for row in conn.execute(select(assets))}
+    assert set(paths) == {owner["id"], nid}
+    assert paths[owner["id"]].read_bytes() == b"original"
+    assert paths[nid].read_bytes() == b"new"
+
+
+def test_import_recovers_partial_originals_and_retries_same_ids(client, db, tmp_path, monkeypatch):
+    from app.modules.transfer import importer
+
+    files = {f"{i}.txt": str(i).encode() for i in range(34)}
+    body = " ".join(f"[file]({path})" for path in files)
+    blob = portable(tmp_path, [dict(path="a.md", title="整批重试")], {**files, "a.md": body.encode()})
+    plan = data(post(client, "/imports/prepare", archive_base64=blob))
+    path = f"/imports/{plan['transfer_id']}/commit"
+    cmd = dict(preview_token=plan["preview_token"], operation_id=uid())
+    with db.engine.connect() as conn:
+        preview = conn.scalar(select(transfers.c.payload_json).where(transfers.c.id == plan["transfer_id"]))
+    nid = preview["notes"][0]["id"]
+    paths = {db.asset_root / aid / "original": files[name] for name, aid in preview["asset_ids"][nid].items()}
+    write = importer.durable_write
+    written = []
+
+    def fail_after_first_group(dest, content):
+        write(dest, content)
+        written.append(dest)
+        if len(written) == 33:
+            raise Problem("INTERRUPTED", "模拟中断")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(importer, "durable_write", fail_after_first_group)
+        assert post(client, path, **cmd).json()["error"]["code"] == "INTERRUPTED"
+    assert len(written) == 33 and all(p.read_bytes() == paths[p] for p in written)
+    with db.engine.connect() as conn:
+        assert not conn.scalar(select(assets.c.id)) and not conn.scalar(select(refs.c.asset_id))
+    importer.recover_imports(db)
+    assert not any(p.exists() for p in paths)
+    assert data(post(client, path, **cmd))["imported"] == [nid]
+    assert all(p.read_bytes() == content for p, content in paths.items())
+
+
+def test_import_checks_all_reserved_asset_ids_once_per_group_and_writes_per_note(client, db, tmp_path, sql_calls):
+    entries = [dict(path=f"{i}.md", title=f"物资{i}") for i in range(3)]
+    files = {name: name.encode() for name in ("a.txt", "b.txt", "c.txt")}
+    source = "[A](a.txt) [B](b.txt) [C](c.txt) [重复](./a.txt)"
+    blob = portable(tmp_path, entries, {**files, **{n["path"]: source.encode() for n in entries}})
+    preview = data(post(client, "/imports/prepare", archive_base64=blob))
+    with db.engine.connect() as conn:
+        targets = conn.scalar(select(transfers.c.payload_json).where(
+            transfers.c.id == preview["transfer_id"]))["asset_ids"]
+    path = f"/imports/{preview['transfer_id']}/commit"
+    command = dict(preview_token=preview["preview_token"], operation_id=uid())
+    sql_calls.clear()
+    result = data(post(client, path, **command))
+    writes = [s for s in sql_calls if s.startswith("INSERT INTO assets ")]
+    lookups = [s for s in sql_calls if "FROM assets " in s and "assets.owner_note_id" not in s]
+    assert data(post(client, path, **command)) == result
+    assert len(result["imported"]) == 3
+    with db.engine.connect() as conn:
+        rows = {row.id: row for row in conn.execute(select(assets))}
+        assert len(rows) == 9
+        for nid in result["imported"]:
+            mapping = targets[nid]
+            body = client.get("/api/v1/notes/" + nid).json()["data"]["markdown"]
+            for filename, aid in mapping.items():
+                row = rows[aid]
+                assert row.owner_note_id == nid and row.original_name == filename
+                assert (db.asset_root / row.storage_key).read_bytes() == files[filename]
+                assert body.count("asset:" + aid) == (2 if filename == "a.txt" else 1)
+            references = conn.execute(select(refs.c.asset_id, refs.c.ref_kind).where(refs.c.ref_owner_id == nid))
+            assert set(references) == {(aid, k) for aid in mapping.values() for k in ("current", "explicit")}
+    assert (len(lookups), len(writes)) == (1, 3)
+
+
+def test_import_late_asset_failure_rolls_back_earlier_notes_and_logs(client, db, tmp_path):
     entries = [{"path": f"{i}.md", "title": str(i)} for i in range(257)]
     files = {row["path"]: b"[first](0.md)" for row in entries}
     files["256.md"] = f"![missing](asset:{uid()})".encode()
