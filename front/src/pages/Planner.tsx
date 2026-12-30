@@ -28,7 +28,7 @@ import { Icon, ErrorMessage, Empty } from "../components/Primitives";
 import { TaskDialog } from "../components/TaskDialog";
 import { useTaskWindow } from "../components/TaskWindow";
 import { Planning } from "../components/Planning";
-import { WeekPlanner } from "../components/WeekPlanner";
+import { taskDragType, WeekPlanner } from "../components/WeekPlanner";
 const shortcuts = ["today", "week", "month", "year", "all"];
 const goalLabels: Record<string, string> = {
   week: "周目标",
@@ -263,8 +263,9 @@ export function Planner() {
         (a.due || a.date || "9999").localeCompare(b.due || b.date || "9999") ||
         a.title.localeCompare(b.title),
     );
-  const todo = rows.filter((t) => !t.done),
-    done = rows.filter((t) => t.done);
+  const todo = rows.filter((t) => !t.done);
+  const visible = showDone ? rows : todo;
+  const weekGrid = view === "week" && calendar;
   const save = async (command: TaskCommand) => {
     if (mutation.current) return;
     mutation.current = true;
@@ -349,10 +350,10 @@ export function Planner() {
       className={`planner-item ${t.done ? "done" : ""}`}
       key={t.id}
       data-task-id={t.id}
-      draggable={view === "week" && calendar && !busy}
+      draggable={weekGrid && !busy}
       onDragStart={(e) => {
         dragged.current = t;
-        e.dataTransfer.setData("application/x-gulunote-task", taskKey(t));
+        e.dataTransfer.setData(taskDragType, taskKey(t));
         e.dataTransfer.effectAllowed = "move";
       }}
     >
@@ -386,7 +387,7 @@ export function Planner() {
       </div>
     </div>
   );
-  const grouped = groupBy(showDone ? rows : todo, (t) =>
+  const grouped = groupBy(weekGrid ? [] : visible, (t) =>
     taskOverdue({ ...t, done: false }, now)
       ? "逾期"
       : t.period === "none"
@@ -765,7 +766,7 @@ export function Planner() {
               <div className="planner-summary">
                 <span>
                   {hasMore && "已加载 "} {todo.length} 项待完成
-                  {showDone && " · " + done.length + " 项已完成"}
+                  {showDone && " · " + (rows.length - todo.length) + " 项已完成"}
                 </span>
                 <label className="checkline">
                   <input
@@ -777,23 +778,27 @@ export function Planner() {
                   显示已完成
                 </label>
               </div>
-              {view === "week" && calendar ? (
+              {weekGrid ? (
                 <WeekPlanner
-                  tasks={rows.filter((t) => !t.done || showDone)}
+                  tasks={visible}
                   date={date}
                   now={now}
                   row={row}
                   disabled={!!busy}
                   onAdd={addDay}
-                  onMove={(task, day) =>
-                    dragged.current &&
-                    taskKey(dragged.current) === taskKey(task) &&
-                    void save({
-                      type: "task.patch",
-                      task: dragged.current,
-                      fields: { period: "day", date: day },
-                    })
-                  }
+                  onMove={(key, day) => {
+                    const task = dragged.current;
+                    if (
+                      task &&
+                      taskKey(task) === key &&
+                      visible.some((t) => taskKey(t) === key)
+                    )
+                      void save({
+                        type: "task.patch",
+                        task,
+                        fields: { period: "day", date: day },
+                      });
+                  }}
                 />
               ) : (
                 <>

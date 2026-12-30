@@ -1,8 +1,11 @@
-import { taskKey } from "../data/tasks";
-import { useState, type ReactNode } from "react";
+import { groupBy } from "../lib/group-by";
+import { useMemo, useState, type ReactNode } from "react";
 import type { Task } from "../data/types";
-import { normalizePlanDate, shiftPlanDate, taskWeekDay } from "../lib/domain";
+import { taskWeekDay, weekDates } from "../lib/domain";
 import { Icon } from "./Primitives";
+
+export const taskDragType = "application/x-gulunote-task";
+
 export function WeekPlanner({
   tasks,
   date,
@@ -15,19 +18,20 @@ export function WeekPlanner({
   tasks: Task[];
   date: string;
   now: string;
-  row: (task: Task, day?: string) => ReactNode;
+  row: (task: Task) => ReactNode;
   onAdd: (day: string, title: string) => Promise<boolean>;
-  onMove: (task: Task, day: string) => void;
+  onMove: (key: string, day: string) => void;
   disabled: boolean;
 }) {
-  const start = normalizePlanDate("week", date);
-  const days = Array.from({ length: 7 }, (_, i) =>
-    shiftPlanDate("day", start, i),
+  const days = useMemo(() => weekDates(date), [date]);
+  const byDay = useMemo(
+    () => groupBy(tasks, (task) => taskWeekDay(task, days)),
+    [tasks, days],
   );
   const [adding, setAdding] = useState("");
   const [draft, setDraft] = useState("");
   const [dragDay, setDragDay] = useState("");
-  const goals = tasks.filter((t) => !taskWeekDay(t, date));
+  const goals = byDay.get(null) ?? [];
   return (
     <div className="week-planner">
       <p className="inline-note week-help">
@@ -40,7 +44,7 @@ export function WeekPlanner({
       >
         <div className="week-grid" aria-label="一周日程">
           {days.map((day, i) => {
-            const items = tasks.filter((t) => taskWeekDay(t, date) === day);
+            const items = byDay.get(day) ?? [];
             return (
               <section
                 key={day}
@@ -49,7 +53,7 @@ export function WeekPlanner({
                 onDragOver={(e) => {
                   if (
                     !disabled &&
-                    e.dataTransfer.types.includes("application/x-gulunote-task")
+                    e.dataTransfer.types.includes(taskDragType)
                   ) {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
@@ -63,12 +67,7 @@ export function WeekPlanner({
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragDay("");
-                  const t = tasks.find(
-                    (t) =>
-                      taskKey(t) ===
-                      e.dataTransfer.getData("application/x-gulunote-task"),
-                  );
-                  if (t && !disabled) onMove(t, day);
+                  if (!disabled) onMove(e.dataTransfer.getData(taskDragType), day);
                 }}
               >
                 <header>
@@ -82,7 +81,7 @@ export function WeekPlanner({
                   </small>
                 </header>
                 <div className="week-day-tasks">
-                  {items.map((t) => row(t, day))}
+                  {items.map((t) => row(t))}
                   {!items.length && <p className="week-empty">暂无安排</p>}
                 </div>
                 {adding === day ? (

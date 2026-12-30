@@ -5,7 +5,7 @@ import { useLibrary } from "../data/context";
 import { capabilities } from "../data/session";
 import { useDiary } from "../captures/Diary";
 import { workspace } from "../data/workspace";
-import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
+import { shiftPlanDate, weekDates } from "../lib/domain";
 import { PeriodButton } from "../captures/Periods";
 import { Icon } from "./Primitives";
 
@@ -17,7 +17,6 @@ export function WeekStrip() {
   const [picked, pick] = useState("");
   const { open, opening, confirmation } = useDiary();
   const day = picked || now;
-  const monday = normalizePlanDate("week", day);
   return (
     <section className="week-strip" aria-label="本周日历">
       {day === now ? (
@@ -40,8 +39,8 @@ export function WeekStrip() {
         <Icon name="chevron-left" />
       </button>
       <div className="week-days">
-        {[..."一二三四五六日"].map((name, i) => {
-          const d = shiftPlanDate("day", monday, i);
+        {weekDates(day).map((d, i) => {
+          const name = "一二三四五六日"[i];
           return (
             <button
               key={d}

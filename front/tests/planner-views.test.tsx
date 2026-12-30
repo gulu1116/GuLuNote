@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { today } from "../src/data/types";
+import { WeekPlanner } from "../src/components/WeekPlanner";
 import { Planner } from "../src/pages/Planner";
 import { Actions } from "../src/components/Actions";
 
@@ -106,4 +107,41 @@ it("puts the year goal action in the header without a duplicate entry", () => {
   const page = render("year");
   expect(page).toContain('aria-label="添加年度目标"');
   expect(page).not.toContain('aria-label="新任务标题"');
+});
+
+it("places each weekly task once and keeps the original order within the day", () => {
+  let reads = 0;
+  const tasks = ["先", "后", "截止", "目标"].map((title, i) => ({
+    id: String(i),
+    title,
+    description: "",
+    noteId: "",
+    done: false,
+    get period() {
+      reads++;
+      return i < 2 ? ("day" as const) : ("week" as const);
+    },
+    date: i < 2 ? "2026-12-31" : "2026-12-28",
+    due: i === 3 ? "" : "2027-01-02",
+  }));
+  const seen: string[] = [];
+  const html = renderToStaticMarkup(
+    <WeekPlanner
+      tasks={tasks}
+      date="2026-12-30"
+      now="2026-12-29"
+      disabled={false}
+      onAdd={vi.fn()}
+      onMove={vi.fn()}
+      row={(task) => {
+        seen.push(task.title);
+        return <em key={task.id}>{task.title}</em>;
+      }}
+    />,
+  );
+  expect(seen).toEqual(["先", "后", "截止", "目标"]);
+  expect(html).toContain("<em>先</em><em>后</em>");
+  expect(html).toMatch(/aria-label="2027-01-02"[^]*?<em>截止<\/em>/);
+  expect(html).toMatch(/aria-label="本周目标"[^]*?<em>目标<\/em>/);
+  expect(reads).toBe(tasks.length);
 });

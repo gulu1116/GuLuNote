@@ -3,6 +3,7 @@ import {
   excerpt,
   taskInView,
   taskWeekDay,
+  weekDates,
   taskOverdue,
   displayPlanLabel,
   normalizePlanDate,
@@ -115,13 +116,14 @@ it("week placement is unique and planned date wins over deadline", () => {
     date: "2026-10-27",
     due: "2026-10-30",
   };
-  expect(taskWeekDay(t, "2026-10-26")).toBe("2026-10-27");
-  expect(taskWeekDay({ ...t, date: "2026-10-20" }, "2026-10-26")).toBe(
+  const week = weekDates("2026-10-26");
+  expect(taskWeekDay(t, week)).toBe("2026-10-27");
+  expect(taskWeekDay({ ...t, date: "2026-10-20" }, week)).toBe(
     "2026-10-30",
   );
-  expect(taskWeekDay({ ...task, due: "" }, "2026-10-26")).toBeNull();
+  expect(taskWeekDay({ ...task, due: "" }, week)).toBeNull();
   expect(
-    taskWeekDay({ ...t, date: "2026-12-31", due: "2027-01-02" }, "2026-12-30"),
+    taskWeekDay({ ...t, date: "2026-12-31", due: "2027-01-02" }, weekDates("2026-12-30")),
   ).toBe("2026-12-31");
 });
 

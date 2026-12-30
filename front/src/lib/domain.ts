@@ -304,11 +304,14 @@ export function displayPlanLabel(kind: string, value: string) {
   return `${first} 至 ${fullDate.format(localDay(end))}`;
 }
 
+export function weekDates(date: string) {
+  const start = normalizePlanDate("week", date);
+  return Array.from({ length: 7 }, (_, i) => shiftPlanDate("day", start, i));
+}
+
 // A task has one position per week. Its deadline remains independent metadata.
-export function taskWeekDay(task: Task, date: string): string | null {
-  const start = normalizePlanDate("week", date),
-    end = shiftPlanDate("day", start, 6);
-  const inside = (day: string) => !!day && day >= start && day <= end;
+export function taskWeekDay(task: Task, days: readonly string[]): string | null {
+  const inside = (day: string) => !!day && day >= days[0] && day <= days[6];
   if (task.period === "day" && inside(task.date)) return task.date;
   return inside(task.due) ? task.due : null;
 }

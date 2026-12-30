@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../data/session";
 import { useLibrary } from "../data/context";
 import { useLibraryDay } from "../hooks/library-day";
-import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
+import { weekDates } from "../lib/domain";
 import { BarChart, Legend, type Bin } from "./Charts";
 import { CardIcon, Icon } from "./Primitives";
 
@@ -66,11 +66,9 @@ export function WeekRhythm() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  const monday = report?.start ?? normalizePlanDate("week", day);
+  const days = weekDates(report?.start ?? day);
+  const monday = days[0];
   const now = report?.end ?? day;
-  const days = Array.from({ length: 7 }, (_, i) =>
-    shiftPlanDate("day", monday, i),
-  );
   const bins: Bin[] = days.map((day, i) => ({
     key: day,
     label: names[i],
