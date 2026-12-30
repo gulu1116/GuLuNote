@@ -3,13 +3,11 @@ import {
   excerpt,
   taskInView,
   taskWeekDay,
-  weekDates,
   taskOverdue,
   displayPlanLabel,
-  normalizePlanDate,
   relativeTime,
-  shiftPlanDate,
 } from "../src/lib/domain";
+import { planDate, weekDates } from "../src/lib/plan-date";
 import { reportBuckets } from "../src/lib/report-periods";
 import type { Task } from "../src/data/types";
 import {
@@ -41,13 +39,13 @@ it("逾期由日期计算，完成后不再属于逾期", () => {
   expect(taskInView(missed, "missed", "2026-10-28", "2026-10-28")).toBe(true);
 });
 it("周、月、年的导航跨边界保持清楚的范围", () => {
-  const start = normalizePlanDate("week", "2026-12-31");
-  expect(reportBuckets(start, shiftPlanDate("day", start, 6), 1).list[0].title).toBe(
+  const start = planDate("week", "2026-12-31");
+  expect(reportBuckets(start, planDate("day", start, 6), 1).list[0].title).toBe(
     "2026-12-28 至 2027-01-03",
   );
   expect(displayPlanLabel("week", "2026-12-31")).toBe("2026年12月28日 至 2027年1月3日");
-  expect(shiftPlanDate("month", "2026-01-31", 1)).toBe("2026-02-01");
-  expect(shiftPlanDate("year", "2026-10-28", 1)).toBe("2027-01-01");
+  expect(planDate("month", "2026-01-31", 1)).toBe("2026-02-01");
+  expect(planDate("year", "2026-10-28", 1)).toBe("2027-01-01");
 });
 it("日程和相对时间沿用本地日期，包括闰日和无效值", () => {
   expect(displayPlanLabel("day", "2024-02-29")).toBe("2024年2月29日");
@@ -103,10 +101,10 @@ it("the week view includes different scheduled and due days, but not adjacent we
   expect(taskInView(scheduled, "day", "2027-01-03", "")).toBe(true);
   expect(taskInView(scheduled, "day", "2026-12-29", "")).toBe(false);
   expect(taskInView(scheduled, "week", "2027-01-04", "")).toBe(false);
-  expect(shiftPlanDate("day", "2024-02-28", 1)).toBe("2024-02-29");
-  expect(shiftPlanDate("day", "2023-02-28", 1)).toBe("2023-03-01");
-  expect(shiftPlanDate("day", "2026-03-08", 1)).toBe("2026-03-09");
-  expect(shiftPlanDate("day", "2026-02-30", 1)).toBe("");
+  expect(planDate("day", "2024-02-28", 1)).toBe("2024-02-29");
+  expect(planDate("day", "2023-02-28", 1)).toBe("2023-03-01");
+  expect(planDate("day", "2026-03-08", 1)).toBe("2026-03-09");
+  expect(planDate("day", "2026-02-30", 1)).toBe("");
 });
 
 it("week placement is unique and planned date wins over deadline", () => {

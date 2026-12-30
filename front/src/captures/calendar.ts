@@ -1,11 +1,11 @@
-import { shiftPlanDate } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
 
 // The timeline endpoint uses an exclusive upper bound and caps recent pages
 // at one year. Older days are available only through the all-records view.
 export function dayQuery(day: string, today: string) {
-  return day < shiftPlanDate("day", today, -364)
+  return day < planDate("day", today, -364)
     ? { manage: "true" }
-    : { days: "1", before: shiftPlanDate("day", day, 1), limit: "365" };
+    : { days: "1", before: planDate("day", day, 1), limit: "365" };
 }
 
 export function calendarLabel(day: string, today: string) {

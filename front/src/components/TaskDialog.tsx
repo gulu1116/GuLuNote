@@ -23,7 +23,8 @@ import { api, capabilities } from "../data/session";
 import { useState, useEffect } from "react";
 import { useLibrary } from "../data/context";
 import { type Task, today } from "../data/types";
-import { normalizePlanDate, displayPlanLabel } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
+import { displayPlanLabel } from "../lib/domain";
 import { ask, askText } from "../lib/confirm";
 import { Modal, ErrorMessage, discardChanges } from "./Primitives";
 type Props = {
@@ -115,11 +116,11 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
     }
   }
   const additions = noteAdditions(data!.notes, add);
-  const planDate = normalizePlanDate(draft.period, draft.date);
+  const plannedDate = planDate(draft.period, draft.date);
   const fields = taskDiff(base, {
     ...draft,
     title: draft.title === base.title ? base.title : draft.title.trim(),
-    date: planDate,
+    date: plannedDate,
   });
   const dirty = !!(add.length || remove.length || Object.keys(fields).length);
   const timing = previewTiming(draft, zone);
@@ -127,7 +128,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
     timing.invalid ||
     !draft.title.trim() ||
     !!additions.missing.length ||
-    (draft.period !== "none" && !planDate);
+    (draft.period !== "none" && !plannedDate);
   function reset(row: Task) {
     row = normalizeTask(row, zone);
     setBase(row);
@@ -433,7 +434,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
                 setDraft({
                   ...draft,
                   period: e.target.value as Task["period"],
-                  date: normalizePlanDate(
+                  date: planDate(
                     e.target.value,
                     draft.date || today(data!.preferences?.timezone),
                   ),
@@ -466,7 +467,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
               onChange={(e) =>
                 setDraft({
                   ...draft,
-                  date: normalizePlanDate(draft.period, e.target.value),
+                  date: planDate(draft.period, e.target.value),
                 })
               }
             />

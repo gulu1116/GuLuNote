@@ -5,7 +5,7 @@ import { useLibrary } from "../data/context";
 import { capabilities } from "../data/session";
 import { useDiary } from "../captures/Diary";
 import { workspace } from "../data/workspace";
-import { shiftPlanDate, weekDates } from "../lib/domain";
+import { planDate, weekDates } from "../lib/plan-date";
 import { PeriodButton } from "../captures/Periods";
 import { Icon } from "./Primitives";
 
@@ -34,7 +34,7 @@ export function WeekStrip() {
       <button
         className="week-prev"
         aria-label="上一周"
-        onClick={() => pick(shiftPlanDate("day", day, -7))}
+        onClick={() => pick(planDate("day", day, -7))}
       >
         <Icon name="chevron-left" />
       </button>
@@ -58,7 +58,7 @@ export function WeekStrip() {
       <button
         className="week-next"
         aria-label="下一周"
-        onClick={() => pick(shiftPlanDate("day", day, 7))}
+        onClick={() => pick(planDate("day", day, 7))}
       >
         <Icon name="chevron-right" />
       </button>

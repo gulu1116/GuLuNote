@@ -1,3 +1,4 @@
+import { planDate } from "./plan-date";
 import { findById, groupBy, indexById } from "./group-by";
 import { localFacts, occupies } from "./task-time";
 import {
@@ -254,59 +255,28 @@ export function taskInView(
   if (view === "long") return localFacts(t, current).unplanned;
   const rank: Record<string, number> = { day: 0, week: 1, month: 2, year: 3 };
   if (!(view in rank)) return false;
-  const start = normalizePlanDate(view, base);
-  const end = shiftPlanDate(view, base, 1);
+  const start = planDate(view, base);
+  const end = planDate(view, base, 1);
   if (occupies(t, start, end)) return true;
   if (!t.date || !(t.period in rank) || rank[t.period] > rank[view])
     return false;
-  return t.date < end && start < shiftPlanDate(t.period, t.date, 1);
-}
-export function normalizePlanDate(kind: string, value: string) {
-  if (
-    !["day", "week", "month", "year"].includes(kind) ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value)
-  )
-    return "";
-  // Calendar dates are not instants. UTC arithmetic avoids DST/browser-zone shifts.
-  const date = new Date(value + "T12:00:00Z");
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value)
-    return "";
-  if (kind === "week")
-    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-  if (kind === "month" || kind === "year") date.setUTCDate(1);
-  if (kind === "year") date.setUTCMonth(0);
-  return date.toISOString().slice(0, 10);
+  return t.date < end && start < planDate(t.period, t.date, 1);
 }
 export function taskOverdue(t: Task, base = today()) {
   return localFacts(t, base).group === "overdue";
 }
-export function shiftPlanDate(kind: string, value: string, delta: number) {
-  const normalized = normalizePlanDate(kind, value);
-  if (!normalized) return "";
-  const d = new Date(normalized + "T12:00:00Z");
-  if (kind === "month") d.setUTCMonth(d.getUTCMonth() + delta);
-  else if (kind === "year") d.setUTCFullYear(d.getUTCFullYear() + delta);
-  else d.setUTCDate(d.getUTCDate() + (kind === "week" ? 7 : 1) * delta);
-  const result = d.toISOString().slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(result) ? result : "";
-}
 /** 面向用户的日期文案，避免把数据库的 ISO 日期直接显示在中文界面。 */
 export function displayPlanLabel(kind: string, value: string) {
   if (!value || kind === "none") return "未安排";
-  const start = normalizePlanDate(kind, value);
+  const start = planDate(kind, value);
   const date = new Date(`${start}T12:00:00`);
   if (Number.isNaN(date.getTime())) return "日期无效";
   if (kind === "month") return `${date.getFullYear()}年${date.getMonth() + 1}月`;
   if (kind === "year") return `${start.slice(0, 4)}年`;
   const first = fullDate.format(localDay(date));
   if (kind === "day") return first;
-  const end = new Date(`${shiftPlanDate("day", start, 6)}T12:00:00`);
+  const end = new Date(`${planDate("day", start, 6)}T12:00:00`);
   return `${first} 至 ${fullDate.format(localDay(end))}`;
-}
-
-export function weekDates(date: string) {
-  const start = normalizePlanDate("week", date);
-  return Array.from({ length: 7 }, (_, i) => shiftPlanDate("day", start, i));
 }
 
 // A task has one position per week. Its deadline remains independent metadata.

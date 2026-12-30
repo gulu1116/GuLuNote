@@ -6,7 +6,7 @@ import { useLibrary } from "../data/context";
 import { useLibraryDay } from "../hooks/library-day";
 import { groupBy } from "../lib/group-by";
 import { reportBuckets } from "../lib/report-periods";
-import { normalizePlanDate, shiftPlanDate } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
 import { Icon, type Tone } from "../components/Primitives";
 import {
   BarChart,
@@ -318,7 +318,7 @@ function Trend({
       if (buckets.unit === "day") return day;
       let key = periods.get(day);
       if (key === undefined) {
-        key = normalizePlanDate(buckets.unit, day);
+        key = planDate(buckets.unit, day);
         periods.set(day, key);
       }
       return key;
@@ -336,7 +336,7 @@ function Trend({
     });
     return { ...buckets, series };
   }, [report, kind, lines]);
-  const todayKey = normalizePlanDate(unit, now);
+  const todayKey = planDate(unit, now);
   const bins: Bin[] = list.map((b) => ({
     key: b.key,
     label: b.label,
@@ -622,37 +622,38 @@ function Details({
 }
 
 export function reportRanges(now: string) {
-  const last = shiftPlanDate("day", normalizePlanDate("month", now), -1);
+  const month = planDate("month", now);
+  const last = planDate("day", month, -1);
   return [
     { key: "1", label: "今天", start: now, end: now },
     ...[7, 30, 90, 180, 365].map((days) => ({
       key: String(days),
       label: `近 ${days} 天`,
-      start: shiftPlanDate("day", now, 1 - days),
+      start: planDate("day", now, 1 - days),
       end: now,
     })),
     {
       key: "week",
       label: "本周",
-      start: normalizePlanDate("week", now),
+      start: planDate("week", now),
       end: now,
     },
     {
       key: "month",
       label: "本月",
-      start: normalizePlanDate("month", now),
+      start: month,
       end: now,
     },
     {
       key: "last",
       label: "上月",
-      start: normalizePlanDate("month", last),
+      start: planDate("month", last),
       end: last,
     },
     {
       key: "year",
       label: "今年",
-      start: normalizePlanDate("year", now),
+      start: planDate("year", now),
       end: now,
     },
   ];
@@ -679,7 +680,7 @@ export default function Reports() {
     params.get("start") ||
     (!params.has("end") && requested
       ? requested.start
-      : shiftPlanDate("day", end, -6));
+      : planDate("day", end, -6));
   const matching = ranges.filter((r) => r.start === start && r.end === end);
   const preset =
     matching.find((r) => r.key === params.get("range")) || matching[0];

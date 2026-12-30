@@ -1,4 +1,4 @@
-import { normalizePlanDate, shiftPlanDate } from "./domain";
+import { planDate } from "./plan-date";
 
 export const spanDays = (start: string, end: string) =>
   (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
@@ -15,11 +15,11 @@ export function reportBuckets(start: string, end: string, dailyLimit = 21) {
           ? "week"
           : "day";
   const list = [];
-  let key = normalizePlanDate(unit, start);
+  let key = planDate(unit, start);
   while (key && key <= end) {
-    const next = shiftPlanDate(unit, key, 1);
+    const next = planDate(unit, key, 1);
     const first = key < start ? start : key;
-    const last = unit === "day" ? key : shiftPlanDate("day", next, -1);
+    const last = unit === "day" ? key : planDate("day", next, -1);
     const month = Number(key.slice(5, 7));
     list.push({
       key,

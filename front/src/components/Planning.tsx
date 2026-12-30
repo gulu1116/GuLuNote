@@ -20,11 +20,8 @@ import {
   normalizeTask,
   offsets,
 } from "../lib/task-time";
-import {
-  displayPlanLabel,
-  normalizePlanDate,
-  shiftPlanDate,
-} from "../lib/domain";
+import { displayPlanLabel } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
 import { moveFields } from "../lib/plan-move";
 import { Icon } from "./Primitives";
 import { TaskTime, useTaskAction } from "./Actions";
@@ -135,15 +132,15 @@ export function Planning({
   const year = view === "year";
   const unit = year ? "year" : week ? "week" : "month";
   const anchor = view === "future" && date < now ? now : date;
-  const periodStart = normalizePlanDate(unit, anchor);
+  const periodStart = planDate(unit, anchor);
   const period = view + ":" + periodStart;
   // 换周、月、年时不要让新日期标题下的旧日历接收点击。跨期拖放保留源格。
   const currentPeriod = snapshot?.period === period || !!held;
-  const selected = year ? normalizePlanDate("month", anchor) : anchor;
+  const selected = year ? planDate("month", anchor) : anchor;
   const zone = data!.preferences.timezone || "Asia/Shanghai";
   const disabled = busy || accessDenied || loading;
-  const previous = shiftPlanDate(unit, anchor, -1),
-    next = shiftPlanDate(unit, anchor, 1);
+  const previous = planDate(unit, anchor, -1),
+    next = planDate(unit, anchor, 1);
   const firstMonth =
     view === "future" && anchor.slice(0, 7) === now.slice(0, 7);
   const refresh = () => reload((n) => n + 1);
@@ -549,14 +546,14 @@ export function Planning({
       ? selected
       : drag.current?.from || selected;
     const cell = s.days[detailDay];
-    const start = normalizePlanDate(unit, s.start);
+    const start = planDate(unit, s.start);
     const first = (new Date(start + "T12:00:00Z").getUTCDay() + 6) % 7;
     const dates = Object.keys(s.days)
       .filter((day) => day !== "goals")
       .sort();
     if (!year && !week && s.start > start) {
       for (let d = s.start; d > start; ) {
-        d = shiftPlanDate("day", d, -1);
+        d = planDate("day", d, -1);
         dates.unshift(d);
       }
     }
@@ -685,7 +682,7 @@ export function Planning({
       </div>
     );
   }
-  const weekEnd = shiftPlanDate("day", periodStart, 6);
+  const weekEnd = planDate("day", periodStart, 6);
   const rangeLabel = week
     ? periodStart.replaceAll("-", "/") +
       " – " +
@@ -726,7 +723,7 @@ export function Planning({
               onChange={(e) => go(e.target.value)}
             />
           </label>
-          {selected !== (year ? normalizePlanDate("month", now) : now) && (
+          {selected !== (year ? planDate("month", now) : now) && (
             <button className="text-button" onClick={() => go(now)}>
               {year ? "回到本月" : "回到今天"}
             </button>

@@ -17,13 +17,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type Task, today, uid } from "../data/types";
-import {
-  taskInView,
-  normalizePlanDate,
-  taskOverdue,
-  displayPlanLabel,
-  shiftPlanDate,
-} from "../lib/domain";
+import { taskInView, taskOverdue, displayPlanLabel } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
 import { Icon, ErrorMessage, Empty } from "../components/Primitives";
 import { TaskDialog } from "../components/TaskDialog";
 import { useTaskWindow } from "../components/TaskWindow";
@@ -95,11 +90,7 @@ export function Planner() {
   }, []);
   const now = today(data!.preferences.timezone, clock);
   const requestedDate = params.get("date") || now;
-  const date =
-    /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) &&
-    normalizePlanDate("day", requestedDate) === requestedDate
-      ? requestedDate
-      : now;
+  const date = planDate("day", requestedDate) || now;
   const quick = !custom || view === "today";
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState(""),
@@ -168,7 +159,7 @@ export function Planner() {
   const timeView = ["day", "week", "month", "year"].includes(view);
   const period = (timeView ? view : "none") as Task["period"];
   const dateLabel = timeView ? displayPlanLabel(view, date) : views[view];
-  const tomorrow = shiftPlanDate("day", now, 1);
+  const tomorrow = planDate("day", now, 1);
   const defaultDay = view === "today" ? now : view === "day" ? date : "";
   const quickLabel =
     defaultDay === now
@@ -318,7 +309,7 @@ export function Planner() {
       title: title.trim(),
       description: "",
       period: plannedPeriod,
-      date: normalizePlanDate(plannedPeriod, plannedDate),
+      date: planDate(plannedPeriod, plannedDate),
       due: "",
       noteId: "",
       done: false,
@@ -564,7 +555,7 @@ export function Planner() {
                 onClick={() =>
                   setParams({
                     view,
-                    date: shiftPlanDate(view, date, -1),
+                    date: planDate(view, date, -1),
                     layout: calendar ? "week" : "list",
                   })
                 }
@@ -581,7 +572,7 @@ export function Planner() {
                 onClick={() =>
                   setParams({
                     view,
-                    date: shiftPlanDate(view, date, 1),
+                    date: planDate(view, date, 1),
                     layout: calendar ? "week" : "list",
                   })
                 }
@@ -739,7 +730,7 @@ export function Planner() {
                 create({
                   ...newTask(),
                   period,
-                  date: normalizePlanDate(period, date),
+                  date: planDate(period, date),
                 })
               }
             />

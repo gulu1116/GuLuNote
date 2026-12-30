@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getLibraryId, libraryScope } from "../data/session";
 import { balance, loadLife, saveLife, type Life } from "../lib/life";
-import { normalizePlanDate } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
 import { reportBuckets, spanDays } from "../lib/report-periods";
 import { Icon, Modal, type Tone } from "../components/Primitives";
 import {
@@ -108,12 +108,12 @@ function series(
   const { list, unit, unitName } = reportBuckets(start, end, 45);
   const sums = new Map<string, number[]>();
   for (const [day, ...values] of rows) {
-    const key = normalizePlanDate(unit, day);
+    const key = planDate(unit, day);
     const sum = sums.get(key) ?? values.map(() => 0);
     values.forEach((v, i) => (sum[i] += v));
     sums.set(key, sum);
   }
-  const current = normalizePlanDate(unit, today);
+  const current = planDate(unit, today);
   const bins: Bin[] = list.map((bucket) => ({
     ...bucket,
     values: sums.get(bucket.key) ?? Array.from({ length: width }, () => 0),

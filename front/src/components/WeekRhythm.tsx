@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../data/session";
 import { useLibrary } from "../data/context";
 import { useLibraryDay } from "../hooks/library-day";
-import { weekDates } from "../lib/domain";
+import { weekDates } from "../lib/plan-date";
 import { BarChart, Legend, type Bin } from "./Charts";
 import { CardIcon, Icon } from "./Primitives";
 

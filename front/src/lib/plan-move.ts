@@ -1,5 +1,5 @@
 import type { Task } from "../data/types";
-import { shiftPlanDate } from "./domain";
+import { planDate } from "./plan-date";
 import { dayOf, endOf, offsets, timingError } from "./task-time";
 
 export function moveFields(
@@ -17,7 +17,7 @@ export function moveFields(
   }
   function shift(value: string) {
     if (!value) return "";
-    const day = shiftPlanDate("day", dayOf(value), delta);
+    const day = planDate("day", dayOf(value), delta);
     if (!day) throw Error("日期超出可用范围。");
     if (value.length === 10) return day;
     const choices = offsets(day + value.slice(10, 16), zone);

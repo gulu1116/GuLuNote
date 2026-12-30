@@ -3,7 +3,8 @@ import { isEnter } from "../lib/keyboard";
 import { groupBy } from "../lib/group-by";
 import { isNetworkError } from "../lib/network-errors";
 import { Periods } from "./Periods";
-import { normalizePlanDate, plainText, shiftPlanDate } from "../lib/domain";
+import { planDate } from "../lib/plan-date";
+import { plainText } from "../lib/domain";
 import { calendarLabel, dayQuery } from "./calendar";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -553,7 +554,7 @@ export function CapturePage() {
   const { capture_enabled: capture, period_enabled: period } = flags();
   const zone = data?.preferences.timezone;
   const current = useLibraryDay(zone, false);
-  const day = normalizePlanDate("day", params.get("day") || "") || current;
+  const day = planDate("day", params.get("day") || "") || current;
   const picked = day === current ? "" : day;
   const {
     page,
@@ -626,8 +627,9 @@ export function CapturePage() {
         <Composer sourceId={params.get("source") || undefined} modal />
       </section>
     );
-  const previous = shiftPlanDate("day", day, -1),
-    next = shiftPlanDate("day", day, 1);
+  const yesterday = planDate("day", current, -1);
+  const previous = day === current ? yesterday : planDate("day", day, -1),
+    next = planDate("day", day, 1);
   return (
     <div className="capture-page" ref={pageRef}>
       <header className="capture-calendar">
@@ -868,7 +870,7 @@ export function CapturePage() {
               <summary>
                 {key === current
                   ? "今天"
-                  : key === shiftPlanDate("day", current, -1)
+                  : key === yesterday
                     ? "昨天"
                     : calendarLabel(key, current)}
                 <small>{items.length} 条</small>

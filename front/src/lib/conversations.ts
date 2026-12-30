@@ -1,5 +1,5 @@
 import { today } from "../data/types";
-import { shiftPlanDate } from "./domain";
+import { planDate } from "./plan-date";
 
 export const conversationPurposes: Record<string, string> = {
   general: "自由提问",
@@ -15,8 +15,8 @@ export function conversationGroup(
   const date = today(timezone, new Date(value));
   const current = today(timezone, now);
   if (date >= current) return "今天";
-  if (date === shiftPlanDate("day", current, -1)) return "昨天";
-  if (date >= shiftPlanDate("day", current, -6)) return "近七天";
+  if (date === planDate("day", current, -1)) return "昨天";
+  if (date >= planDate("day", current, -6)) return "近七天";
   if (date.slice(0, 7) === current.slice(0, 7)) return "本月更早";
   return date.slice(0, 7).replace("-", "年") + "月";
 }

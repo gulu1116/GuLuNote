@@ -1,7 +1,8 @@
 import { groupBy } from "../lib/group-by";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Task } from "../data/types";
-import { taskWeekDay, weekDates } from "../lib/domain";
+import { taskWeekDay } from "../lib/domain";
+import { weekDates } from "../lib/plan-date";
 import { Icon } from "./Primitives";
 
 export const taskDragType = "application/x-gulunote-task";
