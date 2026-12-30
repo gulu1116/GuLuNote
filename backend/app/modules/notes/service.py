@@ -120,7 +120,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
     if save_kind == "manual":
         latest = tx.conn.scalar(
             select(versions.c.content_hash)
-            .where(versions.c.note_id == id, versions.c.kind == "manual")
+            .where(versions.c.library_id == tx.lid, versions.c.note_id == id, versions.c.kind == "manual")
             .order_by(versions.c.created_at.desc(), versions.c.id.desc())
             .limit(1)
         )
