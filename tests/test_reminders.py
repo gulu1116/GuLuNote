@@ -142,6 +142,7 @@ def test_project_reminder_with_padded_key_cannot_clear_unseen_deliveries(client,
     sql_calls.clear()
     send(client, path, "PUT", **origin(row), reminders=[dict(anchor="start", clock="09:00")])
     assert sum("FROM reminders" in q for q in sql_calls if q.startswith("SELECT")) == 1
+    assert sum("FROM library_heads" in q for q in sql_calls) == 1
     assert not any("projects.description" in q or "projects.origin" in q for q in sql_calls)
     saved = client.get(path).json()["data"]
     padded = client.get(path + "%20").json()["data"]

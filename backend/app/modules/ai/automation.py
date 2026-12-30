@@ -191,10 +191,8 @@ def pending_matches(tx, rule, limit):
     return selected
 
 
-def preview(db, tx, rule, state):
+def preview(tx, rule, state):
     """Bind manual runs to the displayed revisions, skipping in-flight or finished work."""
-    from app.infrastructure.edit import proof
-
     approval = next(approvals(tx, [rule], state), None)
     require(
         approval,
@@ -204,19 +202,7 @@ def preview(db, tx, rule, state):
     available = remaining(tx, rule)
     selected = pending_matches(tx, rule, min(20, available)) if available else []
     items = [dict(id=n["id"], revision=str(n["revision"]), title=n["title"]) for n in selected]
-    signed = proof(
-        db,
-        tx.conn,
-        tx.library,
-        "run-rule",
-        rule,
-        [
-            approval.token,
-            items,
-            tx.head["tree_revision"],
-            available,
-        ],
-    )
+    signed = tx.sign("run-rule", rule, [approval.token, items, tx.head["tree_revision"], available])
     return dict(
         items=items,
         remaining=available,

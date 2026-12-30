@@ -24,7 +24,7 @@ def read(c):
 
 
 def test_project_and_template_proofs_use_the_same_snapshot_but_stay_scoped(client, db, sql_calls):
-    from app.infrastructure.edit import proof
+    from app.infrastructure.edit import proof_factory
     from app.infrastructure.schema import heads
 
     sql_calls.clear()
@@ -37,8 +37,9 @@ def test_project_and_template_proofs_use_the_same_snapshot_but_stay_scoped(clien
         lib = db.identity(conn)
         seq = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lib["id"]))
         current = dict(id=lib["id"], revision=seq)
-        assert templates == proof(db, conn, lib, "templates", current, {})
-        assert projects == proof(db, conn, lib, "projects", current, {"enabled": board["enabled"]})
+        sign = proof_factory(db, conn, lib)
+        assert templates == sign("templates", current, {})
+        assert projects == sign("projects", current, {"enabled": board["enabled"]})
     send(client, "create", title="请勿写入", proof=templates, error="EDIT_TOKEN_INVALID")
     cmd = dict(action="apply", kind="project", title="日程")
     wrong = save(client, projects, **cmd)

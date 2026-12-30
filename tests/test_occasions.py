@@ -29,7 +29,7 @@ def test_occasion_page_and_reminders_use_current_task_state_and_individual_proof
 ):
     from sqlalchemy import select, update
 
-    from app.infrastructure.edit import proof
+    from app.infrastructure.edit import proof_factory
     from app.modules.occasions.schema import occasions
     from app.modules.reminders import routes
     from app.modules.tasks.schema import tasks
@@ -56,8 +56,9 @@ def test_occasion_page_and_reminders_use_current_task_state_and_individual_proof
             conn.execute(update(tasks).where(tasks.c.id == tasks_by_title[title]).values(
                 description="独立正文" * 200, **fields))
         raw = conn.execute(select(occasions)).mappings().all()
+        sign = proof_factory(db, conn, lib)
         proofs = {
-            r["id"]: proof(db, conn, lib, "occasion", r, [
+            r["id"]: sign("occasion", r, [
                 r["title"], day, r["mode"], r["state"], r["pinned"], r["recurrence"], r["bindings"],
             ]) for r in raw
         }

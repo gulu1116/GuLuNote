@@ -42,7 +42,7 @@ def register(app):
             if preview:
                 require(app.state.management, "LOCAL_ONLY", "请在服务电脑管理自动整理规则", 403)
                 features.require_access(state, automatic=True)
-                result, _ = automation.preview(db, tx, rule_access.get_rule(tx, preview), state)
+                result, _ = automation.preview(tx, rule_access.get_rule(tx, preview), state)
                 return response(request, result)
             rows = [
                 dict(r)
@@ -174,7 +174,7 @@ def register(app):
             state = features.authorize(tx, automatic=True)
             rule = rule_access.get_rule(tx, id)
             require(rule["enabled"], "RULE_PAUSED", "请先启用规则", 422)
-            view, selected = automation.preview(db, tx, rule, state)
+            view, selected = automation.preview(tx, rule, state)
             require(
                 (not selected and not cmd.edit_token) or cmd.edit_token == view["edit_token"],
                 "PREVIEW_CHANGED",

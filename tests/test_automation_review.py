@@ -27,17 +27,21 @@ def test_rule_preview_skips_pending_pages_and_checks_body_only_matches(client, d
     assert [item["id"] for item in preview(client, other["id"])["items"]] == ids[2::-1]
 
 
-def test_rule_preview_is_local_and_bound_to_the_match_set(client, db):
+def test_rule_preview_is_local_and_bound_to_the_match_set(client, db, sql_calls):
     a = post(client, "/notes", title="MySQL 1").json()["data"]
     post(client, "/notes", title="other")
     b = post(client, "/notes", title="MySQL 2").json()["data"]
     rule, _, roots = rule_setup(client, db, "organize")
     id = rule["id"]
     endpoint = RULES + "/" + id + "/run"
+    sql_calls.clear()
     first = preview(client, id)
+    assert sum("FROM library_heads" in q for q in sql_calls) == 1
     assert {r["id"] for r in first["items"]} == {a["id"], b["id"]}
     assert post(client, endpoint).status_code == 409
+    sql_calls.clear()
     result = post(client, endpoint, edit_token=first["edit_token"])
+    assert sum("FROM library_heads" in q for q in sql_calls) == 1
     assert result.json()["data"]["queued"] == 2
     assert post(client, endpoint, edit_token=first["edit_token"]).status_code == 409
     drain(db)

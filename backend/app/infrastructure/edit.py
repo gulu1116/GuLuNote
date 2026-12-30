@@ -8,10 +8,6 @@ from . import lan_scope
 from .schema import heads
 
 
-def proof(db, conn, library, kind, row, state):
-    return proof_factory(db, conn, library)(kind, row, state)
-
-
 def library_proof(db, conn, library, kind, state, head=None):
     """目录页从同一行取得授权与修订。写入入口传入刚锁定的库头。"""
     if head is None:

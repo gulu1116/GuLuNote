@@ -6,7 +6,7 @@ from sqlalchemy import select, update, delete
 
 from app.core.types import Command, Expected, now, iso
 from app.core.errors import require
-from app.infrastructure.edit import proof, check
+from app.infrastructure.edit import check, proof_factory
 from app.http import response, write_command
 from app.modules.projects.schema import projects
 from app.modules.projects.relations import modify
@@ -25,42 +25,43 @@ class SetProject(Expected):
     reminders: list[service.Rule] = Field(max_length=12)
 
 
-def project_data(db, conn, library, key):
-    require(
-        service.allowed(conn, library, "project"),
-        "FEATURE_DISABLED",
-        "Enable project reminders",
-        403,
-    )
-    query = select(projects.c.title, projects.c.revision, *service.schedule_fields(projects))
-    row = conn.execute(query.where(
-        projects.c.library_id == library["id"], projects.c.id == key
-    )).mappings().first()
-    require(service.active(row), "NOT_FOUND", "Active project not found", 404)
-    grouped = service.rows(conn, library, "project", [key])
-    rules = service.fields(grouped[key])
-    data = dict(
-        **rules,
-        title=row["title"],
-        start_at=str(row["start_date"] or ""),
-        end_at=str(row["end_date"] or ""),
-        **proof(db, conn, library, "project-reminders", row, rules),
-    )
-    return data, row, grouped[row["id"]]
-
-
 def register(app):
     db = app.state.db
+
+    def project_data(conn, library, key, *, sign=None):
+        require(
+            service.allowed(conn, library, "project"),
+            "FEATURE_DISABLED",
+            "Enable project reminders",
+            403,
+        )
+        query = select(projects.c.title, projects.c.revision, *service.schedule_fields(projects))
+        row = conn.execute(query.where(
+            projects.c.library_id == library["id"], projects.c.id == key
+        )).mappings().first()
+        require(service.active(row), "NOT_FOUND", "Active project not found", 404)
+        grouped = service.rows(conn, library, "project", [key])
+        rules = service.fields(grouped[key])
+        if sign is None:
+            sign = proof_factory(db, conn, library)
+        data = dict(
+            **rules,
+            title=row["title"],
+            start_at=str(row["start_date"] or ""),
+            end_at=str(row["end_date"] or ""),
+            **sign("project-reminders", row, rules),
+        )
+        return data, row, grouped[row["id"]]
 
     @app.get("/api/v1/reminders/projects/{key}")
     def read_project(key: str, request: Request):
         with db.snapshot() as c:
-            return response(request, project_data(db, c, db.identity(c), key)[0])
+            return response(request, project_data(c, db.identity(c), key)[0])
 
     @app.put("/api/v1/reminders/projects/{key}")
     def save_project(key: str, cmd: SetProject, request: Request):
         def execute(tx):
-            data, row, instances = project_data(db, tx.conn, tx.library, key)
+            data, row, instances = project_data(tx.conn, tx.library, key, sign=tx.sign)
             check(cmd, data, cmd.expected_revision)
             # CHAR lookups can match a padded key absent from the signed grouping.
             if key != row["id"]:
