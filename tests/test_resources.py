@@ -217,6 +217,55 @@ def test_fixed_delivery_checks_originals_in_link_order_and_keeps_them_on_replay(
             refs.c.ref_kind == "delivery", refs.c.ref_owner_id == saved["id"]))) == ids
 
 
+def test_star_transitions_keep_unfiled_views_and_favorite_notes_distinct(client, sql_calls):
+    from api_client import command, data, get
+
+    group = submit(client, "groups", title="常用")["id"]
+    view = submit(client, "views", title="待办", filters=dict(kind="task", layout="list"))["id"]
+    sections = get(client, "/api/v1/sections")["items"]
+    root = next(s["root_folder_id"] for s in sections if s["code"] == "work")
+    note = data(post(client, "/notes", title="保留", folder_id=root))["id"]
+    path = "/api/v1/notes/" + note
+    data(client.put(path + "/favorite", json=command(get(client, path), value=True)))
+
+    def stars():
+        return {s["target_id"]: s["group_id"] for s in listing(client)["stars"]}
+
+    def change(target, writes=1, **fields):
+        sql_calls.clear()
+        args = dict(target_id=target, kind="note" if target == note else "view")
+        response = post(client, "/resources/stars", **args, **fields)
+        dml = ("INSERT INTO favorite_members", "UPDATE favorite_members", "DELETE FROM favorite_members")
+        assert sum(sql.startswith(dml) for sql in sql_calls) == writes
+        return response
+
+    op = uid()
+    assert data(change(view, operation_id=op)) == {"id": view}
+    assert stars() == {view: None}
+    data(change(view, writes=0))
+    data(change(view, group_id=group))
+    data(change(note, group_id=group))
+    assert stars() == {view: group, note: group}
+
+    data(change(view, writes=0, operation_id=op))  # A replay cannot undo the subsequent move.
+    assert change(view, writes=0, remove=True).status_code == 409
+    assert change(note, writes=0, previous_group=group, remove=True).status_code == 422
+    assert change(note, writes=0, previous_group=group, group_id=uid()).status_code == 404
+    assert stars() == {view: group, note: group}
+    for target in (note, view):
+        data(change(target, previous_group=group))
+    assert stars() == {view: None}
+    for count in (1, 0):
+        data(change(view, writes=count, remove=True))
+        assert not stars()
+
+    for target in (note, view):
+        data(change(target, group_id=group))
+    submit(client, "groups/" + group + "/delete", expected_revision="1")
+    assert stars() == {view: None}
+    assert get(client, path)["is_favorite"]
+
+
 def test_group_removal_preserves_object_and_star(client):
     view = submit(
         client, "views", title="未完成", filters=dict(kind="task", layout="board", status="open")

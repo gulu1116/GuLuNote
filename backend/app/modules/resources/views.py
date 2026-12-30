@@ -76,26 +76,13 @@ def create_group(tx, cmd):
 def remove(tx, table, ident, cmd):
     row = current(tx, table, ident, cmd)
     if table is groups:
-        tx.conn.execute(
-            delete(members).where(
-                members.c.library_id == tx.lid,
-                members.c.group_id == ident,
-                members.c.kind == "note",
-            )
-        )
-        tx.conn.execute(
-            members.update()
-            .where(members.c.library_id == tx.lid, members.c.group_id == ident)
-            .values(group_id=None)
-        )
+        group = dict(library_id=tx.lid, group_id=ident)
+        tx.conn.execute(delete(members).filter_by(**group, kind="note"))
+        tx.conn.execute(members.update().filter_by(**group).values(group_id=None))
         kind = "favorite_group"
     else:
         tx.conn.execute(
-            delete(members).where(
-                members.c.library_id == tx.lid,
-                members.c.kind == "view",
-                members.c.target_id == ident,
-            )
+            delete(members).filter_by(library_id=tx.lid, kind="view", target_id=ident)
         )
         kind = "view"
     tx.conn.execute(delete(table).where(table.c.id == ident))
@@ -115,14 +102,15 @@ def star(tx, cmd):
     if cmd.group_id:
         exists(tx, groups, cmd.group_id)
     key = dict(library_id=tx.lid, kind=cmd.kind, target_id=cmd.target_id)
-    where = (
-        (members.c.library_id == tx.lid)
-        & (members.c.kind == cmd.kind)
-        & (members.c.target_id == cmd.target_id)
-    )
-    previous = tx.conn.scalar(select(members.c.group_id).where(where))
+    row = tx.conn.execute(select(members.c.group_id).filter_by(**key)).first()
+    previous = row.group_id if row else None
     require(previous == cmd.previous_group, "REVISION_CONFLICT", "Refresh favorites")
-    tx.conn.execute(delete(members).where(where))
-    if not cmd.remove and (cmd.group_id or cmd.kind != "note"):
+    # A note owns its favorite flag. Other ungrouped favorites need a row with a NULL group.
+    if cmd.remove or (cmd.kind == "note" and not cmd.group_id):
+        if row:
+            tx.conn.execute(delete(members).filter_by(**key))
+    elif not row:
         tx.conn.execute(members.insert().values(**key, group_id=cmd.group_id))
+    elif previous != cmd.group_id:
+        tx.conn.execute(members.update().filter_by(**key).values(group_id=cmd.group_id))
     return {"id": cmd.target_id}
