@@ -114,6 +114,28 @@ def test_offset_and_seek_cursors_match_v088_wire_format(db):
         )
 
 
+def test_preview_lengths_count_code_points_but_sessions_search_full_titles(client, db):
+    rows, questions = seed_jobs(db, ["ai_question", "ai_analysis", "ai_analysis"])
+    text = "𠀀" * 99 + "🙂" + "é" * 27 + "💡" + "后续%_"
+    with db.engine.begin() as conn:
+        conn.execute(update(requests).values(question=text))
+        conn.execute(update(requests).where(requests.c.id == questions[2]["id"]).values(
+            scope_json={"note_ids": []}
+        ))
+    result = client.get("/api/v1/jobs").json()["data"]
+    jobs_by_id = {row["id"]: row for row in result["items"]}
+    question, analysis, empty = (jobs_by_id[r["id"]] for r in rows)
+    assert question["summary"] == "问答：" + text[:100]
+    assert analysis["summary"] == "笔记分析：" + text[:100]
+    assert analysis["result_url"] == f'/notes/{questions[1]["scope_json"]["note_ids"][0]}?analysis=1'
+    assert "result_url" not in empty
+    for q in (" ", "后续%_"):
+        page = client.get("/api/v1/ai/sessions", params={"q": q}).json()["data"]
+        assert [item["title"] for item in page["items"]] == [text[:128]]
+    history = client.get("/api/v1/ai/history", params={"session_id": questions[0]["session_id"]})
+    assert history.json()["data"]["items"][0]["question"] == text
+
+
 def test_job_pages_keep_order_summary_cursor_and_cancellation(client, db):
     from sqlalchemy import delete
     from app.infrastructure.pagination import encode_cursor

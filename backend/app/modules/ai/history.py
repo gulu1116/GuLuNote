@@ -64,13 +64,15 @@ def summarize_jobs(conn, library, rows):
     provider_ids = {r["provider"].get("provider_id") for r in rows if r["provider"]}
     questions = {}
     if ids:
-        for job_id, question, scope in conn.execute(
-            select(requests.c.job_id, requests.c.question, requests.c.scope_json).where(
+        analysis = any(r["type"] == "ai_analysis" for r in rows)
+        note = requests.c.scope_json["note_ids", 0] if analysis else None
+        for job_id, question, note_id in conn.execute(
+            select(requests.c.job_id, func.left(requests.c.question, 100), note).where(
                 requests.c.library_id == library["id"], requests.c.epoch == library["epoch"],
                 requests.c.job_id.in_(ids),
             )
         ):
-            questions.setdefault(job_id, (question, scope))
+            questions.setdefault(job_id, (question, note_id))
     names = dict(conn.execute(
         select(providers.c.id, providers.c.display_name).where(
             providers.c.library_id == library["id"], providers.c.id.in_(provider_ids))
@@ -79,10 +81,10 @@ def summarize_jobs(conn, library, rows):
         provider = row.pop("provider")
         kind = row["type"]
         if kind in prefixes:
-            title, scope = questions.get(row["id"], (None, None))
-            row["summary"] = prefixes[kind] + (title or "已失效的资料")[:100]
-            if kind == "ai_analysis" and scope and scope.get("note_ids"):
-                row["result_url"] = "/notes/" + scope["note_ids"][0] + "?analysis=1"
+            title, note_id = questions.get(row["id"], (None, None))
+            row["summary"] = prefixes[kind] + (title or "已失效的资料")
+            if kind == "ai_analysis" and note_id is not None:
+                row["result_url"] = "/notes/" + note_id + "?analysis=1"
         elif kind == "provider_test":
             prefix = "知识库能力测试：" if provider.get("agent_test") else "连接测试："
             row["summary"] = prefix + (names.get(provider.get("provider_id")) or "已删除的服务")

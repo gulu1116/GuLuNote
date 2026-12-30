@@ -31,16 +31,14 @@ def register(app):
             # Rank IDs before loading the last turn of each conversation. A long conversation
             # must not hide older ones or copy every answer and frozen review into the sort.
             purpose = func.coalesce(jobs.c.payload_json["workflow"].as_string(), "general")
+            order = requests.c.created_at.desc(), requests.c.id.desc()
+            # Share one sort. Counting a full frame keeps the total even on the first row.
+            window = dict(partition_by=requests.c.session_id, order_by=order)
             ranked = (
                 readable_requests(
                     lib, requests.c.id,
-                    func.row_number()
-                    .over(
-                        partition_by=requests.c.session_id,
-                        order_by=(requests.c.created_at.desc(), requests.c.id.desc()),
-                    )
-                    .label("position"),
-                    func.count().over(partition_by=requests.c.session_id).label("turn_count"),
+                    func.row_number().over(**window).label("position"),
+                    func.count().over(**window, rows=(None, None)).label("turn_count"),
                 )
                 .where(
                     requests.c.kind == "question",
@@ -55,25 +53,27 @@ def register(app):
                 select(
                     requests.c.session_id, requests.c.epoch, requests.c.created_at,
                     requests.c.provider_id, requests.c.provider_revision, requests.c.scope_json,
-                    ranked.c.turn_count, title.label("session_title"), job_summary,
+                    ranked.c.turn_count, func.left(title, 128).label("session_title"), job_summary,
                 )
                 .select_from(ranked)
                 .join(requests, requests.c.id == ranked.c.id)
                 .join(jobs, jobs.c.id == requests.c.job_id)
                 .outerjoin(sessions, (sessions.c.id == requests.c.session_id) & readable(sessions, lib))
-                .where(ranked.c.position == 1, title.contains(q.strip(), autoescape=True))
-                .order_by(requests.c.created_at.desc(), requests.c.id.desc())
+                .where(ranked.c.position == 1)
+                .order_by(*order)
                 .offset(offset)
                 .limit(limit + 1)
             )
-            rows = list(conn.execute(query).mappings())
+            if term := q.strip():
+                query = query.where(title.contains(term, autoescape=True))
+            rows = conn.execute(query).mappings().all()
         items = []
         for r in rows[:limit]:
             snapshot = r["payload_json"].get("provider_snapshot", {})
             items.append(
                 {
                     "id": r["session_id"],
-                    "title": r["session_title"][:128],
+                    "title": r["session_title"],
                     "scope": r["scope_json"],
                     "context_summary": r["payload_json"].get("context_summary"),
                     "origin_epoch": r["epoch"],
