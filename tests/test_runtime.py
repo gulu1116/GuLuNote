@@ -169,8 +169,20 @@ def test_api_shutdown_releases_idle_connections_and_allows_reentry(db):
 
 
 def test_failed_app_initialization_releases_its_database(db, monkeypatch):
-    from app.infrastructure.db import Database
     from app.main import create_app
+
+    _check_startup_cleanup(monkeypatch, lambda: create_app(db.config))
+
+
+def test_failed_worker_initialization_releases_its_database(db, monkeypatch):
+    from app.worker import main as worker
+
+    monkeypatch.setattr(worker.Config, "load", lambda: db.config)
+    _check_startup_cleanup(monkeypatch, worker.main)
+
+
+def _check_startup_cleanup(monkeypatch, start):
+    from app.infrastructure.db import Database
 
     pools = []
     verify = Database.verify
@@ -182,7 +194,7 @@ def test_failed_app_initialization_releases_its_database(db, monkeypatch):
 
     monkeypatch.setattr(Database, "verify", reject)
     with pytest.raises(RuntimeError, match="invalid suite"):
-        create_app(db.config)
+        start()
     assert len(pools) == 1
     assert pools[0].checkedout() == pools[0].checkedin() == 0
 
