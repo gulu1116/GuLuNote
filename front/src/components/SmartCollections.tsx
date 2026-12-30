@@ -1,5 +1,5 @@
 import { observeResult } from "../lib/observe";
-import { entryOption } from "./options";
+import { fixedSelect, entryOption } from "./options";
 import { findById } from "../lib/group-by";
 import { useSubmission } from "../hooks/submission";
 import { confirmDanger } from "../lib/confirm";
@@ -336,28 +336,18 @@ export function SmartCollections({ onCardSaved }: { onCardSaved: () => void }) {
             </label>
             <label>
               关联待办
-              <select
-                className="form-input"
-                aria-label="合集待办条件"
-                value={
-                  filters.pending_task === undefined
-                    ? ""
-                    : String(filters.pending_task)
-                }
-                onChange={(e) =>
+              {fixedSelect(
+                { "": "不限定", true: "有未完成待办", false: "没有未完成待办" },
+                filters.pending_task === undefined
+                  ? ""
+                  : String(filters.pending_task),
+                (next) =>
                   change({
                     ...filters,
-                    pending_task:
-                      e.target.value === ""
-                        ? undefined
-                        : e.target.value === "true",
-                  })
-                }
-              >
-                <option value="">不限定</option>
-                <option value="true">有未完成待办</option>
-                <option value="false">没有未完成待办</option>
-              </select>
+                    pending_task: next === "" ? undefined : next === "true",
+                  }),
+                { className: "form-input", "aria-label": "合集待办条件" },
+              )}
             </label>
           </div>
 

@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { useLibrary } from "../data/context";
@@ -36,15 +37,12 @@ export function ArchiveImport({
       <ErrorMessage message={error} />
       <label>
         同名笔记
-        <select
-          className="form-input"
-          value={policy}
-          disabled={busy}
-          onChange={(e) => setPolicy(e.target.value)}
-        >
-          <option value="rename">重命名导入</option>
-          <option value="skip">跳过并保留已有笔记链接</option>
-        </select>
+        {fixedSelect(
+          { rename: "重命名导入", skip: "跳过并保留已有笔记链接" },
+          policy,
+          setPolicy,
+          { className: "form-input", disabled: busy },
+        )}
       </label>
       <input
         type="file"

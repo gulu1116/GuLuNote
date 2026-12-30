@@ -1,3 +1,4 @@
+import { fixedSelect } from "../components/options";
 import { folderRoute } from "../lib/routes";
 import { ask, askText } from "../lib/confirm";
 import "../styles/note-workspace.css";
@@ -620,19 +621,15 @@ export function Library() {
                     {folderPath(d.folders, current.id, section)}
                   </span>
                 )}
-                <select
-                  className="secondary"
-                  aria-label="笔记排序"
-                  value={sort}
-                  onChange={(e) => {
-                    setSort(e.target.value);
+                {fixedSelect(
+                  { time: "最近修改", created: "最近创建", title: "标题 A–Z" },
+                  sort,
+                  (next) => {
+                    setSort(next);
                     setLimit(30);
-                  }}
-                >
-                  <option value="time">最近修改</option>
-                  <option value="created">最近创建</option>
-                  <option value="title">标题 A–Z</option>
-                </select>
+                  },
+                  { className: "secondary", "aria-label": "笔记排序" },
+                )}
               </>
             )}
           </div>

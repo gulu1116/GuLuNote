@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { previewText } from "../lib/domain";
 import { useEffect, useState } from "react";
 import { api, recoveryScope } from "../data/session";
@@ -138,17 +139,12 @@ export function MaterialPicker({
           value={term}
           onChange={(e) => setTerm(e.target.value)}
         />
-        <select
-          className="secondary"
-          aria-label="资料类型"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as typeof kind)}
-        >
-          <option value="all">全部</option>
-          <option value="note">笔记</option>
-          <option value="task">任务</option>
-          <option value="project">项目</option>
-        </select>
+        {fixedSelect(
+          { all: "全部", note: "笔记", task: "任务", project: "项目" },
+          kind,
+          setKind,
+          { className: "secondary", "aria-label": "资料类型" },
+        )}
       </div>
       <p className="inline-note">
         本地检索，最多选 8 份，任务和项目各限 4

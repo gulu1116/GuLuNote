@@ -1,4 +1,4 @@
-import { titleOption } from "../components/options";
+import { fixedSelect, titleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -460,13 +460,11 @@ export default function Templates() {
                 <>
                   <label>
                     套用方式
-                    <select
-                      value={replace ? "replace" : "append"}
-                      onChange={(e) => overwrite(e.target.value === "replace")}
-                    >
-                      <option value="append">追加到末尾</option>
-                      <option value="replace">替换正文</option>
-                    </select>
+                    {fixedSelect(
+                      { append: "追加到末尾", replace: "替换正文" },
+                      replace ? "replace" : "append",
+                      (next) => overwrite(next === "replace"),
+                    )}
                   </label>
                   <details>
                     <summary>当前正文</summary>

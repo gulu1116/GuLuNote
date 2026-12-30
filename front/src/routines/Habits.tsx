@@ -1,3 +1,4 @@
+import { fixedSelect } from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
@@ -209,18 +210,16 @@ export default function Habits() {
             ))}
           </div>
           <label>
-            <select
-              aria-label="写入日记"
-              value={data.period ? data.diary : "off"}
-              disabled={!data.period || busy}
-              onChange={(e) =>
-                submit({ action: "settings", diary: e.target.value })
-              }
-            >
-              <option value="off">不写日记</option>
-              <option value="existing">仅写已有日记</option>
-              <option value="ask">缺日记时询问</option>
-            </select>
+            {fixedSelect(
+              {
+                off: "不写日记",
+                existing: "仅写已有日记",
+                ask: "缺日记时询问",
+              },
+              data.period ? data.diary : "off",
+              (next) => submit({ action: "settings", diary: next }),
+              { "aria-label": "写入日记", disabled: !data.period || busy },
+            )}
           </label>
           {!data.period && <small>开启周期笔记后可用</small>}
         </div>

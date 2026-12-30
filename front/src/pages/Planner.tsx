@@ -1,4 +1,4 @@
-import { checkbox, entryOption } from "../components/options";
+import { fixedSelect, checkbox, entryOption } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
 import { groupBy } from "../lib/group-by";
@@ -358,19 +358,13 @@ export function Planner() {
   );
   const toolbar = (
     <div className="planner-toolbar">
-      {!custom && (
-        <select
-          className="secondary"
-          aria-label="筛选优先级"
-          value={priority}
-          onChange={(e) => filterPriority(e.target.value)}
-        >
-          <option value="">全部优先级</option>
-          <option value="high">高</option>
-          <option value="normal">普通</option>
-          <option value="low">低</option>
-        </select>
-      )}
+      {!custom &&
+        fixedSelect(
+          { "": "全部优先级", high: "高", normal: "普通", low: "低" },
+          priority,
+          filterPriority,
+          { className: "secondary", "aria-label": "筛选优先级" },
+        )}
       {timeView && view !== "day" && (view === "week" || mode === "api") && (
         <div className="view-switch" aria-label="计划显示方式">
           <button
@@ -389,24 +383,19 @@ export function Planner() {
           </button>
         </div>
       )}
-      {planned && view === "month" && (
-        <select
-          className="secondary"
-          aria-label="月历内容"
-          value={monthFilter}
-          onChange={(e) =>
+      {planned &&
+        view === "month" &&
+        fixedSelect(
+          { month: "全部事项", schedule: "只看日程", future: "未来事项" },
+          monthFilter,
+          (next) =>
             setParams({
               view,
-              date: e.target.value === "future" && date < now ? now : date,
-              kind: e.target.value,
-            })
-          }
-        >
-          <option value="month">全部事项</option>
-          <option value="schedule">只看日程</option>
-          <option value="future">未来事项</option>
-        </select>
-      )}
+              date: next === "future" && date < now ? now : date,
+              kind: next,
+            }),
+          { className: "secondary", "aria-label": "月历内容" },
+        )}
       {planned && (
         <label className="checkline">
           {checkbox(showDone, setShowDone)}

@@ -1,4 +1,4 @@
-import { checkbox, toggleOption } from "../components/options";
+import { fixedSelect, checkbox, toggleOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -362,15 +362,11 @@ export default function Dates() {
             <div className="oc-flex">
               <label>
                 显示
-                <select
-                  value={draft.mode}
-                  onChange={(e) =>
-                    change({ ...draft, mode: e.target.value as Values["mode"] })
-                  }
-                >
-                  <option value="until">距离某日</option>
-                  <option value="since">自某日起</option>
-                </select>
+                {fixedSelect(
+                  { until: "距离某日", since: "自某日起" },
+                  draft.mode,
+                  (next) => change({ ...draft, mode: next }),
+                )}
               </label>
               <label>
                 目标日

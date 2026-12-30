@@ -1,4 +1,4 @@
-import { checkbox, selectOption } from "./options";
+import { fixedSelect, checkbox, selectOption } from "./options";
 import { ask } from "../lib/confirm";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -491,17 +491,15 @@ export function AutoRules({
             </label>
             <label>
               处理方式
-              <select
-                className="form-input"
-                aria-label="规则处理方式"
-                value={form.mode}
-                onChange={(e) =>
-                  setForm({ ...form, mode: e.target.value as Rule["mode"] })
-                }
-              >
-                <option value="suggest">只生成建议，由我确认</option>
-                <option value="organize">按明确关键词移动到指定目录</option>
-              </select>
+              {fixedSelect(
+                {
+                  suggest: "只生成建议，由我确认",
+                  organize: "按明确关键词移动到指定目录",
+                },
+                form.mode,
+                (next) => setForm({ ...form, mode: next }),
+                { className: "form-input", "aria-label": "规则处理方式" },
+              )}
             </label>
             {form.mode === "organize" && (
               <>

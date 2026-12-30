@@ -1,5 +1,5 @@
 import { findNote } from "../lib/domain";
-import { entryOption } from "./options";
+import { fixedSelect, entryOption } from "./options";
 import { idSet } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
@@ -170,18 +170,18 @@ export function TaskSources({
             <option value="">全部分区</option>
             {Object.entries(sectionNames).map(entryOption)}
           </select>
-          <select
-            className="form-input"
-            aria-label="笔记状态"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-          >
-            <option value="">全部状态</option>
-            <option value="recent">本页最近打开</option>
-            <option value="active">未归档</option>
-            <option value="archived">已归档</option>
-            <option value="added">已选新增</option>
-          </select>
+          {fixedSelect(
+            {
+              "": "全部状态",
+              recent: "本页最近打开",
+              active: "未归档",
+              archived: "已归档",
+              added: "已选新增",
+            },
+            status,
+            setStatus,
+            { className: "form-input", "aria-label": "笔记状态" },
+          )}
         </div>
         {matches.map((n) => {
           const exists = linked.has(n.id);

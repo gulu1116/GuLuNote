@@ -1,5 +1,5 @@
 import { findById } from "../lib/group-by";
-import { selectOption, titleOption } from "../components/options";
+import { fixedSelect, selectOption, titleOption } from "../components/options";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Icon, Modal, Empty } from "../components/Primitives";
@@ -452,14 +452,12 @@ export function Clippings({ c, id }: { c: Controls; id?: string }) {
                   ))}
               </select>
               {ownerFilters(c.data, owner, pick)}
-              <select
-                aria-label="排序"
-                value={old ? "old" : "new"}
-                onChange={(e) => sort(e.target.value === "old")}
-              >
-                <option value="new">最新优先</option>
-                <option value="old">最早优先</option>
-              </select>
+              {fixedSelect(
+                { new: "最新优先", old: "最早优先" },
+                old ? "old" : "new",
+                (next) => sort(next === "old"),
+                { "aria-label": "排序" },
+              )}
               <button
                 className="text-button"
                 disabled={!unread.length}

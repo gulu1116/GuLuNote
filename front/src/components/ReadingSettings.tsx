@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useAppearance } from "../hooks/appearance";
@@ -29,16 +30,12 @@ export function ReadingSettings() {
       <div className="settings-fields">
         <label>
           明暗模式
-          <select
-            className="form-input"
-            aria-label="明暗模式"
-            value={colorMode}
-            onChange={(e) => setColorMode(e.target.value)}
-          >
-            <option value="light">浅色</option>
-            <option value="dark">深色</option>
-            <option value="system">跟随系统</option>
-          </select>
+          {fixedSelect(
+            { light: "浅色", dark: "深色", system: "跟随系统" },
+            colorMode,
+            setColorMode,
+            { className: "form-input", "aria-label": "明暗模式" },
+          )}
         </label>
         <label>
           阅读字号：{draft.fontSize}px

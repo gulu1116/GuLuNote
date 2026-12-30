@@ -1,4 +1,4 @@
-import { titleOption } from "../components/options";
+import { fixedSelect, titleOption } from "../components/options";
 import { discard } from "../lib/confirm";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -183,15 +183,11 @@ export function TaskDetail({ b, run }: { b: Board; run: Run }) {
                 .map((x) => (
                   <label key={x.id}>
                     {x.title}
-                    <select
-                      value={choices[x.id] || "move"}
-                      onChange={(e) =>
-                        choose({ ...choices, [x.id]: e.target.value })
-                      }
-                    >
-                      <option value="move">移入新项目</option>
-                      <option value="detach">仅解除父子关系</option>
-                    </select>
+                    {fixedSelect(
+                      { move: "移入新项目", detach: "仅解除父子关系" },
+                      choices[x.id] || "move",
+                      (next) => choose({ ...choices, [x.id]: next }),
+                    )}
                   </label>
                 ))}
               <button

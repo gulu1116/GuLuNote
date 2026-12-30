@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { ReminderEditor, previewReminders } from "./Reminders";
 import { useState } from "react";
@@ -163,30 +164,21 @@ export function Timing({
         </label>
         <label>
           事项类型
-          <select
-            className="form-input"
-            value={draft.taskType || "todo"}
-            onChange={(e) =>
-              set({ ...draft, taskType: e.target.value as Task["taskType"] })
-            }
-          >
-            <option value="todo">待办</option>
-            <option value="schedule">日程</option>
-          </select>
+          {fixedSelect(
+            { todo: "待办", schedule: "日程" },
+            draft.taskType || "todo",
+            (next) => set({ ...draft, taskType: next }),
+            { className: "form-input" },
+          )}
         </label>
         <label>
           优先级
-          <select
-            className="form-input"
-            value={draft.priority || "normal"}
-            onChange={(e) =>
-              set({ ...draft, priority: e.target.value as Task["priority"] })
-            }
-          >
-            <option value="low">低</option>
-            <option value="normal">普通</option>
-            <option value="high">高</option>
-          </select>
+          {fixedSelect(
+            { low: "低", normal: "普通", high: "高" },
+            draft.priority || "normal",
+            (next) => set({ ...draft, priority: next }),
+            { className: "form-input" },
+          )}
         </label>
       </div>
       <Boundary

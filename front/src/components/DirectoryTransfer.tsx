@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
@@ -216,16 +217,19 @@ export function DirectoryTransfer({
                 <>
                   <label>
                     同名笔记
-                    <select
-                      className="form-input"
-                      aria-label="同名笔记处理"
-                      value={policy}
-                      disabled={busy || counts.pending !== files.length}
-                      onChange={(e) => setPolicy(e.target.value)}
-                    >
-                      <option value="rename">保留原笔记，重命名导入</option>
-                      <option value="skip">跳过同名笔记</option>
-                    </select>
+                    {fixedSelect(
+                      {
+                        rename: "保留原笔记，重命名导入",
+                        skip: "跳过同名笔记",
+                      },
+                      policy,
+                      setPolicy,
+                      {
+                        className: "form-input",
+                        "aria-label": "同名笔记处理",
+                        disabled: busy || counts.pending !== files.length,
+                      },
+                    )}
                   </label>
                   <ul className="transfer-preview">
                     {files.map((f) => (

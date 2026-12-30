@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { observeResult } from "../lib/observe";
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -145,19 +146,15 @@ export function FeatureSettings({
             }}
           />
         </label>
-        <select
-          aria-label="功能状态"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            if (e.target.value === "hidden") setGroup("本机");
-          }}
-        >
-          <option value="">全部状态</option>
-          <option value="on">已开启</option>
-          <option value="off">已关闭</option>
-          <option value="hidden">本机隐藏</option>
-        </select>
+        {fixedSelect(
+          { "": "全部状态", on: "已开启", off: "已关闭", hidden: "本机隐藏" },
+          filter,
+          (next) => {
+            setFilter(next);
+            if (next === "hidden") setGroup("本机");
+          },
+          { "aria-label": "功能状态" },
+        )}
       </div>
       <div className="feature-tabs" role="group" aria-label="功能分类">
         {groups.map((name) => (

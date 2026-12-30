@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { noteFolderRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
@@ -121,16 +122,19 @@ export function ServerAnalysis({
           />
           <label>
             分析方式
-            <select
-              className="form-input"
-              value={mode}
-              aria-label="分析方式"
-              disabled={busy}
-              onChange={(e) => setMode(e.target.value as "basic" | "agent")}
-            >
-              <option value="basic">基础分析：完整读取当前笔记</option>
-              <option value="agent">分步分析：读取并核查资料</option>
-            </select>
+            {fixedSelect(
+              {
+                basic: "基础分析：完整读取当前笔记",
+                agent: "分步分析：读取并核查资料",
+              },
+              mode,
+              setMode,
+              {
+                className: "form-input",
+                "aria-label": "分析方式",
+                disabled: busy,
+              },
+            )}
           </label>
           {!ready && (
             <p className="ai-input-hint" role="status">

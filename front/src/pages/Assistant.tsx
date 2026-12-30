@@ -1,4 +1,4 @@
-import { checkbox } from "../components/options";
+import { fixedSelect, checkbox } from "../components/options";
 import {
   listCollections,
   matchNotes,
@@ -913,37 +913,37 @@ export function Assistant() {
             <div className="assistant-options">
               <label>
                 回答方式{" "}
-                <select
-                  className="secondary"
-                  aria-label="回答方式"
-                  value={requestMode}
-                  disabled={locked}
-                  onChange={(e) => {
+                {fixedSelect(
+                  { basic: "基础问答", agent: "增强检索" },
+                  requestMode,
+                  (next) => {
                     newTopic();
-                    setRequestMode(e.target.value as "basic" | "agent");
-                  }}
-                >
-                  <option value="basic">基础问答</option>
-                  <option value="agent">增强检索</option>
-                </select>
+                    setRequestMode(next);
+                  },
+                  {
+                    className: "secondary",
+                    "aria-label": "回答方式",
+                    disabled: locked,
+                  },
+                )}
               </label>
               <label>
                 用途{" "}
-                <select
-                  className="secondary"
-                  aria-label="资料使用方式"
-                  value={workflow}
-                  disabled={locked}
-                  onChange={(e) => {
-                    const key = e.target.value as keyof typeof workflowPrompts;
-                    chooseWorkflow(key);
-                  }}
-                >
-                  <option value="general">自由提问</option>
-                  <option value="compare">比较资料</option>
-                  <option value="decisions">梳理决策</option>
-                  <option value="weekly">回顾本周</option>
-                </select>
+                {fixedSelect(
+                  {
+                    general: "自由提问",
+                    compare: "比较资料",
+                    decisions: "梳理决策",
+                    weekly: "回顾本周",
+                  },
+                  workflow,
+                  chooseWorkflow,
+                  {
+                    className: "secondary",
+                    "aria-label": "资料使用方式",
+                    disabled: locked,
+                  },
+                )}
               </label>
             </div>
             <div className="scope-bar">

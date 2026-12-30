@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, SelectHTMLAttributes } from "react";
 
 export function selectOption(value: string | number, label: ReactNode) {
   return (
@@ -14,6 +14,26 @@ export function entryOption([value, label]: readonly [string, string]) {
 
 export function titleOption({ id, title }: { id: string; title: string }) {
   return selectOption(id, title);
+}
+
+// Fixed, nonnumeric keys only. Integer-like option values would sort ahead of the other keys.
+export function fixedSelect<T extends string>(
+  labels: Record<T, string>,
+  value: string | undefined,
+  change: (next: NoInfer<T>) => void,
+  props?: SelectHTMLAttributes<HTMLSelectElement> & {
+    "data-transient"?: boolean;
+  },
+) {
+  return (
+    <select
+      {...props}
+      value={value}
+      onChange={(e) => change(e.target.value as T)}
+    >
+      {Object.entries<string>(labels).map(entryOption)}
+    </select>
+  );
 }
 
 export function checkbox(

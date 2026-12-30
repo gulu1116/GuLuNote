@@ -1,7 +1,12 @@
 import { findById, groupBy } from "../lib/group-by";
 import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
-import { entryOption, selectOption, titleOption } from "../components/options";
+import {
+  fixedSelect,
+  entryOption,
+  selectOption,
+  titleOption,
+} from "../components/options";
 import { useState, useEffect, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, write } from "../data/session";
@@ -411,18 +416,15 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
               {d.collections.map((x) => selectOption(x.id, x.name))}
             </select>
           )}
-          {kind === "task" && (
-            <select
-              aria-label="任务状态"
-              value={status}
-              onChange={(e) => update({ status: e.target.value })}
-            >
-              <option value="">全部状态</option>
-              <option value="open">未完成</option>
-              <option value="Done">已完成</option>
-            </select>
-          )}
-          {d.enabled.projects && ownerFilters(d, { project, area }, update, owner)}
+          {kind === "task" &&
+            fixedSelect(
+              { "": "全部状态", open: "未完成", Done: "已完成" },
+              status,
+              (next) => update({ status: next }),
+              { "aria-label": "任务状态" },
+            )}
+          {d.enabled.projects &&
+            ownerFilters(d, { project, area }, update, owner)}
           {!!(
             status || collection || (!owner.project && project) || (!owner.area && area)
           ) && (

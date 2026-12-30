@@ -1,4 +1,4 @@
-import { checkbox, entryOption } from "../components/options";
+import { fixedSelect, checkbox, entryOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
 import { demoMode } from "../data/repository";
@@ -364,15 +364,12 @@ export function Search() {
           >
             仅收藏
           </button>
-          <select
-            className="secondary"
-            aria-label="排序"
-            value={sort}
-            onChange={(e) => filter("sort", e.target.value)}
-          >
-            <option value="relevance">排序：相关度</option>
-            <option value="time">排序：修改时间</option>
-          </select>
+          {fixedSelect(
+            { relevance: "排序：相关度", time: "排序：修改时间" },
+            sort,
+            (next) => filter("sort", next),
+            { className: "secondary", "aria-label": "排序" },
+          )}
         </div>
         {!demoMode && (
           <label>

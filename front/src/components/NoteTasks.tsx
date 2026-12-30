@@ -1,3 +1,4 @@
+import { fixedSelect } from "./options";
 import { useLazyRef } from "../hooks/latest";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -393,20 +394,23 @@ export function NoteTasks({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <select
-            className="form-input"
-            data-transient
-            aria-label="事项状态"
-            value={view}
-            onChange={(e) => setView(e.target.value)}
-          >
-            <option value="linked">已关联</option>
-            <option value="all">全部（最近更新优先）</option>
-            <option value="recent">本页最近打开</option>
-            <option value="open">未完成</option>
-            <option value="done">已完成</option>
-            <option value="selected">已选</option>
-          </select>
+          {fixedSelect(
+            {
+              linked: "已关联",
+              all: "全部（最近更新优先）",
+              recent: "本页最近打开",
+              open: "未完成",
+              done: "已完成",
+              selected: "已选",
+            },
+            view,
+            setView,
+            {
+              className: "form-input",
+              "data-transient": true,
+              "aria-label": "事项状态",
+            },
+          )}
           {shown.map((task) => (
             <div className="file-row" key={taskKey(task)}>
               <label>
