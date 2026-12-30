@@ -158,8 +158,7 @@ def review(db, tx, cmd, preview=False):
         selections = [(cmd, None)]
     prepared, views = [], []
     for item, row in selections:
-        kind = "question" if isinstance(item, Question) else "analysis"
-        plan = preparation.plan(tx, item, kind, config=p, source=row, paths=paths)
+        plan = preparation.plan(tx, item, config=p, source=row, paths=paths)
         view = freeze(tx, item, plan, state["version"], directories)
         originals(db, plan.evidence)
         if isinstance(item, Analysis) or plan.payload["selection"]:
@@ -241,7 +240,7 @@ def _review_sources(tx, db, job_id, payload, state, split, *, row=None):
     config = None
     if approval and row["kind"] == "analysis" and approval.provider["id"] == id_key(cmd.provider_id):
         config = approval.provider
-    prepared = preparation.plan(tx, cmd, row["kind"], config=config)
+    prepared = preparation.plan(tx, cmd, config=config)
     r, meta, p, ev, _ = prepared
     if approval:
         rule = approval.rule

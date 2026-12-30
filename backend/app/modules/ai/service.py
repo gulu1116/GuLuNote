@@ -64,7 +64,7 @@ def prepare_automatic(tx, job, state):
 
     cmd = Analysis(operation_id=uid(), library_epoch=tx.epoch, note_id=note["id"],
                    source_revision=str(note["revision"]), provider_id=provider["id"])
-    plan = preparation.plan(tx, cmd, "analysis", config=provider, source=note)
+    plan = preparation.plan(tx, cmd, config=provider, source=note)
     plan.payload.update(rule_id=rule["id"], rule_revision=rule["revision"])
     scope.freeze(tx, cmd, plan, state["version"])
     # Suggestions may be applied manually later. Bind approval to the original revision.

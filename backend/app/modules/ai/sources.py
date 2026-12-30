@@ -317,13 +317,13 @@ def task_evidence(tx, scope, allowed):
     require((explicit or valid_ids(ids)) and bool(ids) == scope.get("include_tasks", False),
             "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
     if not ids:
-        return [], 0
+        return []
     query = task_query(tx, scope, allowed)
     if not explicit:
         query = query.where(tasks.c.id.in_(ids))
     rows = tx.conn.execute(query.order_by(tasks.c.id)).mappings().all()
     require(len(rows) == len(ids), "SOURCES_CHANGED", "所选任务已变化")
-    return [task_source(t) for t in rows], len(rows)
+    return [task_source(t) for t in rows]
 
 
 def task_source(t, *, excerpt=None, limit=2000):

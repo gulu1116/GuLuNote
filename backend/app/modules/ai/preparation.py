@@ -12,6 +12,7 @@ from app.modules.notes import read as notes
 from app.modules.tasks import dates
 from app.modules.catalog.queries import paths_for
 from .collections import member_ids
+from .commands import Analysis, Question
 from .analysis_context import directory_context
 from .configuration import DISPATCH_FIELDS, check_revision, provider
 from .schema import requests, citations, collections
@@ -41,117 +42,118 @@ class Plan(NamedTuple):
     members: dict
 
 
-def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
+def plan(tx, cmd: Question | Analysis, *, config=None, source=None, paths=None):
     from uuid import UUID
 
+    asking = isinstance(cmd, Question)
+    workflow = cmd.workflow if asking else "analysis"
     p = config or provider(tx, cmd.provider_id, DISPATCH_FIELDS)
     # Preview/submission already checked config under this lock. Dispatch reads it afresh.
-    if config is None and kind == "question" and cmd.expected_provider_revision is not None:
+    if config is None and asking and cmd.expected_provider_revision is not None:
         check_revision(p, cmd.expected_provider_revision, "当前账号配置已变化，请刷新并开始新对话")
     agent_mode = (
         cmd.mode == "agent" if cmd.mode is not None
         else p["parameters_json"].get("agent_mode", False)
     )
-    if kind == "question" and cmd.workflow in workflow_generation.WORKFLOWS:
+    if workflow in workflow_generation.WORKFLOWS:
         require(not agent_mode, "INVALID_INPUT", "这项生成使用基础方式，请选择基础问答", 422)
-        if cmd.workflow == "collection":
+        if workflow == "collection":
             require(cmd.scope == {"kind": "all"} and not cmd.session_id, "INVALID_INPUT", "筛选解释不读取任何笔记，也不使用会话历史", 422)
     require(p["kind"] == "mock" or bool(p["model"].strip()), "INVALID_INPUT", "请先选择模型", 422)
-    scope = (
-        {**cmd.scope, "include_archived": cmd.scope.get("include_archived", False)}
-        if kind == "question"
-        else {"kind": "selected_notes", "note_ids": [cmd.note_id]}
-    )
-    global_search = "include_global" in scope
-    if kind == "analysis":
-        # A single explicit note includes archives. get_many has checked the full folder chain.
-        source = source or notes.get(tx.conn, tx.lid, cmd.note_id)
-        scoped, candidates = {source["id"]: source}, [source]
-    elif cmd.workflow == "collection":
-        scoped, query = {}, None
-    elif global_search:
-        # Validate here. Global questions forbid explicit sources, so membership can wait for ranking.
-        global_query = sources.eligible(tx, scope)
-        scoped = {}
-    else:
-        scoped, query = sources.question_notes(tx, scope)
-    exact = scope["kind"] == "selected_objects"
-    if exact or global_search:
-        require(cmd.workflow in {"general", "weekly", "compare", "decisions"},
-                "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
-    selected_notes = exact or scope["kind"] == "selected_notes"
-    if kind == "question" and selected_notes:
-        # The selected query returns only the requested IDs, keyed once per visible note.
-        require(len(scope.get("note_ids", [])) == len(scoped),
-                "SCOPE_CHANGED", "所选笔记不可用，请重新选择")
-    collection = validate_collection(tx, scope)
-    selected_text = workflow_generation.selection(cmd, scoped) if kind == "question" else None
-    target = None
-    if kind == "question" and cmd.target_note_id:
-        target_note = scoped.get(cmd.target_note_id) if selected_notes else None
-        if target_note is None:
-            target_note = notes.get(tx.conn, tx.lid, cmd.target_note_id)
-        require(str(target_note["revision"]) == cmd.target_revision, "REVISION_CONFLICT", "目标笔记已变化")
-        target = {"note_id": target_note["id"], "revision": cmd.target_revision}
-    question = cmd.question if kind == "question" else "分析摘要、关键词、目录及标签候选"
-    terms = retrieval.terms(question) if kind == "question" else []
     if paths is None:
         paths = {}
-    if kind == "question" and not global_search:
-        extra_evidence, document_coverage = documents.evidence(tx, scope, scoped, terms, paths)
-        task_evidence, task_count = sources.task_evidence(tx, scope, scoped)
-        extra_evidence += task_evidence
-    else:
-        extra_evidence, document_coverage, task_evidence, task_count = [], [], [], 0
-    if exact and (ids := scope.get("project_ids")):
-        project = materials.project_lookup(tx, ids)
-        extra_evidence.extend(project(id) for id in sorted(ids))
-    note_limit = sources.SOURCE_LIMIT - len(extra_evidence)
-    require(note_limit > 0 or not scoped, "INVALID_INPUT", "请为笔记预留来源位置", 422)
-    if kind == "question":
-        sources.trim_scope(scope)
-    if kind == "analysis":
+    metadata, coverage = {}, {}
+    extra_evidence, document_coverage, task_count = [], [], 0
+    collection = selected_text = target = sid = None
+    if not asking:
+        # A single explicit note includes archives. get_many has checked the full folder chain.
+        source = source or notes.get(tx.conn, tx.lid, cmd.note_id)
         require(source["id"] == id_key(cmd.note_id) and source["revision"] == int(cmd.source_revision),
                 "STALE_ANALYSIS", "笔记已变化")
-    coverage, metadata = {}, {}
-    if global_search:
-        scoped, candidates, extra_evidence, coverage, metadata = global_context.collect(
-            tx, cmd, global_query, terms
-        )
-    elif kind == "question":
-        start = None
-        if cmd.workflow == "weekly":
-            instant = now()
-            zone = features.setting(tx.conn, tx.library, "timezone")
-            start = dates.midnight(dates.first_day("week", dates.local(instant, zone).date()), zone)
-        keep_all = agent_mode or cmd.workflow != "general" or selected_notes
-        if terms or keep_all:
-            rows = sources.question_bodies(tx, scoped, query, start)
-            candidates = retrieval.best_notes(rows, terms, note_limit, keep_all)
+        scoped, candidates = {source["id"]: source}, [source]
+        scope = {"kind": "selected_notes", "note_ids": [cmd.note_id]}
+        global_search = exact = False
+        selected_notes = True
+        question = "分析摘要、关键词、目录及标签候选"
+    else:
+        scope = {**cmd.scope, "include_archived": cmd.scope.get("include_archived", False)}
+        global_search = "include_global" in scope
+        if workflow == "collection":
+            scoped, query = {}, None
+        elif global_search:
+            # Validate here. Global questions forbid explicit sources, so membership can wait for ranking.
+            scoped, query = {}, sources.eligible(tx, scope)
         else:
-            # Even an empty search signs all excluded members and can recall prior evidence.
-            if query is not None and not scoped:
-                scoped = sources.member_headers(tx, query)
-            candidates = []
+            scoped, query = sources.question_notes(tx, scope)
+        exact = scope["kind"] == "selected_objects"
+        if exact or global_search:
+            require(workflow in {"general", "weekly", "compare", "decisions"},
+                    "INVALID_INPUT", "请使用问答方式核对所选资料", 422)
+        selected_notes = exact or scope["kind"] == "selected_notes"
+        if selected_notes:
+            require(len(scope.get("note_ids", [])) == len(scoped),
+                    "SCOPE_CHANGED", "所选笔记不可用，请重新选择")
+        collection = validate_collection(tx, scope)
+        selected_text = workflow_generation.selection(cmd, scoped)
+        if cmd.target_note_id:
+            note = scoped.get(cmd.target_note_id) if selected_notes else None
+            if note is None:
+                note = notes.get(tx.conn, tx.lid, cmd.target_note_id)
+            require(str(note["revision"]) == cmd.target_revision, "REVISION_CONFLICT", "目标笔记已变化")
+            target = {"note_id": note["id"], "revision": cmd.target_revision}
+        sid, question = cmd.session_id, cmd.question
+        terms = retrieval.terms(question)
+        if global_search:
+            scoped, candidates, extra_evidence, coverage, metadata = global_context.collect(
+                tx, cmd, query, terms
+            )
+        else:
+            extra_evidence, document_coverage = documents.evidence(tx, scope, scoped, terms, paths)
+            tasks = sources.task_evidence(tx, scope, scoped)
+            task_count = len(tasks)
+            extra_evidence.extend(tasks)
+            if exact and (ids := scope.get("project_ids")):
+                project = materials.project_lookup(tx, ids)
+                extra_evidence.extend(project(id) for id in sorted(ids))
+            note_limit = sources.SOURCE_LIMIT - len(extra_evidence)
+            require(note_limit > 0 or not scoped, "INVALID_INPUT", "请为笔记预留来源位置", 422)
+            sources.trim_scope(scope)
+            start = None
+            if workflow == "weekly":
+                instant = now()
+                zone = features.setting(tx.conn, tx.library, "timezone")
+                start = dates.midnight(dates.first_day("week", dates.local(instant, zone).date()), zone)
+            keep_all = agent_mode or workflow != "general" or selected_notes
+            if terms or keep_all:
+                rows = sources.question_bodies(tx, scoped, query, start)
+                candidates = retrieval.best_notes(rows, terms, note_limit, keep_all)
+            else:
+                # Even an empty search signs all excluded members and can recall prior evidence.
+                if query is not None and not scoped:
+                    scoped = sources.member_headers(tx, query)
+                candidates = []
     rid = str(UUID(digest([tx.lid, tx.epoch, cmd.operation_id])[:32], version=4))
-    scope_hash = digest(
-        [
-            scope,
-            tx.epoch,
-            p["id"],
-            p["revision"],
-            p["model"],
-            *([cmd.workflow] if kind == "question" and cmd.workflow != "general" else []),
-        ]
+    scope_key = [scope, tx.epoch, p["id"], p["revision"], p["model"]]
+    if asking and workflow != "general":
+        scope_key.append(workflow)
+    r = dict(
+        id=rid,
+        library_id=tx.lid,
+        epoch=tx.epoch,
+        provider_id=p["id"],
+        provider_revision=p["revision"],
+        kind="question" if asking else "analysis",
+        scope_json=scope,
+        scope_hash=digest(scope_key),
+        state="queued",
+        dispatch_state="not_sent",
+        question=question,
+        session_id=sid or rid,
     )
-    sid = cmd.session_id if kind == "question" and cmd.session_id else rid
-    if kind == "question" and cmd.session_id:
+    if sid:
         prior = tx.conn.execute(
-            readable_requests(tx.library, job_summary, requests.c.id, requests.c.kind, requests.c.provider_id,
-                              requests.c.provider_revision, requests.c.scope_json)
-            .where(requests.c.session_id == sid, requests.c.id != rid)
-            .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-            .limit(1)
+            _previous_requests(tx, r, requests.c.kind, requests.c.provider_id,
+                               requests.c.provider_revision).limit(1)
         ).mappings().first()
         prior_payload = (prior and prior["payload_json"]) or {}
         require(
@@ -162,7 +164,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
             and prior_payload.get("scope_policy", 1) == 2
             and prior_payload.get("provider_snapshot", {}).get("agent_mode", False) == agent_mode
             and sources.canonical_scope(prior["scope_json"]) == sources.canonical_scope(scope)
-            and prior_payload.get("workflow", "general") == cmd.workflow,
+            and prior_payload.get("workflow", "general") == workflow,
             "SCOPE_CHANGED",
             "范围或模型已改变，请开启新会话",
         )
@@ -212,51 +214,41 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     payload = {
         "context_summary": {
             "pdf": document_coverage,
-            "tasks_read": len(task_evidence),
+            "tasks_read": task_count,
             "tasks_available": task_count,
             "notes_read": len(candidates),
             **coverage,
             **({"projects_read": len(scope.get("project_ids", []))} if exact else {}),
         },
-        "workflow": cmd.workflow if kind == "question" else "analysis",
+        "workflow": workflow,
         "scope_policy": 2,
         "collection": collection,
         "selection": selected_text,
         "target": target,
         "request_id": rid,
         "scope_label": scope_label,
-        "analysis_mode": cmd.mode if kind == "analysis" else None,
-        "source_folder_id": source["folder_id"] if kind == "analysis" else None,
+        "analysis_mode": None if asking else cmd.mode,
+        "source_folder_id": None if asking else source["folder_id"],
         "provider_snapshot": {
             "display_name": p["display_name"],
             "model": p["model"],
             "agent_mode": agent_mode,
         },
     }
-    r = dict(
-            id=rid,
-            library_id=tx.lid,
-            epoch=tx.epoch,
-            provider_id=p["id"],
-            provider_revision=p["revision"],
-            kind=kind,
-            scope_json=scope,
-            scope_hash=scope_hash,
-            state="queued",
-            dispatch_state="not_sent",
-            question=question,
-            session_id=sid,
-    )
     ev = []
-    for i, n in enumerate(candidates):
+    excerpt_limit = min(6000, 48000 // len(candidates)) if global_search and candidates else 6000
+    for i, n in enumerate(candidates, 1):
         if selected_text:
             excerpt = workflow_generation.excerpt(n, selected_text)
+        elif asking:
+            excerpt = retrieval.excerpt(n["markdown"], terms, limit=excerpt_limit)
         else:
-            excerpt = n["markdown"] if kind == "analysis" else retrieval.excerpt(
-                n["markdown"], terms, limit=min(6000, 48000 // len(candidates)) if global_search else 6000)
-        ev.append(dict(source_kind="note", source_id=None,
+            excerpt = n["markdown"]
+        ev.append(
+            dict(
+                source_kind="note", source_id=None,
                 request_id=rid,
-                evidence_id="E" + str(i + 1),
+                evidence_id="E" + str(i),
                 note_id=n["id"],
                 source_revision=n["revision"],
                 content_hash=n["content_hash"],
@@ -266,7 +258,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
                     **metadata.get(n["id"], {}),
                     "created_at": iso(n["created_at"]),
                     "updated_at": iso(n["updated_at"]),
-                    "partial": kind == "question" and len(excerpt) < len(n["markdown"]),
+                    "partial": len(excerpt) < len(n["markdown"]),
                 },
                 excerpt=excerpt,
                 anchor="",
@@ -279,21 +271,25 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     return Plan(r, payload, p, ev, scoped)
 
 
+def _previous_requests(tx, request, *fields):
+    return (
+        readable_requests(tx.library, job_summary, requests.c.id, requests.c.scope_json, *fields)
+        .where(requests.c.session_id == request["session_id"], requests.c.id != request["id"])
+        .order_by(requests.c.created_at.desc(), requests.c.id.desc())
+    )
+
+
 def previous_turns(tx, prepared):
     request, payload, _, current, members = prepared
     # Use only completed turns for the same provider revision in the locked review.
     prior = tx.conn.execute(
-        readable_requests(tx.library, job_summary, requests.c.id, requests.c.scope_json,
-                          requests.c.question, requests.c.result_json)
+        _previous_requests(tx, request, requests.c.question, requests.c.result_json)
         .where(
-            requests.c.session_id == request["session_id"],
             requests.c.provider_id == request["provider_id"],
             requests.c.provider_revision == request["provider_revision"],
             requests.c.kind == "question",
             requests.c.state == "completed",
-            requests.c.id != request["id"],
         )
-        .order_by(requests.c.created_at.desc(), requests.c.id.desc())
         .limit(3)
     ).mappings().all()
     history, turns, excluded = [], [], []
