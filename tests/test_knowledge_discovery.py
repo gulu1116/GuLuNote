@@ -116,6 +116,73 @@ def test_pdf_card_sources_require_the_linked_owner_and_visible_ancestors(client,
         assert "status" not in item and item["excerpt"] == "private"
 
 
+def test_pdf_retry_replaces_stale_pages_and_rechecks_the_original_at_publication(client, db, sql_calls):
+    from sqlalchemy import event
+    from app.worker.main import run_once
+
+    note = post(client, "/notes").json()["data"]
+    aid = upload(client, note["id"], pdf_bytes(["Current page"]))
+    drain(db)
+    route = f"/assets/{aid}/ai-text"
+    first = post(client, route).json()["data"]
+    post(client, "/jobs/" + first["job_id"] + "/cancel").raise_for_status()
+    read = select(documents).where(documents.c.asset_id == aid)
+    with db.engine.begin() as conn:
+        conn.execute(update(documents).where(documents.c.asset_id == aid).values(
+            pages_json=[{"text": "stale"}], coverage_json={"partial": True}
+        ))
+    sql_calls.clear()
+    retry = post(client, route).json()["data"]
+    assert retry["job_id"] != first["job_id"] and retry["state"] == "queued"
+    assert sum("ai_asset_documents" in sql for sql in sql_calls) == 2
+    assert post(client, route).json()["data"] == retry
+    with db.engine.connect() as conn:
+        before = conn.execute(read).one()
+        assert before.job_id == retry["job_id"] and not before.pages_json and not before.coverage_json
+
+    checks = []
+
+    def record(conn, cursor, sql, *args):
+        if "FROM jobs" in sql and "FOR UPDATE" in sql and "SKIP LOCKED" not in sql:
+            checks.append("lease")
+        if "FROM assets" in sql:
+            checks.append("asset")
+
+    event.listen(db.engine, "before_cursor_execute", record)
+    try:
+        assert run_once(db)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", record)
+    assert checks == ["lease", "asset", "lease", "asset"]
+    with db.engine.connect() as conn:
+        after = conn.execute(read).one()
+        assert after.state == "ready" and after.sha256 == before.sha256
+        assert "Current page" in after.pages_json[0]["text"]
+    assert post(client, route).json()["data"] == {**retry, "state": "ready"}
+
+
+def test_pdf_detached_during_extraction_cannot_publish_pages(client, db, monkeypatch):
+    from app.modules.ai import documents as extraction
+    from app.infrastructure.schema import jobs
+
+    note = post(client, "/notes").json()["data"]
+    aid = upload(client, note["id"], pdf_bytes(["Do not publish"]))
+    job = post(client, f"/assets/{aid}/ai-text").json()["data"]
+    extract = extraction.limited_run
+
+    def detach(*args, **kwargs):
+        result = extract(*args, **kwargs)
+        post(client, f"/notes/{note['id']}/assets/{aid}/detach",
+             expected_revision=note["revision"]).raise_for_status()
+        return result
+
+    monkeypatch.setattr(extraction, "limited_run", detach)
+    drain(db)
+    with db.engine.connect() as conn:
+        assert conn.scalar(select(jobs.c.last_error).where(jobs.c.id == job["job_id"])) == "ASSET_DELETED"
+        assert not conn.scalar(select(documents.c.pages_json).where(documents.c.asset_id == aid))
+
+
 def test_pdf_failure_states_and_partial_coverage(client, db):
     note = post(client, "/notes").json()["data"]
     for body, code in [

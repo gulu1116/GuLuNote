@@ -4,7 +4,7 @@ from app.platform.processes import runtime_command, limited_run
 
 import json
 import subprocess
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 from fastapi import Request
 from fastapi.responses import FileResponse
 from app.core.types import Empty
@@ -21,31 +21,35 @@ from .schema import documents
 from . import sources, retrieval
 
 
-def owned_asset(tx, id):
-    row = sources.asset_rows(tx, [id], select(assets))[id]
+_OWNER = select(assets.c.id, assets.c.owner_note_id)
+_STATUS = (
+    _OWNER.add_columns(documents.c.state, jobs.c.state.label("job_state"))
+    .outerjoin_from(assets, documents, documents.c.asset_id == assets.c.id)
+    .outerjoin(jobs, jobs.c.id == documents.c.job_id)
+)
+_FILE = _OWNER.add_columns(assets.c.original_name, assets.c.sha256, assets.c.storage_key)
+
+
+def owned_asset(tx, id, query=_FILE):
+    row = sources.asset_rows(tx, [id], query)[id]
     sources.require_asset(row)
     notes.require_notes(tx.conn, tx.lid, row.owner_note_id)
     return row
 
 
 def queue(tx, id, cmd):
-    a = owned_asset(tx, id)
+    d = documents.c
+    a = owned_asset(tx, id, _STATUS.add_columns(
+        assets.c.original_name, assets.c.bytes, assets.c.sha256, d.sha256.label("cached"), d.job_id,
+    ))
     require(
         a.original_name.lower().endswith(".pdf") and a.bytes <= 20 * 1024 * 1024,
         "PDF_INVALID",
         "请选择不超过 20 MB 的 PDF",
         422,
     )
-    d = documents.c
-    row = tx.conn.execute(
-        select(d.sha256, d.job_id, d.state, jobs.c.state.label("job_state"))
-        .outerjoin(jobs, jobs.c.id == d.job_id)
-        .where(d.asset_id == id)
-    ).first()
-    if row and row.sha256 == a.sha256 and (
-        row.state == "ready" or row.job_state in ACTIVE_JOBS
-    ):
-        return {"job_id": row.job_id, "state": row.state}
+    if a.cached == a.sha256 and (a.state == "ready" or a.job_state in ACTIVE_JOBS):
+        return {"job_id": a.job_id, "state": a.state}
     jid = enqueue(
         tx,
         "pdf_extract",
@@ -53,29 +57,26 @@ def queue(tx, id, cmd):
         "pdf:" + cmd.operation_id,
         max_attempts=1,
     )
-    tx.conn.execute(delete(documents).where(documents.c.asset_id == id))
-    tx.conn.execute(
-        documents.insert().values(
-            asset_id=id,
-            library_id=tx.lid,
-            sha256=a.sha256,
-            state="queued",
-            job_id=jid,
-            pages_json=[],
-            coverage_json={},
-        )
-    )
+    # The locked lookup also tells us whether this is a retry of an existing document.
+    write = update(documents).where(d.asset_id == id) if a.job_id is not None else documents.insert()
+    tx.conn.execute(write.values(
+        asset_id=id, library_id=tx.lid, sha256=a.sha256, state="queued", job_id=jid,
+        pages_json=[], coverage_json={},
+    ))
     return {"job_id": jid, "state": "queued"}
 
 
 def run(db, job):
     id = job["payload_json"]["asset_id"]
 
-    def prepare(tx):
-        fenced(tx, job)
+    def checked_asset(tx):
         a = owned_asset(tx, id)
         require(a.sha256 == job["payload_json"]["sha256"], "SOURCES_CHANGED", "PDF 已变化")
         return a
+
+    def prepare(tx):
+        fenced(tx, job)
+        return checked_asset(tx)
 
     a = internal(db, job["epoch"], prepare)
     try:
@@ -92,7 +93,7 @@ def run(db, job):
     require(result.get("sha256") == a.sha256, "SOURCES_CHANGED", "附件校验不一致")
 
     def finish(tx, _permissions):
-        prepare(tx)
+        checked_asset(tx)
         tx.conn.execute(
             update(documents)
             .where(documents.c.asset_id == id, documents.c.job_id == job["id"])
@@ -194,12 +195,7 @@ def register(app):
         def read(tx):
             if not ids:
                 return {"items": []}
-            a, d, j = assets.c, documents.c, jobs.c
-            query = (
-                select(a.id, a.owner_note_id, d.state, d.coverage_json, j.state.label("job_state"), j.last_error)
-                .outerjoin_from(assets, documents, d.asset_id == a.id)
-                .outerjoin(jobs, j.id == d.job_id)
-            )
+            query = _STATUS.add_columns(documents.c.coverage_json, jobs.c.last_error)
             found = sources.asset_rows(tx, ids, query)
             items, owners = [], []
             for id in ids:
