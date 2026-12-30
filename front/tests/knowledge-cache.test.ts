@@ -63,6 +63,27 @@ test.each(["late revision", "duplicate revision", "uncloneable row"])(
   },
 );
 
+test("keeps a peer's newer header even when it has no body index entry", async () => {
+  const db = await local;
+  const headers = [
+    { ...note, body: "", bodyLoaded: false },
+    { ...note, id: "other" },
+    { ...note, body: "", bodyLoaded: false, revision: 5 },
+  ];
+  const data = {
+    notes: headers, folders: [], tasks: [], versions: [], assets: [], preferences: defaultPreferences,
+  };
+  await db.put("state", { data, epoch: "e1", lazy: true, cursor: "11" }, "cache");
+  await db.put("state", { epoch: "e1", cursor: "11" }, "sync_cursor");
+  const before = await db.getAll("state");
+  const notes = [{ ...note, id: "first" }, { ...note, revision: 3 }];
+  await expect(rememberBodies({ notes, assets: [], versions: [] }, "e1", {
+    data, prior: "11", cursor: "12", patch: true,
+  })).rejects.toThrow("本机已有较新版本");
+  expect(await db.getAll("state")).toEqual(before);
+  expect(await db.count("bodies")).toBe(0);
+});
+
 test("rolls back a late body removal and keeps the last committed cursor", async () => {
   const db = await local;
   const notes = Array.from({ length: 75 }, (_, i) => ({ ...note, id: "entry-" + i }));

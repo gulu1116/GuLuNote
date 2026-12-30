@@ -23,6 +23,16 @@ export function notesById(notes: Note[]) {
   return index;
 }
 
+// A sync patch needs last-match lookups, not a full catalog on every read.
+export function noteLookup(
+  notes: Note[],
+  ids: ReadonlySet<string>,
+): Pick<ReadonlyMap<string, Note>, "get" | "has"> {
+  if (ids.size >= notes.length) return notesById(notes);
+  return catalogs.get(notes) ??
+    indexById(ids.size ? notes.filter((n) => ids.has(n.id)) : []);
+}
+
 // Individual title lookups use the first match, even in an overlapping page.
 export function findNote(notes: Note[], id: string) {
   const catalog = notesById(notes);

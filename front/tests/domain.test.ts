@@ -16,6 +16,7 @@ import {
   findNote,
   newNote,
   noteTree,
+  noteLookup,
   notesById,
   noteTags,
   validateFolder,
@@ -276,6 +277,20 @@ describe("检索、计划与原文保护", () => {
     expect([...current.values()]).toEqual([latest, b]);
     expect(current.get("a")).toBe(latest);
     expect(previous.get("a")).toBe(a);
+  });
+
+  it("小范围同步和完整目录都读取本页最后一个版本，不沿用旧页结果", () => {
+    const [a, b] = seed().notes;
+    const newer = { ...a, revision: 77 };
+    const rows = [a, b, newer], wanted = new Set([a.id, "gone"]);
+    const old = noteLookup(rows, wanted);
+    expect(old.get(a.id)).toBe(newer);
+    expect(old.has("gone")).toBe(false);
+    expect(notesById(rows).get(b.id)).toBe(b);
+    expect(noteLookup(rows, wanted).get(a.id)).toBe(newer);
+    expect(noteLookup([newer, b, a], wanted).get(a.id)).toBe(a);
+    expect(noteLookup([b], wanted).has(a.id)).toBe(false);
+    expect(old.get(a.id)).toBe(newer);
   });
 
   it("只读目录索引按列表快照隔离，重复笔记展示最后一份内容", () => {

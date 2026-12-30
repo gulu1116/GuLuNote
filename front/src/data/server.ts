@@ -42,7 +42,7 @@ import {
   updateOfflinePin,
   type OfflinePin,
 } from "./note-cache";
-import { descendants, movedBodies } from "../lib/domain";
+import { descendants, movedBodies, noteLookup, notesById } from "../lib/domain";
 import {
   defaultPreferences,
   type LibraryData,
@@ -203,7 +203,7 @@ async function fetchServer(): Promise<LibraryData> {
   }
   const directory = { roots, folders: nextFolders };
   const keepLoaded = new Set(hydrated);
-  const previousMap = indexById(state?.notes ?? []);
+  const previousNotes = state?.notes ?? [];
   const index = await bodyIndex(epoch);
   const { notes: ns, versions: vs, assets } = boot.capabilities.lazy_notes
     ? {
@@ -217,6 +217,7 @@ async function fetchServer(): Promise<LibraryData> {
     vs.push(...bundle.versions);
   }
   if (boot.capabilities.lazy_notes) {
+    const previousMap = notesById(previousNotes);
     let indexed: LibraryData | undefined;
     let details: ReturnType<typeof groupBodies> | undefined;
     for (const [position, n] of ns.entries()) {
@@ -402,8 +403,10 @@ export async function refreshNotes(
     )
       throw new SnapshotChanged("同步水位已变化，请重试");
   }
-  const previous = indexById(state.notes);
-  const unique = [...new Set(ids)];
+  const selected = new Set(ids);
+  const unique = [...selected];
+  // Compare the same IDs across the read. A new page may have been published.
+  const previous = noteLookup(state.notes, selected);
   const { notes, versions, assets } = await readBodies(unique, epoch);
   // A creation may complete only on an actual read of that ID. Never infer
   // visibility from an old header, an empty response or an offline snapshot.
@@ -435,8 +438,7 @@ export async function refreshNotes(
     (window && (window.epoch !== epoch || window.library !== library))
   )
     throw Error("知识库已切换，请重新加载；没有应用旧正文。");
-  const visible = indexById(state.notes);
-  const selected = new Set<string>();
+  const visible = noteLookup(state.notes, selected);
   const covered: Note[] = [];
   for (const id of unique) {
     const incoming = received.get(id),
@@ -464,10 +466,9 @@ export async function refreshNotes(
         if (latest.bodyLoaded === false || !latest.origin)
           throw Error("已有更新的笔记，请重新同步");
         if (window) covered.push(latest);
-        continue;
+        selected.delete(id);
       }
     }
-    selected.add(id);
   }
   const patch = {
     notes: notes.filter((n) => selected.has(n.id)),

@@ -38,9 +38,9 @@ export function indexById<T extends Identified>(...pages: (readonly T[])[]) {
   return index;
 }
 
-export function idSet(rows: readonly Identified[]) {
+export function idSet(...pages: (readonly Identified[])[]) {
   const ids = new Set<string>();
-  for (const row of rows) ids.add(row.id);
+  for (const page of pages) for (const row of page) ids.add(row.id);
   return ids;
 }
 

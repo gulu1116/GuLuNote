@@ -1,4 +1,5 @@
 import { sameScope, type Authorization, type LibraryScope } from "./operations";
+import { noteLookup } from "../lib/domain";
 import { idSet, groupBy, indexById } from "../lib/group-by";
 import { openDB, type IDBPObjectStore } from "idb";
 import { checksum } from "./upload-anchor";
@@ -259,8 +260,12 @@ export async function rememberBodies(
     }
     const previous: LibraryData | undefined =
       cached?.epoch === epoch ? cached.data : undefined;
-    const priorNotes = indexById(noNotes ? [] : previous?.notes ?? []);
-    for (const n of snapshot?.covered || []) {
+    const headers = previous?.notes ?? [];
+    const covered = snapshot?.covered ?? [];
+    const priorNotes = snapshot?.patch
+      ? noteLookup(headers, idSet(data.notes, covered))
+      : indexById(headers);
+    for (const n of covered) {
       const stored = priorNotes.get(n.id);
       if (
         !stored ||
