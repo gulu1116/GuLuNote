@@ -62,6 +62,36 @@ def test_large_unicode_context_crosses_the_real_http_frame_without_truncation(tm
         manager.close()
 
 
+def test_windows_pipe_writes_the_bytes_checked_before_handoff(monkeypatch):
+    from app.codex_bridge import transport
+    from app.modules.ai import codex
+
+    frame, approved = bytearray(), []
+    messages = [{"role": "user", "content": "中文\n" * 20000}]
+
+    def write(handle, part):
+        # Short writes must not cause the transport to reconstruct the original request.
+        frame.extend(part[:8191])
+        return 0, min(len(part), 8191)
+
+    def pipe(name, value, timeout):
+        transport._send(None, value)
+        return {"data": {"answer": "ok"}}
+
+    def handoff(content):
+        approved.append(content)
+        messages[0]["content"] = "edited after review"
+
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=OSError))
+    monkeypatch.setitem(sys.modules, "win32file", SimpleNamespace(WriteFile=write))
+    monkeypatch.setattr(transport, "pipe_call", pipe)
+    monkeypatch.setattr(codex, "os", SimpleNamespace(name="nt", environ={"GULUNOTE_CODEX_PIPE": "test"}))
+    result = codex.call(None, "lib", "provider", "invoke", _authorize=handoff, messages=messages)
+    assert result == {"answer": "ok"} and len(approved) == 1
+    assert int.from_bytes(frame[:4], "big") == len(frame) - 4
+    assert frame[4:] == approved[0]
+
+
 def test_completed_bridge_timeout_is_not_a_reason_to_keep_polling(monkeypatch):
     from app.modules.ai import codex
 

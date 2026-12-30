@@ -42,7 +42,7 @@ def _send(handle, value):
     import pywintypes
     import win32file
 
-    body = json.dumps(value, ensure_ascii=False).encode("utf-8")
+    body = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode("utf-8")
     if not 0 < len(body) <= MAX_BRIDGE_BYTES:
         raise ValueError("Invalid pipe response size")
     data = memoryview(struct.pack("!I", len(body)) + body)

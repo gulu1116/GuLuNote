@@ -56,9 +56,7 @@ def call(config, library_id, provider_id, action, _timeout=210, _authorize=None,
         try:
             if _authorize:
                 _authorize(content)
-            payload = pipe_call(os.environ["GULUNOTE_CODEX_PIPE"], {
-                "library_id": library_id, "provider_id": provider_id, "action": action, **values,
-            }, _timeout)
+            payload = pipe_call(os.environ["GULUNOTE_CODEX_PIPE"], content, _timeout)
         except (OSError, ValueError, KeyError, TimeoutError):
             raise Problem("CODEX_UNAVAILABLE", MESSAGES["CODEX_UNAVAILABLE"], 503) from None
         if "error" in payload:
