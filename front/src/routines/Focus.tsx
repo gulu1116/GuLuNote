@@ -133,6 +133,7 @@ export default function Focus() {
     () => localStorage.getItem(key() + "minutes") || "25",
   );
   const [target, setTarget] = useState<Target | null>(null);
+  const linkedTarget = useRef<AbortController | null>(null);
   const [picker, setPicker] = useState(false);
   const [settings, setSettings] = useState(false);
   const [edit, setEdit] = useState<Detail>();
@@ -195,11 +196,13 @@ export default function Focus() {
     const kind = Object.keys(types).find((k) => params.has(k));
     if (!kind) return;
     const abort = new AbortController();
+    linkedTarget.current = abort;
     api<Target[]>(
       "/focus/targets?target_id=" + encodeURIComponent(params.get(kind)!),
       { signal: abort.signal },
     )
       .then((items) => {
+        if (abort.signal.aborted) return;
         const next = items.find((x) => x.kind === kind);
         if (next) setTarget(next);
         else setNotice("绑定对象不可用，可选择其他对象或纯专注。");
@@ -553,6 +556,8 @@ export default function Focus() {
       {picker && (
         <Picker
           pick={(x) => {
+            // 手动选择（包括纯专注）优先于还在加载的链接目标。
+            linkedTarget.current?.abort();
             setTarget(x);
             setPicker(false);
           }}
