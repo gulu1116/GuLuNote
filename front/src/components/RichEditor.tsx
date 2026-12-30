@@ -1,4 +1,5 @@
 import { useLatest } from "../hooks/latest";
+import type { ChainedCommands } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { selectionMap, type Range } from "../lib/body-history";
 import { shortcut, type WritingCommand } from "../lib/writing-commands";
@@ -246,6 +247,22 @@ export function RichEditor(props: {
       {icon ? <Icon name={icon} /> : label}
     </button>
   );
+  const format = (
+    label: string,
+    apply: (chain: ChainedCommands) => ChainedCommands,
+    active?: string,
+    keys?: string,
+    icon = active,
+  ) =>
+    button(
+      label,
+      () => apply(editor.chain().focus()).run(),
+      !!active && editor.isActive(active),
+      false,
+      icon,
+      keys,
+    );
+  const inTable = editor.isActive("table");
   const divider = <span className="rich-divider" aria-hidden="true" />;
   return (
     <div className="rich-editor continuous-editor">
@@ -275,79 +292,16 @@ export function RichEditor(props: {
           ))}
         </select>
         {divider}
-        {button(
-          "加粗",
-          () => editor.chain().focus().toggleBold().run(),
-          editor.isActive("bold"),
-          false,
-          "bold",
-          "B",
-        )}
-        {button(
-          "斜体",
-          () => editor.chain().focus().toggleItalic().run(),
-          editor.isActive("italic"),
-          false,
-          "italic",
-          "I",
-        )}
-        {button(
-          "删除线",
-          () => editor.chain().focus().toggleStrike().run(),
-          editor.isActive("strike"),
-          false,
-          "strike",
-          "Shift+S",
-        )}
-        {button(
-          "行内代码",
-          () => editor.chain().focus().toggleCode().run(),
-          editor.isActive("code"),
-          false,
-          "code",
-          "E",
-        )}
+        {format("加粗", (c) => c.toggleBold(), "bold", "B")}
+        {format("斜体", (c) => c.toggleItalic(), "italic", "I")}
+        {format("删除线", (c) => c.toggleStrike(), "strike", "Shift+S")}
+        {format("行内代码", (c) => c.toggleCode(), "code", "E")}
         {divider}
-        {button(
-          "无序列表",
-          () => editor.chain().focus().toggleBulletList().run(),
-          editor.isActive("bulletList"),
-          false,
-          "list",
-          "Shift+8",
-        )}
-        {button(
-          "有序列表",
-          () => editor.chain().focus().toggleOrderedList().run(),
-          editor.isActive("orderedList"),
-          false,
-          "ordered",
-          "Shift+7",
-        )}
-        {button(
-          "任务列表",
-          () => editor.chain().focus().toggleTaskList().run(),
-          editor.isActive("taskList"),
-          false,
-          "tasks",
-          "Shift+9",
-        )}
-        {button(
-          "引用",
-          () => editor.chain().focus().toggleBlockquote().run(),
-          editor.isActive("blockquote"),
-          false,
-          "quote",
-          "Shift+B",
-        )}
-        {button(
-          "代码块",
-          () => editor.chain().focus().toggleCodeBlock().run(),
-          editor.isActive("codeBlock"),
-          false,
-          "code-block",
-          "Alt+C",
-        )}
+        {format("无序列表", (c) => c.toggleBulletList(), "bulletList", "Shift+8", "list")}
+        {format("有序列表", (c) => c.toggleOrderedList(), "orderedList", "Shift+7", "ordered")}
+        {format("任务列表", (c) => c.toggleTaskList(), "taskList", "Shift+9", "tasks")}
+        {format("引用", (c) => c.toggleBlockquote(), "blockquote", "Shift+B", "quote")}
+        {format("代码块", (c) => c.toggleCodeBlock(), "codeBlock", "Alt+C", "code-block")}
         {divider}
         {button(
           "链接",
@@ -368,7 +322,7 @@ export function RichEditor(props: {
               .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
               .run(),
           false,
-          editor.isActive("table"),
+          inTable,
           "table",
         )}
         {divider}
@@ -388,19 +342,13 @@ export function RichEditor(props: {
           "redo",
           "Shift+Z",
         )}
-        {editor.isActive("table") && (
+        {inTable && (
           <div className="rich-table-tools">
-            {button("增加行", () => editor.chain().focus().addRowAfter().run())}
-            {button("增加列", () =>
-              editor.chain().focus().addColumnAfter().run(),
-            )}
-            {button("删除行", () => editor.chain().focus().deleteRow().run())}
-            {button("删除列", () =>
-              editor.chain().focus().deleteColumn().run(),
-            )}
-            {button("删除表格", () =>
-              editor.chain().focus().deleteTable().run(),
-            )}
+            {format("增加行", (c) => c.addRowAfter())}
+            {format("增加列", (c) => c.addColumnAfter())}
+            {format("删除行", (c) => c.deleteRow())}
+            {format("删除列", (c) => c.deleteColumn())}
+            {format("删除表格", (c) => c.deleteTable())}
           </div>
         )}
       </div>
