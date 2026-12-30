@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import { useSubmission } from "../hooks/submission";
 import { api, write } from "../data/session";
 import { rootOptions } from "../data/listing";
-import { uid, type Section } from "../data/types";
+import { sessionOperation } from "../data/requests";
+import type { Section } from "../data/types";
 import { useLibrary } from "../data/context";
 import { savePendingEditor } from "../data/pending-editor";
 import { FolderSelect } from "./FolderPicker";
@@ -98,15 +99,13 @@ export function AnalysisActions({
                 due_date: drafts[index].due || null,
               };
         const key = `gulunote.action.${requestId}.${JSON.stringify(value)}`;
-        const operation = sessionStorage.getItem(key) || uid();
-        sessionStorage.setItem(key, operation);
+        const operation = sessionOperation(key);
         if (noteId) await savePendingEditor(noteId);
         const r = await write(`/ai/requests/${requestId}/actions`, {
           ...value,
-          operation_id: operation,
+          operation_id: operation.id,
         });
-        if (sessionStorage.getItem(key) === operation)
-          sessionStorage.removeItem(key);
+        operation.clear();
         setCreated((old = []) =>
           old.some((c) => c.id === r.id) ? old : [...old, r],
         );

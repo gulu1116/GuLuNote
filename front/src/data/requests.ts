@@ -5,6 +5,36 @@ import { uid } from "./types";
 
 export const batchesPath = "/ai/organization/batches";
 
+// A late response may only clear the operation it sent.
+function remember(key: string, value: string) {
+  sessionStorage.setItem(key, value);
+  return () => {
+    if (sessionStorage.getItem(key) === value) sessionStorage.removeItem(key);
+  };
+}
+
+export function sessionOperation(key: string) {
+  const id = sessionStorage.getItem(key) || uid();
+  return { id, clear: remember(key, id) };
+}
+
+// Ordinary writes and reviewed applications can start over after a client error.
+export async function submitOperation<T>(
+  key: string,
+  send: (id: string) => Promise<T>,
+) {
+  const { id, clear } = sessionOperation(key);
+  try {
+    const result = await send(id);
+    clear();
+    return result;
+  } catch (e) {
+    const status = (e as { status?: number }).status;
+    if (status && status < 500) clear();
+    throw e;
+  }
+}
+
 type QuestionIntent = {
   operation: string;
   library: string;
@@ -101,10 +131,7 @@ export async function prepareAI(
     if (signal?.aborted) throw new DOMException("已停止", "AbortError");
     if (!allowed() || !isOnline()) throw Error("连接或权限已变化，请重新确认");
     const saved = JSON.stringify([{ operation, library, version, authorization }]);
-    sessionStorage.setItem(key, saved);
-    const clear = () => {
-      if (sessionStorage.getItem(key) === saved) sessionStorage.removeItem(key);
-    };
+    const clear = remember(key, saved);
     try {
       // 已刷新过授权，禁用通用的 CSRF 自动重试，避免在换证后重送原号。
       const result = await api(
@@ -144,20 +171,9 @@ export async function writeRecoverable(
   if (!boot) await connect();
   const key = `gulunote.request.${JSON.stringify([boot.library_epoch, path, context, data])}`;
   if (path === "/ai/questions") return submitAI(key, data, path, delivery);
-  const operation = sessionStorage.getItem(key) || uid();
-  sessionStorage.setItem(key, operation);
-  const clear = () => {
-    if (sessionStorage.getItem(key) === operation) sessionStorage.removeItem(key);
-  };
-  try {
-    const result = await write(path, { ...data, operation_id: operation });
-    clear();
-    return result;
-  } catch (e) {
-    const status = (e as { status?: number }).status;
-    if (status && status < 500) clear();
-    throw e;
-  }
+  return submitOperation(key, (operation_id) =>
+    write(path, { ...data, operation_id }),
+  );
 }
 
 async function receipt(body: any) {

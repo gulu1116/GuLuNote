@@ -2,7 +2,7 @@ import type { AIRequest } from "./providers";
 import { pollStatus } from "./observe";
 import { originalProof } from "./scope-preview";
 import { savePendingEditor } from "../data/pending-editor";
-import { uid } from "../data/types";
+import { submitOperation } from "../data/requests";
 import { useCallback, useEffect, useState } from "react";
 import { api, write } from "../data/session";
 
@@ -103,7 +103,7 @@ export async function applyAnalysis(
   await savePendingEditor(result.analysis.note_id);
   const payload = application(result, folder, tags);
   const key = `gulunote.apply.${result.id}.${JSON.stringify(payload)}`;
-  const response = await submitApplication(key, (operation_id) =>
+  const response = await submitOperation(key, (operation_id) =>
     write(`/ai/analyses/${result.id}/apply`, {
       ...payload,
       ...originalProof(result.apply_origin),
@@ -124,7 +124,7 @@ export async function applySuggestions(choices: Suggestion[]) {
   const key =
     "gulunote.apply.group." +
     JSON.stringify(entries.map(({ result, payload }) => [result.id, payload]));
-  return submitApplication<{
+  return submitOperation<{
     items: Record<string, { applied?: boolean; error?: string }>;
   }>(key, (operation_id) =>
     write("/ai/organization/apply", {
@@ -137,27 +137,4 @@ export async function applySuggestions(choices: Suggestion[]) {
       ),
     }),
   );
-}
-
-async function submitApplication<T>(
-  key: string,
-  send: (id: string) => Promise<T>,
-) {
-  const operation = sessionStorage.getItem(key) || uid();
-  sessionStorage.setItem(key, operation);
-  const clear = () => {
-    if (sessionStorage.getItem(key) === operation) sessionStorage.removeItem(key);
-  };
-  try {
-    const response = await send(operation);
-    clear();
-    return response;
-  } catch (e) {
-    if (
-      (e as { status?: number }).status &&
-      (e as { status: number }).status < 500
-    )
-      clear();
-    throw e;
-  }
 }
