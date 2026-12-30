@@ -211,7 +211,8 @@ function ConversionDialog({
       (capture
         ? "图片记录 · " + capture.day_key + " " + timeLabel(capture)
         : ""));
-  const [title, setTitle] = useState(() => suggestion(line));
+  const [rawTitle, setTitle] = useState(() => suggestion(line));
+  const title = rawTitle.trim();
   const [type, target] = useState<Target["target_type"]>("task");
   const [section, setSection] = useState<Section>("inbox");
   const [folder, setFolder] = useState("");
@@ -240,10 +241,10 @@ function ConversionDialog({
       if (kind === "note") await guardNote(origin.id, origin.library_epoch);
       const fields =
         type === "project"
-          ? { title: title.trim() }
+          ? { title }
           : type === "task"
             ? {
-                title: title.trim(),
+                title,
                 note_ids: source && keep ? [source] : [],
                 plan_kind: plan ? "day" : "none",
                 plan_start: plan || null,
@@ -251,7 +252,7 @@ function ConversionDialog({
                 end_at: end || null,
               }
             : {
-                title: title.trim(),
+                title,
                 folder_id: folder || rootFolderId(sectionRoots(), section),
                 note_type: noteType || null,
                 tag_ids: tags,
@@ -378,9 +379,9 @@ function ConversionDialog({
           )}
           <label>
             标题
-            <input {...bindValue(title, setTitle)} />
+            <input {...bindValue(rawTitle, setTitle)} />
           </label>
-          {title.length > 512 && (
+          {rawTitle.length > 512 && (
             <small>标题最多 512 字，请缩短标题，全文仍保留</small>
           )}
           {type === "project" ? (
@@ -516,7 +517,7 @@ function ConversionDialog({
             primaryButton(
               "预览转化",
               () => void review(),
-              busy || !title.trim() || title.length > 512,
+              busy || !title || rawTitle.length > 512,
             )
           )}
         </div>

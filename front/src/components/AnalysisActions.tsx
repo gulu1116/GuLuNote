@@ -20,6 +20,7 @@ export type ActionItem = {
   due_date?: string | null;
 };
 type Created = { id: string; kind: "note" | "task"; item_index?: number };
+type Artifact = { entity_id: string; entity_kind: Created["kind"]; item_index: number };
 
 export function AnalysisActions({
   requestId,
@@ -38,6 +39,7 @@ export function AnalysisActions({
 }) {
   const { data, reload, notify } = useLibrary();
   const formId = useId();
+  const path = `/ai/requests/${requestId}/actions`;
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState(() =>
     items.map((i) => ({ ...i, plan: "", due: i.due_date || "" })),
@@ -55,13 +57,16 @@ export function AnalysisActions({
   const { busy, active, error, setError, submit } = useSubmission();
   const saved = created?.find((c) => c.kind === "note");
   const tasks = created?.filter((c) => c.kind === "task") ?? [];
+  const added = new Set(tasks.map((c) => c.item_index));
+  const noteTitle = open ? title.trim() : "";
+  const canSave = !busy && !!noteTitle && !!body.trim();
   // 历史问答按需读取，避免打开长对话时每条回答都请求一次。
   useEffect(() => {
     if ((defer && !open) || created) return;
     return observeResult(
-      api(`/ai/requests/${requestId}/actions`),
+      api<{ items: Artifact[] }>(path),
       (r) => {
-        const rows: Created[] = r.items.map((a: any) => ({
+        const rows = r.items.map((a) => ({
           id: a.entity_id,
           kind: a.entity_kind,
           item_index: a.item_index,
@@ -77,7 +82,7 @@ export function AnalysisActions({
         setError(e.message);
       },
     );
-  }, [requestId, open, created, defer, notify]);
+  }, [path, open, created, defer, notify]);
   const save = (kind: "note" | "task", index = 0) =>
     submit({
       key: `${kind}:${index}`,
@@ -87,7 +92,7 @@ export function AnalysisActions({
             ? {
                 kind,
                 item_index: 0,
-                title: title.trim(),
+                title: noteTitle,
                 body,
                 folder_id: folderId || rootFolderId(sectionRoots(), section),
               }
@@ -101,7 +106,7 @@ export function AnalysisActions({
         const key = `gulunote.action.${requestId}.${JSON.stringify(value)}`;
         const operation = sessionOperation(key);
         if (noteId) await savePendingEditor(noteId);
-        const r = await write(`/ai/requests/${requestId}/actions`, {
+        const r = await write(path, {
           ...value,
           operation_id: operation.id,
         });
@@ -168,13 +173,11 @@ export function AnalysisActions({
               {secondaryButton(
                 active === `task:${i}`
                   ? "正在添加"
-                  : tasks.some((c) => c.item_index === i)
+                  : added.has(i)
                     ? "已添加这项待办"
                     : "添加这项待办",
                 () => void save("task", i),
-                busy ||
-                  !item.title.trim() ||
-                  tasks.some((c) => c.item_index === i),
+                busy || !item.title.trim() || added.has(i),
               )}
             </div>
           ))}
@@ -218,7 +221,7 @@ export function AnalysisActions({
                 className="primary"
                 form={formId}
                 type="submit"
-                disabled={busy || !title.trim() || !body.trim()}
+                disabled={!canSave}
               >
                 {busy ? "正在保存…" : "保存笔记"}
               </button>
@@ -230,7 +233,7 @@ export function AnalysisActions({
             className="save-answer"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!busy && title.trim() && body.trim()) void save("note");
+              if (canSave) void save("note");
             }}
           >
             <fieldset disabled={busy}>

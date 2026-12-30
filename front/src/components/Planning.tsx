@@ -314,21 +314,22 @@ export function Planning({
       return;
     void move({ ...m, to: day });
   }
+  const draftTitle = draft.trim();
   async function quick(day: string, schedule: boolean) {
     if (disabled) return;
     if (schedule) {
       const start = offsets(day + "T09:00", zone)[0] || day;
       create({
-        ...newTask(draft.trim(), start),
+        ...newTask(draftTitle, start),
         endAt: day,
         due: day,
         taskType: "schedule",
       });
     } else if (
-      draft.trim() &&
+      draftTitle &&
       (await perform({
         type: "task.create",
-        task: newTask(draft.trim(), day),
+        task: newTask(draftTitle, day),
         scope: data!.taskScope,
       }))
     ) {
@@ -483,7 +484,7 @@ export function Planning({
               }}
             />
             {view !== "schedule" && (
-              <button className="primary" disabled={!draft.trim() || disabled}>
+              <button className="primary" disabled={!draftTitle || disabled}>
                 添加
               </button>
             )}
@@ -501,7 +502,7 @@ export function Planning({
                 className="icon-btn quick-options"
                 title="设置排期、提醒与说明"
                 aria-label="详细设置"
-                onClick={() => create(newTask(draft.trim(), day))}
+                onClick={() => create(newTask(draftTitle, day))}
                 disabled={disabled}
               >
                 <Icon name="sliders" />

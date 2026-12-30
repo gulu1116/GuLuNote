@@ -173,6 +173,7 @@ export function Assistant() {
   const [question, setQuestion] = useState(
     initial?.question ?? (initial?.workflow ? workflowPrompts[initial.workflow] : ""),
   );
+  const trimmedQuestion = question.trim();
   const [range, setRange] = useState(() => ({
     scope: initial?.scope || "all",
     selected: initial?.selected || [],
@@ -397,7 +398,7 @@ export function Assistant() {
   }
   const startNew = async () => {
     if (
-      question.trim() &&
+      trimmedQuestion &&
       !(await discard("放弃未发送的问题并新建对话？", "新建对话"))
     )
       return;
@@ -447,7 +448,7 @@ export function Assistant() {
       });
       setEntries([]);
       setNotice(
-        question.trim() ? "已保留输入，请核对当前对话的服务和资料。" : "",
+        trimmedQuestion ? "已保留输入，请核对当前对话的服务和资料。" : "",
       );
       setIncludeGlobal(!!c.scope.include_global);
       setGlobalSession(!!c.scope.include_global);
@@ -570,7 +571,7 @@ export function Assistant() {
     !historyLoading;
   const changesSession = !!sessionId && includeGlobal !== globalSession;
   const submit = async (retry?: string) => {
-    const text = retry || question.trim();
+    const text = retry || trimmedQuestion;
     if (!text || locked || !ready || empty) return;
     const id = "draft-" + uid();
     const previous = changesSession ? undefined : sessionId || undefined;
@@ -578,7 +579,7 @@ export function Assistant() {
     followBottom.current = true;
     setNotice("");
     setError("");
-    if (!retry || question.trim() === text) setQuestion("");
+    if (!retry || trimmedQuestion === text) setQuestion("");
     const current: Entry = {
       id,
       question: text,
@@ -1084,7 +1085,7 @@ export function Assistant() {
                     <button
                       className="secondary"
                       key={key}
-                      disabled={summary && !!question.trim() && !prompts.has(question)}
+                      disabled={summary && !!trimmedQuestion && !prompts.has(question)}
                       onClick={() => {
                         chooseWorkflow(key);
                         if (summary)
@@ -1126,8 +1127,8 @@ export function Assistant() {
               !demoMode && enabled
                 ? async (text) => {
                     if (
-                      question.trim() &&
-                      question.trim() !== text &&
+                      trimmedQuestion &&
+                      trimmedQuestion !== text &&
                       !(await discard(
                         "用原问题替换正在输入的内容？",
                         "替换输入",
@@ -1223,7 +1224,7 @@ export function Assistant() {
                 className="primary send-question"
                 aria-label="发送问题"
                 title="发送问题"
-                disabled={!question.trim() || locked || !ready || empty}
+                disabled={!trimmedQuestion || locked || !ready || empty}
               >
                 <Icon name="up" />
               </button>

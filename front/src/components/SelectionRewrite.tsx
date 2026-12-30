@@ -23,6 +23,7 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
   const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const stale =
     String(note.revision) !== String(job.selection?.source_revision);
+  const cannotApply = busy || stale || !!operation || !draft.trim();
   const apply = (action: "replace" | "append") =>
     submit(async () => {
       await savePendingEditor(note.id);
@@ -65,12 +66,12 @@ function RewritePreview({ job, note }: { job: WorkflowJob; note: Note }) {
         {primaryButton(
           "确认替换选段",
           () => void apply("replace"),
-          busy || stale || !!operation || !draft.trim(),
+          cannotApply,
         )}
         {secondaryButton(
           "确认追加在选段后",
           () => void apply("append"),
-          busy || stale || !!operation || !draft.trim(),
+          cannotApply,
         )}
         {secondaryButton(
           "复制建议稿",

@@ -627,7 +627,8 @@ function APIModel({
       setLoading(false);
     }
   };
-  const changed = value.trim() !== p.model;
+  const modelName = value.trim();
+  const changed = modelName !== p.model;
   return (
     <>
       <div className="account-address">
@@ -678,8 +679,8 @@ function APIModel({
         {changed &&
           primaryButton(
             "应用模型",
-            () => void onSave(value.trim()),
-            disabled || loading || !value.trim(),
+            () => void onSave(modelName),
+            disabled || loading || !modelName,
           )}
       </div>
       {!changed && children}

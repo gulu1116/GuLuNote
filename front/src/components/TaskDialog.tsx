@@ -119,16 +119,17 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
   }
   const additions = noteAdditions(data!.notes, add);
   const plannedDate = planDate(draft.period, draft.date);
+  const trimmedTitle = draft.title.trim();
   const fields = taskDiff(base, {
     ...draft,
-    title: draft.title === base.title ? base.title : draft.title.trim(),
+    title: draft.title === base.title ? base.title : trimmedTitle,
     date: plannedDate,
   });
   const dirty = !!(add.length || remove.length || Object.keys(fields).length);
   const timing = previewTiming(draft, zone);
   const invalid =
     timing.invalid ||
-    !draft.title.trim() ||
+    !trimmedTitle ||
     !!additions.missing.length ||
     (draft.period !== "none" && !plannedDate);
   function reset(row: Task) {

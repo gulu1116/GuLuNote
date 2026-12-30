@@ -108,6 +108,8 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
       (project && !d.projects.some((x) => x.id === project)) ||
       (area && !d.areas.some((x) => x.id === area)),
     );
+  const viewTitle = name?.trim() || "";
+  const cannotSave = c.busy || !viewTitle || !!restricted;
   const ownerScope = scope(d, kind, extra.project, extra.area);
   const source = kind === "clip" ? d.clips.filter((x) => !x.archived) : d[`${kind}s`];
   const matches = scope(d, kind, project, area);
@@ -346,9 +348,9 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           className="resource-tools view-naming"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!name.trim() || c.busy || restricted) return;
+            if (cannotSave) return;
             void c
-              .save("views", { title: name.trim(), filters: f })
+              .save("views", { title: viewTitle, filters: f })
               .then((r) => navigate("/resources/views/" + r.id + "?" + params))
               .catch(() => {});
           }}
@@ -367,7 +369,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           />
           <button
             className="primary"
-            disabled={c.busy || !name.trim() || !!restricted}
+            disabled={cannotSave}
           >
             保存
           </button>

@@ -180,6 +180,7 @@ export default function Dates() {
         Number(y.pinned) - Number(x.pinned) ||
         Math.abs(x.days) - Math.abs(y.days),
     );
+  const title = draft?.title.trim();
   const next = draft && nextDay(draft, b.today);
   const hour = new Intl.DateTimeFormat("en-GB", {
     timeZone: b.timezone,
@@ -331,12 +332,10 @@ export default function Dates() {
                 placeholder="例如，毕业旅行"
               />
             </label>
-            {b.items.some(
-              (r) =>
-                r.id !== editing?.id &&
-                draft.title.trim() &&
-                r.title === draft.title.trim(),
-            ) && <small>已存在同名记录，可以继续创建。</small>}
+            {!!title &&
+              b.items.some((r) => r.id !== editing?.id && r.title === title) && (
+                <small>已存在同名记录，可以继续创建。</small>
+              )}
             <div className="oc-flex">
               <label>
                 显示
@@ -405,7 +404,7 @@ export default function Dates() {
                   ),
                 )}
             {alert}
-            <button className="primary" disabled={busy || !draft.title.trim()}>
+            <button className="primary" disabled={busy || !title}>
               保存
             </button>
           </form>

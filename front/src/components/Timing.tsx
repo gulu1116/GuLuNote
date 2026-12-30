@@ -228,19 +228,16 @@ export function CreateTask({
   const [scope] = useState(data!.taskScope);
   const zone = data!.preferences?.timezone || "Asia/Shanghai";
   const preview = previewTiming(draft, zone);
+  const title = draft.title.trim();
   async function save() {
-    if (
-      busy ||
-      !draft.title.trim() ||
-      previewReminders(draft, zone)?.error ||
-      timingError(draft, zone)
-    )
+    // Reminder availability can change independently of this draft.
+    if (busy || !title || previewReminders(draft, zone)?.error || preview.error)
       return;
     wait(true);
     try {
       await runTask({
         type: "task.create",
-        task: { ...draft, title: draft.title.trim() },
+        task: { ...draft, title },
         scope,
       });
       close(true);
@@ -260,7 +257,7 @@ export function CreateTask({
       footer={primaryButton(
         "创建事项",
         () => void save(),
-        busy || !draft.title.trim() || preview.invalid,
+        busy || !title || preview.invalid,
       )}
     >
       <label>

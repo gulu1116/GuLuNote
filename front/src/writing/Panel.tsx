@@ -235,13 +235,14 @@ export function WritingPanel({
     if (from === to) return fail("请先在正文中选中一段文字。");
     void commit(action, { offset: offset(from), body: body.slice(from, to) });
   }
+  const hasText = useMemo(() => !!text.trim(), [text]);
   const remaining = s ? Math.max(0, Math.ceil((s.end - now) / 1000)) : 0;
   return (
     <Inspector
       title="创作"
       onClose={async () => {
         if (
-          !text.trim() ||
+          !hasText ||
           (await discard("草稿尚未保存，关闭后会放弃当前输入。", "放弃输入"))
         )
           close();
@@ -273,7 +274,7 @@ export function WritingPanel({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (text.trim())
+                if (hasText)
                   void commit(
                     editing ? "edit" : "add",
                     { title: name, body: text },
@@ -305,7 +306,7 @@ export function WritingPanel({
                 }}
               />
               <div className="action-row">
-                <button disabled={busy || !text.trim()} className="primary">
+                <button disabled={busy || !hasText} className="primary">
                   {editing ? "保存修改" : "保存草稿"}
                 </button>
                 {editing ? (
@@ -394,7 +395,7 @@ export function WritingPanel({
                     "编辑",
                     async () => {
                       if (
-                        !text.trim() ||
+                        !hasText ||
                         (await discard(
                           "放弃当前输入并编辑这条草稿？",
                           "放弃输入",
