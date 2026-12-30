@@ -7364,4 +7364,24 @@ it("全局提问的预览与确认仅发送全局标识，不沿用原资料或�
   const global = { kind: "all", include_global: true };
   const local = { kind: "all", include_archived: false };
   expect(sent).toEqual([global, global, local, local]);
+
+  const notes = ["z", "a", "z"];
+  const taskIds = ["t2", "t1", "t2"];
+  for (const exactMaterials of [false, true])
+    await server.askServer(
+      "问题", notes, new AbortController().signal, undefined, true, undefined,
+      { providerId: "one", exactMaterials, taskIds, includeTasks: true, pdfIds: ["file"] },
+    );
+  const ordinary = {
+    kind: "selected_notes", note_ids: ["a", "z"], include_archived: true,
+    include_tasks: true, task_ids: ["t2", "t1", "t2"], pdf_asset_ids: ["file"],
+  };
+  const exact = {
+    kind: "selected_objects", note_ids: ["a", "z", "z"], include_tasks: true,
+    task_ids: ["t1", "t2", "t2"], include_archived: true,
+  };
+  // Field order participates in the persisted key used to retrieve receipts.
+  expect(JSON.stringify(sent.slice(4))).toBe(JSON.stringify([ordinary, ordinary, exact, exact]));
+  expect(notes).toEqual(["z", "a", "z"]);
+  expect(taskIds).toEqual(["t2", "t1", "t2"]);
 });

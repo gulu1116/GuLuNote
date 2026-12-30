@@ -14,7 +14,8 @@ import {
   recoveryScope,
   write,
 } from "./session";
-import { uid } from "./types";
+import { type QuestionOptions, uid } from "./types";
+import { findNote } from "../lib/domain";
 
 // 只为这次用户确认生成登录请求。新增服务要等本地记录落库后才有服务 ID。
 export async function confirmCodexLogin(method: "browser" | "device") {
@@ -94,49 +95,47 @@ export async function waitAI(
     throw e;
   }
 }
+function noteScope(scope: string | string[]) {
+  if (Array.isArray(scope))
+    return { kind: "selected_notes", note_ids: [...new Set(scope)].sort() };
+  if (scope === "all") return { kind: "all" };
+  const section = sectionByCode(boot.sections, scope);
+  if (section) return { kind: "section", section_id: section.id };
+  return findNote(state.notes, scope)
+    ? { kind: "selected_notes", note_ids: [scope] }
+    : { kind: "folder", folder_id: scope };
+}
+
+export type QuestionDelivery = [
+  signal: AbortSignal,
+  onProgress?: (r: any) => void,
+  includeArchived?: boolean,
+  sessionId?: string,
+  options?: QuestionOptions,
+];
+
 export async function askServer(
   question: string,
   scope: string | string[],
-  signal: AbortSignal,
-  onProgress?: (r: any) => void,
-  includeArchived = false,
-  sessionId?: string,
-  options: import("./types").QuestionOptions = {},
+  ...delivery: QuestionDelivery
 ) {
-  const section =
-    typeof scope === "string" ? sectionByCode(boot.sections, scope) : undefined;
-  const selected = Array.isArray(scope)
-    ? { kind: "selected_notes", note_ids: [...new Set(scope)].sort() }
-    : scope === "all"
-      ? { kind: "all" }
-      : section
-        ? { kind: "section", section_id: section.id }
-        : state.notes.some((n) => n.id === scope)
-          ? { kind: "selected_notes", note_ids: [scope] }
-          : { kind: "folder", folder_id: scope };
+  const [signal, onProgress, includeArchived = false, sessionId, options = {}] =
+    delivery;
+  const { taskIds, projectIds, collectionId, includeTasks, pdfIds, pdfPages } =
+    options;
   const scopeValue = options.includeGlobal
     ? { kind: "all", include_global: true }
     : options.exactMaterials
       ? {
-          ...exactScope(
-            Array.isArray(scope) ? scope : [],
-            options.taskIds,
-            options.projectIds,
-          ),
+          ...exactScope(Array.isArray(scope) ? scope : [], taskIds, projectIds),
           include_archived: includeArchived,
         }
       : {
-          ...selected,
+          ...noteScope(scope),
           include_archived: includeArchived,
-          ...(options.collectionId
-            ? { collection_id: options.collectionId }
-            : {}),
-          ...(options.includeTasks
-            ? { include_tasks: true, task_ids: options.taskIds }
-            : {}),
-          ...(options.pdfIds?.length
-            ? { pdf_asset_ids: options.pdfIds, pdf_pages: options.pdfPages }
-            : {}),
+          ...(collectionId && { collection_id: collectionId }),
+          ...(includeTasks && { include_tasks: true, task_ids: taskIds }),
+          ...(pdfIds?.length && { pdf_asset_ids: pdfIds, pdf_pages: pdfPages }),
         };
   // The provider lookup can outlive a restore, sign-in or change of grants.
   const access = recoveryScope();

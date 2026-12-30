@@ -4,7 +4,7 @@ import type { Input } from "./edit-session";
 import { draftPut, draftGet } from "./drafts";
 import { executeServer, type Command } from "./commands";
 import { uploadServer } from "./uploads";
-import { askServer } from "./ai";
+import { askServer, type QuestionDelivery } from "./ai";
 import { openDB } from "idb";
 import { atomicWrite, startWrite } from "./idb";
 import { seed } from "./seed";
@@ -225,22 +225,10 @@ export async function askLibrary(
   question: string,
   scope: string | string[],
   data: LibraryData,
-  signal: AbortSignal,
-  onProgress?: (r: any) => void,
-  includeArchived = false,
-  sessionId?: string,
-  options: import("./types").QuestionOptions = {},
+  ...delivery: QuestionDelivery
 ): Promise<Answer> {
-  if (!demoMode)
-    return askServer(
-      question,
-      scope,
-      signal,
-      onProgress,
-      includeArchived,
-      sessionId,
-      options,
-    );
+  if (!demoMode) return askServer(question, scope, ...delivery);
+  const [signal, , includeArchived] = delivery;
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(resolve, 500);
     signal.addEventListener(
