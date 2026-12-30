@@ -2,46 +2,27 @@
 
 from fastapi import Request, Query
 from sqlalchemy import select
-from app.core.types import Empty, uid, now, iso
+from app.core.types import Empty, iso
 from app.core.errors import require
 from app.infrastructure.schema import id_key
 from .commands import BATCH_LIMIT, BatchSelection, Confirmed
 from .history import readable, snapshots
 from app.http import response, write_command
 from .schema import batches, operations, organization_drafts
-from . import service, organization, scope
+from . import organization
 
+
+# Preserve the qualified OpenAPI schema name alongside workspace_settings.Batch.
 class Batch(BatchSelection, Confirmed):
     pass
 
 
-def register(app):
+def register(app, submit):
     db = app.state.db
 
     @app.post("/api/v1/ai/organization/batches")
     def create(cmd: Batch, request: Request):
-        def action(tx):
-            plans = scope.review(db, tx, cmd)
-            bid, items = uid(), []
-            for id, plan in zip(cmd.note_ids, plans, strict=True):
-                note = plan.evidence[0]
-                result = service.persist(tx, plan)
-                items.append(
-                    {"note_id": id, "title": note["title"], "request_id": result["request_id"]}
-                )
-            tx.conn.execute(
-                batches.insert().values(
-                    id=bid,
-                    library_id=tx.lid,
-                    epoch=tx.epoch,
-                    provider_id=cmd.provider_id,
-                    items_json=items,
-                    created_at=now(),
-                )
-            )
-            return {"id": bid}
-
-        return write_command(request, cmd, action, status=202)
+        return submit(request, cmd)
 
     @app.get("/api/v1/ai/organization/batches")
     def history(request: Request, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):

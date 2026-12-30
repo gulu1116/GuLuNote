@@ -15,8 +15,8 @@ from .commands import Analysis, ApplySelection, Question
 from .history import analysis_state, event_pending, readable, snapshots, successful_analysis
 from app.infrastructure.schema import jobs
 from .schema import providers, requests
-from . import service, scope
-from .organization_routes import Batch
+from . import organization_routes, scope
+from .submission import persist
 from .provider import validate_endpoint, normalize_endpoint
 
 
@@ -259,7 +259,7 @@ def register(app):
         return response(request, result)
 
     @app.post("/api/v1/ai/scope-preview")
-    def preview(cmd: Question | Analysis | Batch, request: Request):
+    def preview(cmd: Question | Analysis | organization_routes.Batch, request: Request):
         from app.infrastructure.uow import locked_library
 
         with locked_library(db) as tx:
@@ -268,7 +268,7 @@ def register(app):
 
     def submit(request, cmd):
         return write_command(
-            request, cmd, lambda tx: service.persist(tx, scope.review(db, tx, cmd)[0]), status=202,
+            request, cmd, lambda tx: persist(tx, cmd, scope.review(db, tx, cmd)), status=202,
         )
 
     @app.post("/api/v1/ai/questions")
@@ -404,6 +404,4 @@ def register(app):
 
         return write_command(request, cmd, lambda tx: apply_group(tx, cmd.items))
 
-    from .organization_routes import register as register_organization
-
-    register_organization(app)
+    organization_routes.register(app, submit)

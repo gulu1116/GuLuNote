@@ -241,6 +241,91 @@ def test_deletion_redacts_batch_titles_even_with_padded_note_ids(client, db):
     assert history[0]["first_title"] == "已删除笔记"
 
 
+def test_batch_mixes_pending_analyses_in_input_order_and_writes_each_table_once(client, db, sql_calls):
+    from sqlalchemy import update
+    from ai_commands import confirmed_post, review, submit
+    from app.infrastructure.schema import jobs
+    from app.modules.ai.schema import batches, requests
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]["id"]
+    keys = [post(client, "/notes", title=str(i), markdown="资料").json()["data"]["id"] for i in range(8)]
+    route = "/ai/organization/batches"
+
+    def items(bid):
+        with db.engine.connect() as conn:
+            return conn.scalar(select(batches.c.items_json).where(batches.c.id == bid))
+
+    def active():
+        with db.engine.connect() as conn:
+            return dict(conn.execute(select(requests.c.id, requests.c.job_id)).all())
+
+    previous = send(client, route, provider_id=provider, note_ids=keys[::2])
+    reused = {r["note_id"]: r["request_id"] for r in items(previous["id"])}
+    expected = list(reversed(keys[:-1]))
+    body, _ = review(client, provider_id=provider, note_ids=expected)
+    sql_calls.clear()
+    batch = submit(client, body, "organization/batches")
+    statements = list(sql_calls)
+    assert submit(client, body, "organization/batches") == batch
+    result = items(batch["id"])
+    assert [i["note_id"] for i in result] == expected
+    assert all(i["request_id"] == reused[i["note_id"]] for i in result if i["note_id"] in reused)
+    before = active()
+    assert len(before) == len(expected) and set(before) == {r["request_id"] for r in result}
+
+    # A conflict in the last item must leave no new request or job for the first.
+    with db.engine.begin() as conn:
+        jid = before[reused[keys[0]]]
+        payload = conn.scalar(select(jobs.c.payload_json).where(jobs.c.id == jid))
+        conn.execute(update(jobs).where(jobs.c.id == jid).values(
+            payload_json={**payload, "feature_version": "stale"}
+        ))
+    conflict = confirmed_post(client, route, provider_id=provider, note_ids=[keys[-1], keys[0]])
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "ANALYSIS_BUSY"
+    assert active() == before
+    with db.engine.connect() as conn:
+        assert set(conn.scalars(select(jobs.c.id).where(jobs.c.type == "ai_analysis"))) == set(before.values())
+    for table in ("jobs", "ai_requests", "ai_citations", "ai_analyses"):
+        assert sum(q.startswith(f"INSERT INTO {table} ") for q in statements) == 1
+    assert sum("JOIN ai_analyses" in q for q in statements) == 1
+
+
+def test_organization_batch_rolls_back_every_insert_and_can_retry(client):
+    from sqlalchemy import event
+    from ai_commands import review, submit
+    from app.core.errors import Problem
+    from app.infrastructure.schema import heads, jobs, receipts
+    from app.modules.ai.schema import requests, citations, analyses, batches
+
+    enable(client)
+    provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]["id"]
+    keys = [post(client, "/notes", markdown="正文").json()["data"]["id"] for _ in range(3)]
+    body, _ = review(client, provider_id=provider, note_ids=keys)
+    engine = client.app.state.db.engine
+    tables = jobs, requests, citations, analyses, batches, receipts
+
+    def snapshot():
+        with engine.connect() as conn:
+            return [conn.execute(select(t).order_by(*t.primary_key)).all() for t in (*tables, heads)]
+
+    def stop(conn, cursor, query, *args):
+        if query.startswith(f"INSERT INTO {table.name} "):
+            raise Problem("INTERRUPTED", "simulate interruption")
+
+    before = snapshot()
+    for table in tables:
+        event.listen(engine, "after_cursor_execute", stop)
+        try:
+            response = client.post("/api/v1/ai/organization/batches", json=body)
+            assert response.status_code == 409 and response.json()["error"]["code"] == "INTERRUPTED"
+        finally:
+            event.remove(engine, "after_cursor_execute", stop)
+        assert snapshot() == before
+    result = submit(client, body, "organization/batches")
+    assert submit(client, body, "organization/batches") == result
+
+
 def test_batch_is_recoverable_and_each_note_can_fail_independently(client, db):
     enable(client)
     provider = post(client, "/providers", display_name="模拟", kind="mock").json()["data"]

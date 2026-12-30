@@ -1,74 +1,21 @@
-"""Submit reviewed AI requests and run fenced worker jobs."""
+"""Run fenced AI jobs and schedule follow-up work."""
 
-from app.modules import features
 from sqlalchemy import select, update
-from app.core.types import now, uid
+from app.core.types import uid
 from app.core.errors import require, Problem
 from app.infrastructure.uow import internal
 from app.modules.notes import service as notes
 from app.worker.jobs import enqueue, publish, fenced
-from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import jobs
 from .analysis_context import analyze_parts, MAX_PARTS
 from .configuration import provider
-from .schema import requests, citations, analyses, events, sessions
+from .schema import requests, analyses, events
+from .submission import persist
 from .provider import invoke
 from . import automation, rule_access, preparation, scope, workflow_generation, global_context
 from .commands import Analysis
 
 NO_MATCHES = "本次检索未找到足够依据，请补充关键词或调整范围。"
-
-
-def persist(tx, prepared):
-    r, payload, _, ev, _ = prepared
-    rid, sid, kind, question = r["id"], r["session_id"], r["kind"], r["question"]
-    if kind == "analysis":
-        evidence = ev[0]
-        existing = tx.conn.execute(
-            select(requests, jobs.c.payload_json).join(analyses, analyses.c.id == requests.c.id)
-            .join(jobs, jobs.c.id == requests.c.job_id).where(
-                requests.c.library_id == tx.lid, requests.c.epoch == tx.epoch,
-                requests.c.provider_id == r["provider_id"],
-                requests.c.provider_revision == r["provider_revision"],
-                analyses.c.note_id == evidence["note_id"],
-                analyses.c.source_revision == evidence["source_revision"],
-                jobs.c.state.in_(ACTIVE_JOBS),
-                jobs.c.payload_json["analysis_mode"].as_string() == payload["analysis_mode"],
-            )
-        ).mappings().first()
-        if existing:
-            old = existing["payload_json"]
-            require(old.get("frozen") and old["frozen"]["payloads"] == payload["frozen"]["payloads"]
-                    and old.get("apply_origin") == payload.get("apply_origin")
-                    and old.get("rule_id") == payload.get("rule_id")
-                    and old.get("rule_revision") == payload.get("rule_revision")
-                    and old.get("feature_version") == features.read(tx.conn, tx.library)[1]["version"],
-                    "ANALYSIS_BUSY", "这篇笔记已有不同授权的分析，请先核对")
-            return dict(request_id=existing["id"], session_id=existing["session_id"],
-                        state=existing["state"], job_id=existing["job_id"], reused=True)
-    if kind == "question" and not tx.conn.scalar(select(sessions.c.id).where(sessions.c.id == sid)):
-        tx.conn.execute(
-            sessions.insert().values(
-                id=sid, library_id=tx.lid, epoch=tx.epoch, title=question[:128], updated_at=now()
-            )
-        )
-    jid = enqueue(tx, "ai_" + kind, payload, "ai:" + rid, max_attempts=1)
-    tx.conn.execute(requests.insert().values(**r, job_id=jid, created_at=now()))
-    if ev:
-        tx.conn.execute(citations.insert(), ev)
-    if kind == "analysis":
-        n = prepared.members[ev[0]["note_id"]]
-        tx.conn.execute(
-            analyses.insert().values(
-                id=rid,
-                note_id=n["id"],
-                source_revision=n["revision"],
-                content_hash=n["content_hash"],
-                tree_revision=tx.head["tree_revision"],
-                state="queued",
-            )
-        )
-    return {"request_id": rid, "session_id": sid, "state": "queued", "job_id": jid}
 
 
 def prepare_automatic(tx, job):
@@ -120,7 +67,7 @@ def prepare_automatic(tx, job):
     # Suggestions may be applied manually later. Bind approval to the original revision.
     plan.payload["apply_origin"] = scope.apply_origin(scope.edit_rows(tx, [note])[note["id"]])
     plan.payload["rule_target_path"] = approval.target_path
-    created = persist(tx, plan)
+    created = persist(tx, cmd, [plan])
     if created.get("reused"):
         return {"skipped": "这篇笔记已有分析任务", "request_id": created["request_id"]}
     return {"request_id": created["request_id"]}
