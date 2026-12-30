@@ -1,12 +1,12 @@
 from collections import Counter, defaultdict
-from functools import cached_property
+from functools import cache, cached_property
 
-from sqlalchemy import delete, func, literal, select, true, update
+from sqlalchemy import bindparam, delete, func, literal, select, true, update
 from app.core.types import uid, name_parts
 from app.core.errors import require
 from app.infrastructure.schema import heads, id_key
 from app.infrastructure.uow import internal
-from .queries import blocked_descendants
+from .queries import blocked_descendants, descendants
 from .schema import sections, folders, closure
 
 
@@ -70,11 +70,25 @@ def folder(c, lid, id, *columns):
     return _visible(c.execute(query).first())._mapping
 
 
-def tree_revision(c, lid, id):
+@cache
+def _tree_query(impact: bool):
+    lid, fid = bindparam("lid"), bindparam("fid")
     query = _folder_query(lid, heads.c.tree_revision).outerjoin(
         heads, heads.c.library_id == folders.c.library_id
+    ).where(folders.c.id == fid)
+    if not impact:
+        return query
+    from app.modules.notes.schema import notes
+
+    ids = descendants(lid, fid)
+    return query.add_columns(
+        ids.with_only_columns(func.count()).label("folders"),
+        select(func.count()).where(notes.c.folder_id.in_(ids)).label("notes"),
     )
-    return str(_visible(c.execute(query.where(folders.c.id == id)).first()).tree_revision)
+
+
+def tree_status(c, lid, id, *, impact=False):
+    return _visible(c.execute(_tree_query(impact), {"lid": lid, "fid": id}).first())
 
 
 class NoteDestinations:

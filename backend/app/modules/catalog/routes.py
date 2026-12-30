@@ -40,12 +40,12 @@ def register(app):
         from app.infrastructure.pagination import query_page
 
         with db.snapshot() as c:
-            revision = service.tree_revision(c, db.identity(c)["id"], id)
+            status = service.tree_status(c, db.identity(c)["id"], id)
             query = select(folders).where(
                 folders.c.parent_id == id, folders.c.state == "active"
             ).order_by(folders.c.name_key_hash, folders.c.id)
             result = query_page(
-                c, query, cursor, limit, [id, revision],
+                c, query, cursor, limit, [id, str(status.tree_revision)],
                 (db.config.root / "secrets/session.key").read_bytes(),
             )
         result["items"] = [dict(r, revision=str(r["revision"])) for r in result["items"]]
@@ -53,18 +53,12 @@ def register(app):
 
     @app.get("/api/v1/folders/{id}/impact")
     def impact(id: str, request: Request):
-        from sqlalchemy import func
-        from app.modules.notes.schema import notes
-        from .queries import descendants
-
         with db.snapshot() as c:
-            lid = db.identity(c)["id"]
-            revision = service.tree_revision(c, lid, id)
-            ids = descendants(lid, id)
+            status = service.tree_status(c, db.identity(c)["id"], id, impact=True)
             return response(request, {
-                "tree_revision": revision,
-                "descendants": c.scalar(select(func.count()).select_from(ids.subquery())) - 1,
-                "notes": c.scalar(select(func.count()).select_from(notes).where(notes.c.folder_id.in_(ids))),
+                "tree_revision": str(status.tree_revision),
+                "descendants": status.folders - 1,
+                "notes": status.notes,
             })
 
     @app.get("/api/v1/folders/{id}/path")

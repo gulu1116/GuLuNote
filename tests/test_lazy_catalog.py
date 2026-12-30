@@ -115,6 +115,36 @@ def test_header_pagination_is_complete_and_rejects_changed_results(client):
     )
 
 
+def test_folder_impact_counts_the_whole_subtree_but_requires_a_visible_parent(client, db, sql_calls):
+    from app.core.types import now
+    from app.modules.notes.schema import notes
+
+    root = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    parent = post(client, "/folders", parent_id=root, name="父").json()["data"]["id"]
+    child = post(client, "/folders", parent_id=parent, name="子").json()["data"]["id"]
+    grandchild = post(client, "/folders", parent_id=child, name="孙").json()["data"]["id"]
+    _, _, archived, trashed = [
+        post(client, "/notes", title="资料", folder_id=fid).json()["data"]["id"]
+        for fid in [root, parent, child, grandchild]
+    ]
+    revision = client.get("/api/v1/bootstrap").json()["data"]["tree_revision"]
+    with db.engine.begin() as conn:
+        conn.execute(update(notes).where(notes.c.id == archived).values(archived_at=now()))
+        conn.execute(update(notes).where(notes.c.id == trashed).values(state="trashed"))
+        conn.execute(update(folders).where(folders.c.id == child).values(state="trashed"))
+
+    def impact(fid):
+        return client.get(f"/api/v1/folders/{fid}/impact")
+
+    sql_calls.clear()
+    expected = {"tree_revision": revision, "descendants": 2, "notes": 3}
+    assert impact(parent).json()["data"] == expected
+    assert len(sql_calls) == 2
+    assert impact(parent + " ").json()["data"] == expected
+    assert impact(child).status_code == impact(grandchild).status_code == 410
+    assert impact(uid()).status_code == 404
+
+
 def test_folder_children_use_the_same_tree_revision_as_their_cursor(client, db):
     from sqlalchemy import event
 
