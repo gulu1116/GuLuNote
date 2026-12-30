@@ -174,6 +174,8 @@ def test_settings_commit_increments_each_saved_key_once_and_keeps_hidden_state(c
     assert saved == batch(client, body)
     assert sum(q.startswith("INSERT INTO app_settings") for q in sql_calls) == 1
     assert sum("FROM app_settings" in q for q in sql_calls) == 2
+    assert not any(q.startswith(("UPDATE ai_automation_rules ", "UPDATE ai_requests ", "UPDATE jobs "))
+                   for q in sql_calls)
     values = saved["values"]
     assert client.get(path).json()["data"] == values
     assert values["timezone"]["revision"] == values["ai_enabled"]["revision"] == "2"

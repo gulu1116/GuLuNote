@@ -148,18 +148,20 @@ def commit(tx, cmd):
                 tx.event("recording", tx.lid, key, None, None, delta={"enabled": changes[key]})
 
         tx.head["authorization_version"] += 1
-    if "permissions" in cmd.confirmed:
+    if impact["pause_rules"]:
         # 旧规则须逐条重审，不从停用状态自动恢复。
-        tx.conn.execute(update(rules).where(
-            rules.c.library_id == tx.lid, rules.c.enabled.is_(True)
-        ).values(enabled=False, revision=rules.c.revision + 1))
-        ids = [jid for jid, _ in impact["jobs"]]
-        tx.conn.execute(update(requests).where(
-            current_pair(tx), ACTIVE_PAIR, jobs.c.id.in_(ids),
-        ).values(state="cancelled"))
-        tx.conn.execute(update(jobs).where(jobs.c.id.in_(ids)).values(
-            state="needs_confirmation", lease_token=None, last_error="AUTHORIZATION_CHANGED"
+        ids = [rid for rid, _ in impact["pause_rules"]]
+        tx.conn.execute(update(rules).where(rules.c.id.in_(ids)).values(
+            enabled=False, revision=rules.c.revision + 1,
         ))
+    if impact["jobs"]:
+        # Provider checks and automatic tasks have no request, but still lose their leases.
+        ids = [jid for jid, _ in impact["jobs"]]
+        affected = jobs.outerjoin(requests, current_pair(tx) & ACTIVE_PAIR)
+        tx.conn.execute(update(affected).where(jobs.c.id.in_(ids)).values({
+            jobs.c.state: "needs_confirmation", jobs.c.lease_token: None,
+            jobs.c.last_error: "AUTHORIZATION_CHANGED", requests.c.state: "cancelled",
+        }))
     values, state = features.read(tx.conn, tx.library)
     job_ids = []
     pending = [(nid, item) for nid, item in impact["history"].items() if item["remove"]]
