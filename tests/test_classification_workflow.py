@@ -272,6 +272,28 @@ def test_selection_checks_owner_then_shape_then_revision_and_reuses_stale_key(
     assert all("selection_json" not in q for q in reads[1:3])
 
 
+def test_preference_edits_check_revision_before_target_and_trim_without_enabling(client):
+    roots = {r["code"]: r["root_folder_id"] for r in client.get("/api/v1/sections").json()["data"]["items"]}
+    path = "/ai/classification/preferences"
+    for folder, error in [(roots["inbox"], "归类目标请选择工作、学习或生活目录"),
+                          (roots["work"], "请输入分类关键词")]:
+        result = post(client, path, keyword="   ", folder_id=folder)
+        assert result.status_code == 422 and result.json()["error"]["message"] == error
+    row = post(client, path, keyword="  科学  ", folder_id=roots["work"]).json()["data"]
+    url = "/api/v1" + path + "/" + row["id"]
+    assert client.get("/api/v1" + path).json()["data"]["items"][0]["keyword"] == "科学"
+    state = dict(operation_id=uid(), library_epoch=client.epoch, enabled=False)
+    assert client.put(url + "/state", json=state).status_code == 200
+    old = dict(operation_id=uid(), library_epoch=client.epoch, keyword=" ", folder_id=uid(), expected_revision="1")
+    assert client.put(url, json=old).status_code == 409
+    current = dict(old, operation_id=uid(), keyword="  中文  ", folder_id=roots["life"], expected_revision="2")
+    for _ in range(2):
+        assert client.put(url, json=current).json()["data"] == row
+    actual = client.get("/api/v1" + path).json()["data"]["items"][0]
+    assert actual["keyword"] == "中文" and actual["revision"] == "3"
+    assert actual["folder_id"] == roots["life"] and not actual["enabled"]
+
+
 def test_preferences_are_explicit_and_removable(client, db):
     root = next(
         r["root_folder_id"]

@@ -36,11 +36,28 @@ class PreferenceEdit(Preference):
     expected_revision: Counter
 
 
-def preference(tx, id, expected_revision):
-    row = tx.require_row(preferences, id, "分类偏好不存在")
-    if expected_revision is not None:
-        require_revision(row["revision"], expected_revision, "偏好已变化，请刷新后核对")
-    return row
+def preference_fields(tx, cmd):
+    require_destination(location(tx, cmd.folder_id))
+    word = cmd.keyword.strip()
+    require(word, "INVALID_INPUT", "请输入分类关键词", 422)
+    return {"keyword": word, "folder_id": cmd.folder_id}
+
+
+def revise_preference(tx, id, cmd: PreferenceEdit | PreferenceState):
+    c = preferences.c
+    row = tx.require_row(preferences, id, "分类偏好不存在", columns=(c.revision, c.folder_id))
+    if cmd.expected_revision is not None:
+        require_revision(row["revision"], cmd.expected_revision, "偏好已变化，请刷新后核对")
+    if isinstance(cmd, PreferenceState):
+        if cmd.enabled:
+            require_destination(location(tx, row["folder_id"]))
+        fields = {"enabled": cmd.enabled}
+    else:
+        fields = preference_fields(tx, cmd)
+    tx.conn.execute(update(preferences).where(c.id == id).values(
+        **fields, revision=row["revision"] + 1, updated_at=now(),
+    ))
+    return {"id": id}
 
 
 def draft_state(conn, lib, id, selection=None):
@@ -111,44 +128,18 @@ def register(app):
     @app.post("/api/v1/ai/classification/preferences")
     def create(cmd: Preference, request: Request):
         def action(tx):
-            require_destination(location(tx, cmd.folder_id))
-            word = cmd.keyword.strip()
-            require(word, "INVALID_INPUT", "请输入分类关键词", 422)
+            fields = preference_fields(tx, cmd)
             id = uid()
-            tx.conn.execute(
-                preferences.insert().values(
-                    id=id,
-                    library_id=tx.lid,
-                    keyword=word,
-                    folder_id=cmd.folder_id,
-                    enabled=True,
-                    revision=1,
-                    updated_at=now(),
-                )
-            )
+            tx.conn.execute(preferences.insert().values(
+                id=id, library_id=tx.lid, **fields, enabled=True, revision=1, updated_at=now(),
+            ))
             return {"id": id}
 
         return write_command(request, cmd, action)
 
     @app.put("/api/v1/ai/classification/preferences/{id}")
     def edit(id: str, cmd: PreferenceEdit, request: Request):
-        def action(tx):
-            row = preference(tx, id, cmd.expected_revision)
-            require_destination(location(tx, cmd.folder_id))
-            require(cmd.keyword.strip(), "INVALID_INPUT", "请输入分类关键词", 422)
-            tx.conn.execute(
-                update(preferences)
-                .where(preferences.c.id == id)
-                .values(
-                    keyword=cmd.keyword.strip(),
-                    folder_id=cmd.folder_id,
-                    revision=row["revision"] + 1,
-                    updated_at=now(),
-                )
-            )
-            return {"id": id}
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: revise_preference(tx, id, cmd))
 
     @app.post("/api/v1/ai/classification/preferences/{id}/delete")
     def remove(id: str, cmd: Command, request: Request):
@@ -164,18 +155,7 @@ def register(app):
 
     @app.put("/api/v1/ai/classification/preferences/{id}/state")
     def state(id: str, cmd: PreferenceState, request: Request):
-        def action(tx):
-            row = preference(tx, id, cmd.expected_revision)
-            if cmd.enabled:
-                require_destination(location(tx, row["folder_id"]))
-            tx.conn.execute(
-                update(preferences)
-                .where(preferences.c.id == id)
-                .values(enabled=cmd.enabled, revision=row["revision"] + 1, updated_at=now())
-            )
-            return {"id": id}
-
-        return write_command(request, cmd, action)
+        return write_command(request, cmd, lambda tx: revise_preference(tx, id, cmd))
 
     @app.get("/api/v1/ai/organization/legacy-archive")
     def restored(request: Request):
