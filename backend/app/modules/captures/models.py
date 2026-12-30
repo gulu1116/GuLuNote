@@ -1,9 +1,18 @@
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, Field, StrictBool, field_validator
+from pydantic import AwareDatetime, BeforeValidator, Field, StrictBool
 
 from app.core.types import Counter, Id, Write
+
+
+def _timestamp(value):
+    if not isinstance(value, str) or "T" not in value:
+        raise ValueError("Expected ISO timestamp with offset")
+    return value
+
+
+ISO_TIMESTAMP = BeforeValidator(_timestamp)
 
 
 class Modify(Write):
@@ -13,20 +22,13 @@ class Modify(Write):
 
 class Create(Write):
     capture_id: Id
-    captured_at: AwareDatetime
+    captured_at: Annotated[AwareDatetime, ISO_TIMESTAMP]
     timezone: str = Field(min_length=1, max_length=64)
     day_key: date
     markdown: str = Field(default="", max_length=20000)
     asset_ids: list[Id] = []
     source: Id | None = None
     timeline_only: StrictBool = False
-
-    @field_validator("captured_at", mode="before")
-    @classmethod
-    def timestamp(cls, value):
-        if not isinstance(value, str) or "T" not in value:
-            raise ValueError("Expected ISO timestamp with offset")
-        return value
 
 
 class Attach(Modify):
@@ -36,10 +38,5 @@ class Attach(Modify):
 class Patch(Modify):
     markdown: str | None = Field(default=None, max_length=20000)
     processed: StrictBool | None = None
-    captured_at: AwareDatetime | None = None
+    captured_at: Annotated[AwareDatetime | None, ISO_TIMESTAMP] = None
     preview_token: str | None = None
-
-    @field_validator("captured_at", mode="before")
-    @classmethod
-    def timestamp(cls, value):
-        return Create.timestamp(value)
