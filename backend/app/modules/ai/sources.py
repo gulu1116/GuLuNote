@@ -185,14 +185,11 @@ def require_asset(found):
     require(found, "ASSET_DELETED", "PDF 已删除或不再属于当前资料", 410)
 
 
-def source_hashes(tx, scope, evidence, *, members=None):
+def source_hashes(tx, scope, evidence):
     # Linked tasks in a restricted scope may depend on any member, even an uncited one.
     ids = None
     if scope["kind"] == "all" or not any(e.get("source_kind") == "task" for e in evidence):
         ids = {e["note_id"] for e in evidence if e["note_id"]}
-    if members is not None:
-        selected = members if ids is None else ids
-        return {nid: members[nid]["content_hash"] for nid in selected if nid in members}
     if scope["kind"] == "all" and not ids:
         return {}
     query = eligible(tx, scope).with_only_columns(notes.c.id, notes.c.content_hash)
@@ -201,7 +198,7 @@ def source_hashes(tx, scope, evidence, *, members=None):
     return dict(tx.conn.execute(query).all())
 
 
-def validator(tx, request, evidence, allowed=None, valid_extra=None):
+def validator(tx, request, evidence, allowed=None, valid_extra=None, *, current=None):
     """Bind the reads to this snapshot, leaving each citation's checks in their original order."""
     scope = request["scope_json"]
     if allowed is None:
@@ -209,6 +206,13 @@ def validator(tx, request, evidence, allowed=None, valid_extra=None):
     if scope.get("include_global") and valid_extra is None:
         valid_extra = global_extras.validator(tx, evidence)
     task_hashes = project = attachments = None
+    # A non-global preview already loaded every explicitly selected object in this lock.
+    # Global ranking returns a subset, so prior turns still need independent lookups there.
+    if current is not None and not scope.get("include_global"):
+        task_hashes = {e["source_id"]: e["content_hash"] for e in current if e["source_kind"] == "task"}
+        project = {e["source_id"]: e for e in current if e["source_kind"] == "project"}.get
+        attachments = {id_key(e["source_id"]): (e["note_id"], e["content_hash"])
+                       for e in current if e["source_kind"] == "pdf"}
 
     def ids(kind):
         return {e["source_id"] for e in evidence if e.get("source_kind") == kind}
@@ -236,19 +240,17 @@ def validator(tx, request, evidence, allowed=None, valid_extra=None):
                     if not scope.get("include_global"):
                         selected.intersection_update(scope["project_ids"])
                     project = materials.project_lookup(tx, selected)
-                valid = project(id)["content_hash"] == e["content_hash"]
+                row = project(id)
+                valid = row is not None and row["content_hash"] == e["content_hash"]
         elif kind == "pdf":
             if attachments is None:
                 a = assets.c
-                attachments = asset_rows(tx, ids(kind), select(a.id, a.owner_note_id, a.sha256))
-            row = attachments[e["source_id"]]
-            require_asset(row)
-            valid = (
-                row.id in scope.get("pdf_asset_ids", [])
-                and row.owner_note_id == e["note_id"]
-                and row.owner_note_id in allowed
-                and row.sha256 == e["content_hash"]
-            )
+                rows = asset_rows(tx, ids(kind), select(a.id, a.owner_note_id, a.sha256))
+                attachments = {r.id: (r.owner_note_id, r.sha256) for r in rows.values() if r}
+            id = id_key(e["source_id"])
+            require_asset(id in attachments)
+            valid = (id in scope.get("pdf_asset_ids", []) and e["note_id"] in allowed
+                     and attachments[id] == (e["note_id"], e["content_hash"]))
         elif kind != "note":
             valid = scope.get("include_global") and valid_extra(e)
         else:

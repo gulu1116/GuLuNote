@@ -28,6 +28,21 @@ def test_calendar_windows():
     assert window("最近状态", today) is None
 
 
+def test_followup_keeps_prior_tasks_outside_the_current_global_window(client, db, monkeypatch):
+    cmd = setup(client)
+    monkeypatch.setattr(dates, "now", lambda: datetime(2026, 12, 20, 16, 1))
+    first = post(client, "/tasks", title="本周校对", due_date="2026-12-23").json()["data"]
+    second = post(client, "/tasks", title="下周校对", due_date="2026-12-30").json()["data"]
+    body, view = review(client, **cmd, scope=GLOBAL)
+    assert [e["source_id"] for e in view["sources"]] == [first["id"]]
+    sent = submit(client, body)
+    drain(db)
+    cmd.update(question="列出下周的所有待办事项", session_id=sent["session_id"])
+    _, later = review(client, **cmd, scope=GLOBAL)
+    assert [e["source_id"] for e in later["sources"]] == [second["id"]]
+    assert later["history_ids"] == [sent["request_id"]]
+
+
 def test_weekly_list_is_complete_and_opt_in(client, db, monkeypatch):
     cmd = setup(client)
     monkeypatch.setattr(dates, "now", lambda: datetime(2026, 12, 20, 16, 1))

@@ -29,7 +29,7 @@ def question(client):
                    scope=dict(kind="selected_notes", note_ids=[n["id"]]))
 
 
-def test_exact_scope(client, db):
+def test_exact_scope(client, db, sql_calls):
     enable(client)
     n, aid, p = setup_pdf(client, db)
     chosen, other = [post(client, "/tasks", title=t, note_ids=[n["id"]]).json()["data"]
@@ -59,6 +59,10 @@ def test_exact_scope(client, db):
     payload = json.loads(json.loads(wire)["messages"][-1]["content"])
     assert payload["evidence"][0]["path_json"] == view["sources"][0]["path_json"]
     assert payload["context_summary"]["pdf"][0]["selected_pages"] == [2]
+    sql_calls.clear()
+    _, followup = review(client, **data, session_id=result["session_id"])
+    assert followup["history_ids"] == [result["request_id"]]
+    assert [sum(f"FROM {table} " in sql for sql in sql_calls) for table in ("tasks", "assets")] == [1, 1]
     pending, _ = review(client, **data)
     queued, _ = review(client, **data)
     waiting = submit(client, queued)
@@ -143,8 +147,8 @@ def test_followup_batches_prior_task_checks_but_excludes_only_the_stale_turn(cli
     assert view["excluded"] == [dict(id=ids[1], reason="历史来源无法复核")]
     assert len(view["history"]) == 4
     reads = [sql for sql in sql_calls if "FROM tasks " in sql or "FROM ai_citations " in sql]
-    # Current and historical tasks are distinct reads. All eligible notes were already chosen.
-    assert [sum(f"FROM {table} " in sql for sql in reads) for table in ("tasks", "ai_citations")] == [2, 1]
+    # The current preview needs every selected task. Check each prior hash against those same rows.
+    assert [sum(f"FROM {table} " in sql for sql in reads) for table in ("tasks", "ai_citations")] == [1, 1]
 
 
 def test_preview_ranks_complete_scope_once_and_keeps_ties_and_exclusions(client, db):
