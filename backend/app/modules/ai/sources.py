@@ -29,7 +29,7 @@ def note_scope(scope):
     return {k: v for k, v in scope.items() if k not in EXTRA_FIELDS}
 
 
-def _selection(scope):
+def note_selection(scope):
     if "include_global" in scope:
         require(scope["include_global"] is True and scope.get("kind") == "all"
                 and set(scope) <= {"kind", "include_global", "include_archived"},
@@ -55,7 +55,7 @@ def _selection(scope):
 
 
 def eligible(tx, scope):
-    selection = _selection(scope)
+    selection = note_selection(scope)
     if selection is None:
         return select(notes).where(False)
     return scope_query(tx.conn, tx.lid, selection)
@@ -94,7 +94,7 @@ def global_notes(tx, query, members, links):
 
 def question_notes(tx, scope):
     """Freeze every member under the library lock, but stream bodies only if needed."""
-    selection = _selection(scope)
+    selection = note_selection(scope)
     if selection is None:
         return {}, ()
     ids = selection.get("note_ids")

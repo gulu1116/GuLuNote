@@ -5,10 +5,12 @@ from collections import defaultdict
 from sqlalchemy import and_, func, select
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
-from app.core.types import iso
+from app.core.types import canonical, iso
 from app.worker import ACTIVE_JOBS
 from app.infrastructure.schema import id_key, jobs, readable_epoch
 from app.modules.notes import read as notes
+from app.modules.notes.schema import notes as note_table
+from app.modules.notes.scope import validate_scope
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .schema import providers, requests, sessions, knowledge_cards, operations, analyses, citations
 
@@ -86,27 +88,46 @@ def summarize_jobs(conn, library, rows):
             row["summary"] = prefix + (names.get(provider.get("provider_id")) or "已删除的服务")
 
 
-def selected_hashes(tx, rows):
+def _snapshot_hashes(tx, found, evidence):
     """Share the lookup, never the list of notes authorized for each request."""
-    groups = defaultdict(dict)
-    for r in rows:
-        scope = r["scope_json"]
-        if scope.get("kind") != "selected_notes" or set(scope) - {"kind", "note_ids", "include_archived"}:
+    selected, groups = {}, defaultdict(list)
+    for rid, refs in evidence.items():
+        row = found[rid]
+        if row["state"] == "completed" and all(e["source_kind"] == "task" for e in refs):
+            continue  # Compared by task_history in the original scope.
+        scope = row["scope_json"]
+        if scope.get("kind") not in ("selected_notes", "selected_objects"):
+            groups[canonical(scope)].append(rid)
             continue
-        ids, archived = scope.get("note_ids"), scope.get("include_archived", True)
-        if isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids) and type(archived) is bool:
-            groups[archived][r["id"]] = ids
-    result = {}
-    for archived, group in groups.items():
-        ids = list(dict.fromkeys(n for selected in group.values() for n in selected))
-        combined = dict(kind="selected_notes", note_ids=ids, include_archived=archived)
         try:
-            hashes = sources.source_hashes(tx, combined, [{"note_id": nid} for nid in ids])
+            selection = sources.note_selection(scope)
+            if selection:
+                validate_scope(selection)
+                chosen = {id_key(n) for n in selection["note_ids"]}
+                selected[rid] = chosen, selection.get("include_archived", True)
         except Problem:
-            # A deleted or inaccessible item must only redact its own request.
+            continue  # Let the ordinary per-request validator handle invalid scopes.
+
+    result = {}
+    ids = {nid for chosen, _ in selected.values() for nid in chosen}
+    c = note_table.c
+    rows = notes.visible_rows(tx.conn, tx.lid, ids, c.id, c.content_hash, c.archived_at.is_(None).label("live"))
+    visible = {n["id"]: n for n in rows}
+    for rid, (chosen, archived) in selected.items():
+        if chosen <= visible.keys():
+            result[rid] = {n: visible[n]["content_hash"] for n in chosen if archived or visible[n]["live"]}
+
+    for group in groups.values():
+        if len(group) == 1:
             continue
-        for rid, selected in group.items():
-            result[rid] = {nid: hashes[nid] for nid in map(id_key, selected) if nid in hashes}
+        scope = found[group[0]]["scope_json"]
+        refs = [e for rid in group for e in evidence[rid]
+                if found[rid]["state"] != "completed" or e["source_kind"] != "task"]
+        try:
+            allowed = sources.source_hashes(tx, scope, refs)
+        except Problem:
+            continue
+        result.update(dict.fromkeys(group, allowed))
     return result
 
 
@@ -148,7 +169,7 @@ def snapshots(conn, library, ids, *, include_evidence=True):
     found = {r["id"]: r for r in conn.execute(query).mappings()}
     evidence = grouped_citations(conn, found)
     tx = ReadContext(conn, library)
-    hashes = selected_hashes(tx, (found[id] for id in evidence))
+    hashes = _snapshot_hashes(tx, found, evidence)
     valid_extra = global_extras.validator(tx, (
         e for rid, group in evidence.items() if found[rid]["scope_json"].get("include_global") for e in group
     ))
