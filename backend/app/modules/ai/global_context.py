@@ -118,10 +118,8 @@ def collect(tx, cmd, note_query, terms):
 
     def ranked_tasks():
         c = tasks.c
-        query = sources.current_tasks(tx).with_only_columns(
-            c.id, c.title, c.description, c.revision, c.priority, c.status, c.created_at, c.updated_at,
-            c.cancelled_at, c.completed_at, c.start_date, c.start_utc, c.end_utc, c.due_date,
-            c.plan_kind, c.plan_start)
+        query = sources.current_tasks(tx).add_columns(
+            c.priority, c.status, c.created_at, c.updated_at, c.cancelled_at, c.start_date, c.start_utc, c.end_utc)
         query = sources.mark_links(query, c.id, targets(owners))
         if pending:
             query = query.where(c.completed_at.is_(None), c.cancelled_at.is_(None))
@@ -155,8 +153,8 @@ def collect(tx, cmd, note_query, terms):
         nonlocal project_count
         if tasks_only or not has_projects:
             return
-        query = materials.project_query(tx.lid)
         pid = projects.c.id
+        query = materials.project_query(tx.lid).add_columns(projects.c.updated_at, projects.c.milestones)
         matches = []
         if task_ids:
             matches.append(select(link.owner_id.label("target_id")).where(

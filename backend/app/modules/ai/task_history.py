@@ -48,10 +48,7 @@ def resolve(tx, requests, evidence, *, card=False):
             members.append((rid, unique))
 
     def fetch(query, claims):
-        c = tasks.c
-        query = query.with_only_columns(c.id, c.revision, c.title, c.description, c.completed_at,
-                                        c.plan_kind, c.plan_start, c.due_date)
-        query = query.where(c.id.in_(claims)).execution_options(yield_per=1)
+        query = query.where(tasks.c.id.in_(claims)).execution_options(yield_per=1)
         with tx.conn.execute(query) as rows:
             for row in rows.mappings():
                 for rid, source in claims[row["id"]]:

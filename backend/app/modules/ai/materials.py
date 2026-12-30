@@ -33,7 +33,9 @@ def object_source(row, kind, section, text, metadata, content_hash):
 
 
 def project_query(lid):
-    return select(projects).where(projects.c.library_id == lid)
+    c = projects.c
+    return select(c.id, c.revision, c.title, c.description, c.next_step, c.status, c.start_date,
+                  c.end_date).where(c.library_id == lid)
 
 
 def project_lookup(tx, ids):

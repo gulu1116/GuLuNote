@@ -33,6 +33,20 @@ def test_material_search_is_local_and_scoped(client, monkeypatch):
     assert not calls
 
 
+def test_preview_only_reads_task_and_project_fields_needed_by_the_requested_scope(client, sql_calls):
+    data, pid, tid, _ = prepare(client)
+    exact = dict(kind="selected_objects", project_ids=[pid], task_ids=[tid], include_tasks=True)
+    for scope in (exact, dict(kind="all", include_global=True)):
+        sql_calls.clear()
+        review(client, scope=scope, **data)
+        task_reads = [q for q in sql_calls if "FROM tasks " in q and "tasks.description" in q]
+        project_reads = [q for q in sql_calls if "FROM projects " in q and "projects.description" in q]
+        assert len(task_reads) == len(project_reads) == 1
+        assert "tasks.remark" not in task_reads[0] and "tasks.next_step" not in task_reads[0]
+        assert "projects.origin" not in project_reads[0]
+        assert ("projects.milestones" in project_reads[0]) == bool(scope.get("include_global"))
+
+
 def test_exact_sources_do_not_follow_links_or_include_other_notes(client, db, monkeypatch):
     data, pid, tid, nid = prepare(client)
     calls = []

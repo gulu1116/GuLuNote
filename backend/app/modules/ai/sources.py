@@ -154,8 +154,13 @@ def canonical_scope(scope):
     return value
 
 
+_TASK_HASH = tasks.c.id, tasks.c.revision, tasks.c.title, tasks.c.description
+_TASKS = select(*_TASK_HASH, tasks.c.completed_at, tasks.c.plan_kind, tasks.c.plan_start,
+                tasks.c.due_date).where(CURRENT_TASK)
+
+
 def current_tasks(tx):
-    return select(tasks).where(tasks.c.library_id == tx.lid, CURRENT_TASK)
+    return _TASKS.where(tasks.c.library_id == tx.lid)
 
 
 def requires_task_link(scope):
@@ -242,7 +247,7 @@ def validator(tx, request, evidence, allowed=None, valid_extra=None, *, current=
         if kind == "task":
             if task_hashes is None:
                 c = tasks.c
-                query = task_query(tx, scope, allowed).with_only_columns(c.id, c.revision, c.title, c.description)
+                query = task_query(tx, scope, allowed).with_only_columns(*_TASK_HASH)
                 rows = tx.conn.execute(query.where(c.id.in_(ids(kind)))).mappings()
                 task_hashes = {t["id"]: task_hash(t) for t in rows}
             tid = e["source_id"]
@@ -318,7 +323,7 @@ def task_evidence(tx, scope, allowed):
             "INVALID_INPUT", "请逐项选择最多四项任务并重新预览", 422)
     if not ids:
         return []
-    query = task_query(tx, scope, allowed)
+    query = task_query(tx, scope, allowed).add_columns(tasks.c.updated_at)
     if not explicit:
         query = query.where(tasks.c.id.in_(ids))
     rows = tx.conn.execute(query.order_by(tasks.c.id)).mappings().all()
