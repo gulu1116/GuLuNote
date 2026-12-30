@@ -1,7 +1,7 @@
 import pytest
 
 from app.core.types import uid
-from app.modules.writing.service import word_count
+from app.modules.writing.progress import word_count
 from api_client import post
 from capture_commands import scope, upload_image
 from note_commands import original
@@ -122,6 +122,43 @@ def test_draft_metadata_only_requests_skip_body_reads(client, sql_calls):
                 assert "writing_drafts.body" not in query and "writing_drafts.original" not in query
     assert not state(client, nid)["drafts"]
     assert client.get("/api/v1/notes/" + nid).json()["data"]["markdown"] == "长正文" * 8192
+
+
+@pytest.mark.parametrize("writing, activity, words", [
+    (False, False, False), (False, False, True), (True, True, False), (True, True, True),
+])
+def test_writing_goal_is_independent_of_each_recording_switch(client, db, sql_calls, writing, activity, words):
+    from sqlalchemy import select
+    from app.infrastructure.schema import events
+    from app.infrastructure.uow import locked_tx
+    from app.modules.features import store
+    from app.modules.writing.schema import goals
+    from note_commands import edit
+
+    note = post(client, "/notes", markdown="甲").json()["data"]
+    nid = note["id"]
+    goal = post(client, "/writing/" + nid, **original(client, nid), action="goal", target=2)
+    assert goal.status_code == 200
+    with db.engine.begin() as conn:
+        store(locked_tx(db, conn), {
+            "writing_enabled": writing,
+            "word_history_enabled": words,
+            "activity_history_enabled": activity,
+        })
+    sql_calls.clear()
+    edit(client, note, "甲乙")
+    assert sum("FROM writing_goals" in sql for sql in sql_calls) == int(writing)
+    expected = {}
+    if words:
+        expected["net"] = 1
+    if activity:
+        expected["active"] = True
+    with db.engine.connect() as conn:
+        assert bool(conn.scalar(select(goals.c.achieved).where(goals.c.note_id == nid))) == writing
+        logged = conn.scalars(select(events.c.delta).where(
+            events.c.entity_type == "writing", events.c.entity_id == nid
+        )).all()
+        assert logged == ([expected] if expected else [])
 
 
 def test_document_goal_and_stale_inputs(client):

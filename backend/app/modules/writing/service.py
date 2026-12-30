@@ -13,7 +13,7 @@ from app.modules import features
 from app.modules.notes import service as notes, read as note_read
 from app.modules.notes.document_parser import Markdown, linked_assets
 from app.modules.notes.proofs import note_proof
-from .progress import achieve, latest, word_count as word_count
+from .progress import achieve, latest
 from .schema import drafts, goals
 
 

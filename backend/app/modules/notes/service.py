@@ -10,7 +10,7 @@ from app.modules.catalog.service import NoteDestinations, delete_folders
 from app.modules.assets.references import clear_links
 from app.modules.search.indexing import clear_blocks, index
 from app.worker.jobs import publish
-from app.modules.writing.progress import achieve, record
+from app.modules.writing.progress import record
 from .commands import NoteDraft
 from .history_limit import rotate
 from .document_parser import Markdown, linked_assets
@@ -97,8 +97,7 @@ def save(tx, original, markdown, *, title=None, writer_id=None, client_seq="1",
     n = {**original, **values}
     if changed:
         if user_edit:
-            record(tx, id, previous, text, edited_at=edited_at, before_parts=before_parts)
-            achieve(tx, id, text)
+            record(tx, id, previous, text, edited_at=edited_at, before_parts=before_parts, check_goal=True)
         document = text.document(with_todos=True)
         del text, before_parts
         asset_ids = run_save_hooks(tx, n, document)
