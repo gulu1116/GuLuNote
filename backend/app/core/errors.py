@@ -16,3 +16,7 @@ class Problem(Exception):
 def require(condition, code, message, status=409):
     if not condition:
         raise Problem(code, message, status)
+
+
+def require_revision(current: int, expected: str | int, message: str):
+    require(current == int(expected), "REVISION_CONFLICT", message)

@@ -3,7 +3,7 @@
 from datetime import timedelta
 from itertools import batched
 from sqlalchemy import delete, func, literal, select, update
-from app.core.errors import require, Problem
+from app.core.errors import require, Problem, require_revision
 from app.core.types import uid, now, iso, digest, canonical
 from app.modules import features
 from app.modules.notes import read as note_read, service as notes
@@ -348,7 +348,7 @@ def refresh_summary(tx, id, cmd):
 
 def remove(tx, id, cmd):
     row = get(tx, id, cards.c.revision)
-    require(row["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "卡片已变化")
+    require_revision(row["revision"], cmd.expected_revision, "卡片已变化")
     tx.conn.execute(delete(cards).where(cards.c.id == id))
     return {"deleted": True}
 
@@ -357,9 +357,7 @@ def update_card(tx, id, cmd):
     c = cards.c
     review = (c.sources_json, c.request_id, c.payload_json) if cmd.review else ()
     row = get(tx, id, c.kind, c.revision, *review)
-    require(
-        row["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "卡片已变化，请重新打开"
-    )
+    require_revision(row["revision"], cmd.expected_revision, "卡片已变化，请重新打开")
     patch = cmd.model_dump(include={"user_notes", "paused", "question", "answer"}, exclude_none=True)
     if cmd.review:
         payload = row["payload_json"] | patch

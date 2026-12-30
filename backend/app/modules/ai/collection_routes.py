@@ -1,7 +1,7 @@
 from fastapi import Request
 from sqlalchemy import select, update, delete
 
-from app.core.errors import require
+from app.core.errors import require, require_revision
 from app.core.types import Expected, uid, now, iso
 from app.http import response, write_command
 from .collections import Preview, Save, query
@@ -46,11 +46,7 @@ def register(app):
             name = cmd.name.strip()
             require(name, "INVALID_INPUT", "请输入合集名称", 422)
             old = current_revision(tx, cmd.id) if cmd.id else 0
-            require(
-                int(cmd.expected_revision) == old,
-                "REVISION_CONFLICT",
-                "合集已变化，请重新打开",
-            )
+            require_revision(old, cmd.expected_revision, "合集已变化，请重新打开")
             id = cmd.id or uid()
             revision = old + 1
             values = dict(
@@ -69,10 +65,7 @@ def register(app):
     @app.post("/api/v1/ai/collections/{id}/delete")
     def remove(id: str, cmd: Expected, request: Request):
         def action(tx):
-            require(
-                current_revision(tx, id) == int(cmd.expected_revision),
-                "REVISION_CONFLICT", "合集已变化"
-            )
+            require_revision(current_revision(tx, id), cmd.expected_revision, "合集已变化")
             tx.conn.execute(delete(collections).where(collections.c.id == id))
             return {"deleted": True}
 

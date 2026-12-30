@@ -4,7 +4,7 @@ from fastapi import Request
 from app.modules import features
 from sqlalchemy import update
 from app.core.types import Command, Empty, Counter, uid, now, iso, name_parts
-from app.core.errors import require
+from app.core.errors import require, require_revision
 from app.http import response, write_command
 from app.infrastructure.db import library_rows
 from app.infrastructure.uow import SignedSnapshot
@@ -123,11 +123,7 @@ def register(app):
                 require(
                     not cmd.target_folder_id, "INVALID_INPUT", "建议模式不设置自动移动目标", 422
                 )
-            require(
-                (old["revision"] if old else 0) == int(cmd.expected_revision),
-                "REVISION_CONFLICT",
-                "规则已变化，请刷新",
-            )
+            require_revision(old["revision"] if old else 0, cmd.expected_revision, "规则已变化，请刷新")
             id = cmd.id or uid()
             values = dict(
                 name=cmd.name.strip(),

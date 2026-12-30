@@ -3,7 +3,7 @@
 from fastapi import Request
 from pydantic import Field
 from sqlalchemy import select, update, delete
-from app.core.errors import require
+from app.core.errors import require, require_revision
 from app.core.types import Expected, Command, Counter, uid, now, iso
 from app.http import response, write_command
 from app.infrastructure.db import library_rows
@@ -38,8 +38,8 @@ class PreferenceEdit(Preference):
 
 def preference(tx, id, expected_revision):
     row = tx.require_row(preferences, id, "分类偏好不存在")
-    require(expected_revision is None or row["revision"] == int(expected_revision),
-            "REVISION_CONFLICT", "偏好已变化，请刷新后核对")
+    if expected_revision is not None:
+        require_revision(row["revision"], expected_revision, "偏好已变化，请刷新后核对")
     return row
 
 
@@ -83,11 +83,7 @@ def register(app):
     def save(id: str, cmd: Draft, request: Request):
         def action(tx):
             exists, revision, _ = draft_state(tx.conn, tx.library, id, cmd.selection)
-            require(
-                revision == int(cmd.expected_revision),
-                "REVISION_CONFLICT",
-                "另一页面已修改建议，请刷新后核对",
-            )
+            require_revision(revision, cmd.expected_revision, "另一页面已修改建议，请刷新后核对")
             values = dict(
                 library_id=tx.lid,
                 epoch=tx.epoch,

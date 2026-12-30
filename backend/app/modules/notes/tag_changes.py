@@ -4,7 +4,7 @@ from typing import Literal
 
 from sqlalchemy import delete, literal, select, update
 
-from app.core.errors import Problem, require
+from app.core.errors import Problem, require, require_revision
 from app.core.types import Expected, digest, name_parts, uid
 from app.modules.catalog.queries import tagged_notes
 from app.modules.catalog.schema import tags, note_tags
@@ -106,7 +106,7 @@ def delete_tag(tx, tid, cmd):
     """The legacy endpoint publishes only the tag deletion."""
     tag = _tag(tx, tid)
     require(tag, "NOT_FOUND", "标签不存在", 404)
-    require(tag.revision == int(cmd.expected_revision), "REVISION_CONFLICT", "标签已变化")
+    require_revision(tag.revision, cmd.expected_revision, "标签已变化")
     tx.conn.execute(update(notes).where(
         notes.c.library_id == tx.lid, notes.c.id.in_(tagged_notes(tid))
     ).values(revision=notes.c.revision + 1))

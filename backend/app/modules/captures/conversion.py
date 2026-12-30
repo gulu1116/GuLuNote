@@ -10,7 +10,7 @@ from markdown_it import MarkdownIt
 from pydantic import Field, StrictBool, model_validator
 from sqlalchemy import select, update
 
-from app.core.errors import Problem, require
+from app.core.errors import Problem, require, require_revision
 from app.core.types import Id, Input, digest, iso, now, uid
 from app.infrastructure.edit import check, check_preview
 from app.modules.notes.proofs import note_proof
@@ -347,7 +347,7 @@ def undo(tx, cid, cmd):
             tasks.transition(tx, find(tx.conn, tx.lid, tid), "delete")
         else:
             scope = impact.load(tx, "note", tid, recycling=True)
-            require(scope.revision == int(row["target_revision"]), "REVISION_CONFLICT", "对象已变化，请刷新")
+            require_revision(scope.revision, row["target_revision"], "对象已变化，请刷新")
             lifecycle.recycle(tx, scope)
     tx.conn.execute(update(v).where(v.c.library_id == tx.lid, v.c.id == cid).values(undone_at=now()))
     tx.change("conversion", cid, 2, "delete")

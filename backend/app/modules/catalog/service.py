@@ -3,7 +3,7 @@ from functools import cached_property
 
 from sqlalchemy import delete, func, literal, select, true, update
 from app.core.types import uid, name_parts
-from app.core.errors import require
+from app.core.errors import require, require_revision
 from app.infrastructure.schema import id_key
 from app.infrastructure.uow import internal
 from .queries import folder, location
@@ -159,7 +159,7 @@ def undo_created(tx, created):
 def modify(tx, id, cmd, moving=False):
     f = folder(tx.conn, tx.lid, id, folders.c.is_root, folders.c.revision, folders.c.parent_id, folders.c.name)
     require(not f["is_root"], "ROOT_PROTECTED", "系统根目录不可修改")
-    require(f["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "目录已改变，请刷新")
+    require_revision(f["revision"], cmd.expected_revision, "目录已改变，请刷新")
     if moving:
         parent = cmd.target_parent_id
         # The depth-zero path also catches self moves with padded CHAR IDs.

@@ -13,7 +13,7 @@ from app.modules.tasks import dates
 from app.modules.catalog.queries import paths_for
 from .collections import member_ids
 from .analysis_context import directory_context
-from .configuration import DISPATCH_FIELDS, provider
+from .configuration import DISPATCH_FIELDS, check_revision, provider
 from .schema import requests, citations, collections
 from .history import grouped_citations, job_summary, readable_requests
 from . import rule_access, retrieval, sources, documents, workflow_generation, global_context, materials
@@ -47,8 +47,7 @@ def plan(tx, cmd, kind, *, config=None, source=None, paths=None):
     p = config or provider(tx, cmd.provider_id, DISPATCH_FIELDS)
     # Preview/submission already checked config under this lock. Dispatch reads it afresh.
     if config is None and kind == "question" and cmd.expected_provider_revision is not None:
-        require(p["revision"] == int(cmd.expected_provider_revision), "REVISION_CONFLICT",
-                "当前账号配置已变化，请刷新并开始新对话")
+        check_revision(p, cmd.expected_provider_revision, "当前账号配置已变化，请刷新并开始新对话")
     agent_mode = (
         cmd.mode == "agent" if cmd.mode is not None
         else p["parameters_json"].get("agent_mode", False)

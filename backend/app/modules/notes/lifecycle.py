@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from itertools import batched
 
 from sqlalchemy import case, select, update
-from app.core.errors import require
+from app.core.errors import require, require_revision
 from app.core.types import iso, now
 from app.modules.catalog import service as catalog
 from app.modules.catalog.queries import location
@@ -97,7 +97,7 @@ def trash(tx, id, kind, cmd):
     signature, _ = impact.evaluate(tx, [scope])[id]
     require(matches(tx, cmd.preview_token, "recycle_" + kind, id, signature),
             "PREVIEW_CHANGED", "Recheck affected items")
-    require(scope.revision == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新")
+    require_revision(scope.revision, cmd.expected_revision, "对象已变化，请刷新")
     return recycle(tx, scope)
 
 
@@ -145,9 +145,7 @@ def restore(tx, id, kind, cmd):
     fields = (table.c.state, table.c.revision, table.c.trash_group_id, parent_id, *extra)
     root = library_row(tx.conn, tx.lid, table, id, columns=fields)
     require(root and root["state"] == "trashed", "NOT_FOUND", "回收站中没有此对象", 404)
-    require(
-        root["revision"] == int(cmd.expected_revision), "REVISION_CONFLICT", "对象已变化，请刷新"
-    )
+    require_revision(root["revision"], cmd.expected_revision, "对象已变化，请刷新")
     require(root["trash_group_id"] == id, "INVALID_INPUT", "请先恢复所属文件夹", 422)
     parent = root[parent_id]
     destination = cmd.target_folder_id or parent

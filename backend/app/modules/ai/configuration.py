@@ -1,7 +1,7 @@
 """Model configuration lookup and checks shared by local management and jobs."""
 
 from sqlalchemy import String, cast, func, select, tuple_, update
-from app.core.errors import require
+from app.core.errors import require, require_revision
 from app.infrastructure.db import library_row
 from app.infrastructure.schema import id_key, jobs
 from .schema import providers
@@ -54,7 +54,7 @@ def test_statuses(conn, library, rows, *, completed_only=False):
 
 
 def check_revision(row, expected, message="模型配置已变化"):
-    require(row["revision"] == int(expected), "REVISION_CONFLICT", message)
+    require_revision(row["revision"], expected, message)
 
 
 def revise(tx, provider, **changes):

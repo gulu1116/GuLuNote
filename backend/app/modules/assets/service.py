@@ -5,7 +5,7 @@ import tempfile
 from app.platform import locks
 from pathlib import Path
 from sqlalchemy import select, update, delete, or_
-from app.core.errors import Problem, require
+from app.core.errors import Problem, require, require_revision
 from app.core.types import uid, now, uuid_v4
 from app.modules.ai.withdrawal import invalidate
 from app.modules import features
@@ -197,7 +197,7 @@ def saved(tx, n, document):
 
 def detach(tx, nid, aid, revision):
     owner = notes.get(tx.conn, tx.lid, nid, body=False)
-    require(owner["revision"] == int(revision), "REVISION_CONFLICT", "笔记已变化")
+    require_revision(owner["revision"], revision, "笔记已变化")
     # The head lock protects this set until commit. A row with no references is still detachable.
     kinds = set(tx.conn.scalars(select(refs.c.ref_kind).distinct().select_from(
         assets.outerjoin(refs, assets.c.id == refs.c.asset_id)
