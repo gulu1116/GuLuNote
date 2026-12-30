@@ -24,11 +24,15 @@ import {
   SupersededSettings,
   settleSettings,
 } from "../data/settings";
-import { api, capabilities, write } from "../data/session";
+import {
+  api, capabilities, write, recoveryScope, subscribeSession,
+} from "../data/session";
 import { type JobSummary, jobFailed, transferUrl } from "../data/jobs";
 import { ProviderSettings } from "../components/ServerSettings";
 import { RuntimeAccess } from "../components/RuntimeAccess";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+} from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
@@ -697,6 +701,12 @@ const jobNames: Record<string, string> = {
 export function Activity() {
   const { mode, data } = useLibrary();
   const scope = data?.preferences.settingsScope || "";
+  const access = useSyncExternalStore(subscribeSession, recoveryScope, recoveryScope);
+  const view = useMemo(
+    () => ({ active: false, issued: 0, shown: 0 }),
+    [mode, access],
+  );
+  const current = () => view.active && access === recoveryScope();
   const [reviewing, setReviewing] = useState(false);
   const [notice, setNotice] = useState("");
   const historyPending = pendingSettings(
@@ -707,24 +717,37 @@ export function Activity() {
     job.state === "failed" &&
     job.last_error === "PREVIEW_CHANGED";
   const review = async () => {
+    if (!current()) return;
     setReviewing(true);
     setNotice("");
     try {
-      setNotice(await reviewHistory(scope));
+      const message = await reviewHistory(scope);
+      if (!current()) return;
+      setNotice(message);
       await load();
     } catch (e) {
-      setNotice((e as Error).message);
+      if (current()) setNotice((e as Error).message);
     } finally {
-      setReviewing(false);
+      if (current()) setReviewing(false);
     }
   };
   const [jobs, setJobs] = useState<JobSummary[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
-  const issued = useRef(0);
-  const shown = useRef(0);
+  useLayoutEffect(() => {
+    view.active = true;
+    setJobs((old) => old.length ? [] : old);
+    setLoading(true);
+    setNotice("");
+    setReviewing(false);
+    setError("");
+    return () => {
+      view.active = false;
+    };
+  }, [view]);
   const load = async () => {
-    const request = ++issued.current;
+    if (!current()) return;
+    const request = ++view.issued;
     let items: JobSummary[] | undefined;
     let message = "";
     try {
@@ -733,8 +756,8 @@ export function Activity() {
       message = (e as Error).message;
     }
     // A slow poll can still advance the list until a newer result has actually arrived.
-    if (request <= shown.current) return;
-    shown.current = request;
+    if (!current() || request <= view.shown) return;
+    view.shown = request;
     if (items) setJobs(items);
     setError(message);
     setLoading(false);
@@ -746,11 +769,8 @@ export function Activity() {
     }
     void load();
     const timer = setInterval(load, 2000);
-    return () => {
-      clearInterval(timer);
-      shown.current = issued.current;
-    };
-  }, [mode]);
+    return () => clearInterval(timer);
+  }, [view]);
   return (
     <section className="content-panel manage-page activity-page">
       <PageHead
@@ -825,10 +845,14 @@ export function Activity() {
             {["pending", "running", "retry_wait"].includes(j.state) &&
               secondaryButton(
                 "停止任务",
-                () =>
+                () => {
+                  if (!current()) return;
                   void write(`/jobs/${j.id}/cancel`)
                     .then(load)
-                    .catch((e) => setError(e.message)),
+                    .catch((e) => {
+                      if (current()) setError(e.message);
+                    });
+                },
               )}
             {j.state === "succeeded" && j.result_json?.transfer_id && (
               <a

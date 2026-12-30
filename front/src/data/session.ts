@@ -95,12 +95,19 @@ export const recoveryScope = () =>
     boot?.capabilities?.management,
   ]);
 
+const sessionListeners = new Set<() => void>();
+export function subscribeSession(update: () => void) {
+  sessionListeners.add(update);
+  return () => { sessionListeners.delete(update); };
+}
+
 export function restoreSession(saved: any) {
   boot = saved;
+  for (const update of sessionListeners) update();
 }
 
 export const connect = singleFlight(async () => {
-  boot = await api("/bootstrap");
+  restoreSession(await api("/bootstrap"));
   if (!connection.online) connection.notice = "";
   connection.online = true;
   await (await local).put("state", boot, "bootstrap");
