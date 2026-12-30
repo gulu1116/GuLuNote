@@ -5,6 +5,7 @@ from app.platform.files import FileFingerprint, durable_replace, stream_fingerpr
 import hashlib
 import json
 import stat
+import time
 import zipfile
 import re
 import os
@@ -13,12 +14,15 @@ from pathlib import PurePosixPath
 from uuid import uuid4
 from app.core.errors import require
 
+MAX_MEMBERS = 10000
+MAX_BYTES = 2 * 1024**3
+
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def unpack(path, max_bytes=2 * 1024**3, *, fingerprint=None):
+def unpack(path, max_bytes=MAX_BYTES, *, fingerprint=None):
     """Keep bytes by default. Read verification-only members to EOF without retaining them."""
     try:
         return _unpack(path, max_bytes, fingerprint)
@@ -36,7 +40,7 @@ def _unpack(path, max_bytes, fingerprint):
         require(total <= max_bytes, "INVALID_ARCHIVE", "解压总大小超限", 422)
 
     with zipfile.ZipFile(path) as z:
-        require(len(z.infolist()) <= 10000, "INVALID_ARCHIVE", "文件数量超限", 422)
+        require(len(z.infolist()) <= MAX_MEMBERS, "INVALID_ARCHIVE", "文件数量超限", 422)
         for entry in z.infolist():
             name = entry.filename
             p = PurePosixPath(name)
@@ -87,20 +91,42 @@ def _unpack(path, max_bytes, fingerprint):
     return files
 
 
-def pack(path, files, manifest, *, validate=None):
-    manifest = {
-        **manifest,
-        "format_version": 1,
-        "files": [{"path": p, "bytes": len(b), "sha256": sha(b)} for p, b in sorted(files.items())],
-        "complete": True,
-    }
-    encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
-    require(
-        len(files) + 1 <= 10000 and sum(map(len, files.values())) + len(encoded) <= 2 * 1024**3,
-        "INVALID_ARCHIVE",
-        "Package exceeds restore limits",
-        422,
-    )
+def check_original(stream, expected, *, write=None, size=256 * 1024):
+    result = stream_fingerprint(stream, size_hint=size, write=write)
+    require(result.sha256 == expected, "FILE_CORRUPT", "附件完整性校验失败", 422)
+    return result
+
+
+def _write_members(z, files, manifest, originals):
+    entries = [{"path": name, "bytes": len(data), "sha256": sha(data)} for name, data in files.items()]
+    remaining = MAX_BYTES - sum(map(len, files.values()))
+
+    def write(chunk):
+        nonlocal remaining
+        remaining -= len(chunk)
+        # Complete the original check even if the package will be rejected for size.
+        if remaining >= 0:
+            dest.write(chunk)
+
+    for name, source, checksum in originals:
+        with source.open("rb") as stream:
+            info = zipfile.ZipInfo(name, time.localtime()[:6])
+            info.file_size = os.fstat(stream.fileno()).st_size
+            with z.open(info, "w") as dest:
+                result = check_original(stream, checksum, write=write, size=info.file_size)
+        entries.append({"path": name, "bytes": result.size, "sha256": result.sha256})
+    entries.sort(key=lambda entry: entry["path"])
+    encoded = json.dumps({
+        **manifest, "format_version": 1, "files": entries, "complete": True,
+    }, ensure_ascii=False, indent=2).encode()
+    require(len(entries) < MAX_MEMBERS and remaining >= len(encoded),
+            "INVALID_ARCHIVE", "Package exceeds restore limits", 422)
+    for name, data in files.items():
+        z.writestr(name, data)
+    z.writestr("manifest.json", encoded)
+
+
+def pack(path, files, manifest, *, validate=None, originals=()):
     tmp = path.with_name(path.name + "." + uuid4().hex + ".tmp")
     try:
         with tmp.open("xb") as stream:
@@ -108,9 +134,7 @@ def pack(path, files, manifest, *, validate=None):
 
             restrict_private_path(tmp)
             with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED) as z:
-                for name in files:
-                    z.writestr(name, files[name])
-                z.writestr("manifest.json", encoded)
+                _write_members(z, files, manifest, originals)
             stream.flush()
             os.fsync(stream.fileno())
         if validate:

@@ -2,7 +2,7 @@ from collections import defaultdict
 from itertools import batched
 
 from app import __version__
-from app.platform.files import durable_replace, file_sha256
+from app.platform.files import durable_replace
 import re
 import posixpath
 import os
@@ -20,7 +20,7 @@ from app.modules.assets.schema import assets, refs
 from app.modules.assets.jobs import enqueue_assets
 from app.worker.jobs import enqueue, publish
 from .schema import transfers
-from .archive import pack, sha
+from .archive import check_original, pack
 from .links import rewrite
 
 
@@ -135,15 +135,18 @@ def write_archive(db, out, payload, originals, schema):
         )
         for n in payload["notes"]
     }
-    files = {}
+    include = originals and payload["include_assets"]
     for asset in originals:
         target = "#asset-not-included"
-        if payload["include_assets"]:
+        if include:
             target = "assets/" + asset["id"] + "/" + safe(asset["original_name"])
-            content = (db.asset_root / asset["storage_key"]).read_bytes()
-            require(sha(content) == asset["sha256"], "FILE_CORRUPT", "附件完整性校验失败", 422)
-            files[target] = content
         targets["asset:" + asset["id"]] = target
+
+    def sources():
+        for asset in originals:
+            yield targets["asset:" + asset["id"]], db.asset_root / asset["storage_key"], asset["sha256"]
+
+    files = {}
     objects = []
     for n in payload["notes"]:
         output = targets["note:" + n["id"]]
@@ -155,7 +158,7 @@ def write_archive(db, out, payload, originals, schema):
 
         files["project.json"] = canonical(project).encode()
         manifest["project"] = "project.json"
-    pack(out, files, manifest)
+    pack(out, files, manifest, originals=sources() if include else ())
 
 
 def export(db, job):
@@ -179,8 +182,8 @@ def export(db, job):
     if pdf:
         if payload["include_assets"]:
             for asset in originals:
-                require(file_sha256(db.asset_root / asset["storage_key"]) == asset["sha256"],
-                        "FILE_CORRUPT", "附件完整性校验失败", 422)
+                with (db.asset_root / asset["storage_key"]).open("rb") as stream:
+                    check_original(stream, asset["sha256"])
         render_pdf(tid, out)
     else:
         write_archive(db, out, payload, originals, schema)

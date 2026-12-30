@@ -259,6 +259,89 @@ def test_transfer_read_guards_and_epoch(client, db):
     rejected(url + "/download", 409, "TRANSFER_NOT_READY")
 
 
+@pytest.mark.parametrize("size", [0, 4096, 4097, 1024 * 1024 + 1])
+def test_export_verifies_and_preserves_originals_at_buffer_boundaries(client, db, size):
+    from app.modules.transfer import service
+    from app.worker.queue import claim
+
+    note = post(client, "/notes").json()["data"]
+    body = (bytes(range(256)) * (size // 256 + 1))[:size]
+    aid = upload(client, note["id"], body, "附件.txt")
+    job = post(client, "/exports", kind="note_markdown", target_ids=[note["id"]]).json()["data"]
+    service.export(db, claim(db))
+    path = db.config.root / "exports" / (job["transfer_id"] + ".zip")
+    members = unpack(path)
+    verify(members, "gulunote-export")
+    assert members[f"assets/{aid}/附件.txt"] == body
+
+
+@pytest.mark.parametrize("change", ["corrupt", "replaced", "truncated", "extended", "missing"])
+def test_modified_original_does_not_publish_or_overwrite_archive(tmp_path, monkeypatch, change):
+    from types import SimpleNamespace
+
+    from app.modules.transfer import service
+    from app.modules.transfer.archive import sha
+
+    src = tmp_path / "original"
+    data = b"abc" * (256 * 1024)
+    src.write_bytes(data)
+    db = SimpleNamespace(asset_root=tmp_path)
+    asset = dict(id="a", storage_key=src.name, original_name="原件", sha256=sha(data))
+    target = tmp_path / "archive.zip"
+    target.write_bytes(b"saved")
+    pack = service.pack
+
+    def interfere(*args, **kwargs):
+        if change == "missing":
+            src.unlink()
+        elif change == "replaced":
+            src.write_bytes(b"!" + data[1:])
+        elif change == "truncated":
+            src.write_bytes(data[:-1])
+        elif change == "extended":
+            src.write_bytes(data + b"!")
+        pack(*args, **kwargs)
+
+    if change == "corrupt":
+        src.write_bytes(b"corrupt")
+    monkeypatch.setattr(service, "pack", interfere)
+    with pytest.raises(FileNotFoundError if change == "missing" else Problem) as failed:
+        service.write_archive(db, target, {"notes": [], "include_assets": True}, [asset], "test")
+    if change != "missing":
+        assert (failed.value.code, failed.value.status) == ("FILE_CORRUPT", 422)
+    assert target.read_bytes() == b"saved"
+    assert not list(tmp_path.glob("archive.zip.*.tmp"))
+
+
+def test_streaming_export_limits_count_manifest_and_check_originals_first(tmp_path, monkeypatch):
+    from app.modules.transfer import archive
+
+    content = bytes(range(256)) * 16
+    path, out = tmp_path / "source", tmp_path / "out"
+    path.write_bytes(content)
+    out.write_bytes(b"previous")
+    files = {"one.md": b"one"}
+    original = ("one.dat", path, archive.sha(content))
+
+    def reject(member, message):
+        with pytest.raises(Problem, match=message):
+            archive.pack(out, files, {"format": "test"}, originals=[member])
+        assert out.read_bytes() == b"previous"
+        assert not list(tmp_path.glob("*.tmp"))
+
+    monkeypatch.setattr(archive, "MAX_BYTES", 1024)
+    reject(original, "Package exceeds restore limits")
+    reject(("one.dat", path, archive.sha(b"changed")), "附件完整性校验失败")
+    monkeypatch.setattr(archive, "MAX_BYTES", len(content) + 3)
+    reject(original, "Package exceeds restore limits")
+    monkeypatch.setattr(archive, "MAX_BYTES", 8192)
+    monkeypatch.setattr(archive, "MAX_MEMBERS", 2)
+    reject(original, "Package exceeds restore limits")
+    monkeypatch.setattr(archive, "MAX_MEMBERS", 3)
+    archive.pack(out, files, {"format": "test"}, originals=[original])
+    assert unpack(out)["one.dat"] == content
+
+
 def test_pdf_worker_checks_original_before_rendering(client, db, monkeypatch):
     from app.modules.transfer import service
     from app.worker.queue import claim
