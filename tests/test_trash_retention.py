@@ -360,6 +360,50 @@ def test_withdrawal_skips_unrelated_payloads_and_matches_each_padded_batch(db):
         assert fetched == [2, 2]
 
 
+def test_batch_redaction_preserves_item_positions_and_rolls_back_missing_keys(client, sql_calls):
+    import pytest
+    from app.infrastructure.uow import locked_tx
+    from app.modules.ai.schema import batches, operations
+    from app.modules.ai.withdrawal import delete_notes
+
+    db = client.app.state.db
+    with db.engine.begin() as conn:
+        tx = locked_tx(db, conn)
+        common = dict(library_id=tx.lid, epoch=tx.epoch, created_at=now())
+        note, operation = uid(), uid()
+        conn.execute(operations.insert().values(
+            **common, id=operation, note_id=note, request_id=uid(), state="applied", payload_json={}))
+        keep = dict(note_id=uid(), title=note, extra=[None, False, "原文"])
+        drop = dict(note_id=note + " ", title="撤下", request_id=uid())
+        redacted = {**drop, "title": "已删除笔记"}
+        batch = dict(common, provider_id=uid())
+        group = [uid() for _ in range(257)]
+        other, invalid = uid(), uid()
+        expected = dict.fromkeys(group, [redacted, keep, redacted])
+        expected[other] = [keep, redacted]
+        conn.execute(batches.insert(), [
+            dict(batch, id=bid, items_json=[drop, keep, drop]) for bid in group
+        ] + [
+            dict(batch, id=other, items_json=[keep, drop]),
+            dict(batch, id=invalid, items_json=[{"title": "缺少标识"}, drop]),
+        ])
+
+        def stored():
+            return dict(conn.execute(select(batches.c.id, batches.c.items_json)).all())
+
+        before = stored()
+        with pytest.raises(KeyError, match="note_id"), conn.begin_nested():
+            delete_notes(tx, [note])
+        assert stored() == before
+        assert conn.scalar(select(operations.c.id)) == operation
+        conn.execute(batches.delete().where(batches.c.id == invalid))
+        sql_calls.clear()
+        delete_notes(tx, [note])
+        assert stored() == expected
+        assert conn.scalar(select(operations.c.id)) is None
+        assert sum(q.startswith("UPDATE ai_organization_batches ") for q in sql_calls) == 3
+
+
 def test_permanent_folder_deletion_keeps_unrelated_sources_and_personal_text(client, db, sql_calls):
     from app.modules.ai.schema import batches, knowledge_cards as cards
     from app.infrastructure.schema import tombstones

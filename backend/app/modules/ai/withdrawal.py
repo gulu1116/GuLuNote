@@ -1,5 +1,8 @@
 """Redact generated output when its original source has been deleted."""
 
+from collections import defaultdict
+from itertools import batched
+
 from sqlalchemy import bindparam, delete, func, select, text, update
 
 from app.infrastructure.schema import id_key, jobs
@@ -102,13 +105,21 @@ def delete_notes(tx, ids):
     tx.conn.execute(delete(operations).where(operations.c.note_id.in_(ids)))
     selected = set(map(id_key, ids))
     c = batches.c
-    query = select(c.id, c.items_json).where(
+    keys = func.json_extract(c.items_json, "$[*].note_id", type_=c.items_json.type)
+    query = select(c.id, func.json_length(c.items_json), keys).where(
         c.library_id == tx.lid, _references(c.items_json, "$[*].note_id", selected)
     )
-    for bid, items in tx.conn.execute(query):
-        if any(id_key(item["note_id"]) in selected for item in items):
-            tx.conn.execute(update(batches).where(batches.c.id == bid).values(items_json=[
-                {**item, "title": "已删除笔记"} if id_key(item["note_id"]) in selected else item
-                for item in items
-            ]))
+    groups = defaultdict(list)
+    for bid, size, note_ids in tx.conn.execute(query):
+        # Do not shift a title to its neighbour if a historical item is missing its note_id.
+        if len(note_ids) != size:
+            raise KeyError("note_id")
+        positions = tuple(i for i, nid in enumerate(note_ids) if id_key(nid) in selected)
+        if positions:
+            groups[positions].append(bid)
+    for positions, batch_ids in groups.items():
+        patches = [v for i in positions for v in (f"$[{i}].title", "已删除笔记")]
+        for group in batched(batch_ids, 256):
+            tx.conn.execute(update(batches).where(c.id.in_(group)).values(
+                items_json=func.json_set(c.items_json, *patches)))
     tx.conn.execute(delete(analyses).where(analyses.c.note_id.in_(ids)))
