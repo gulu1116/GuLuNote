@@ -168,10 +168,10 @@ def finalize_analysis(result, evidence, folders):
 class AnalysisParts:
     """One reviewed split, shared by the wire preview and the generation pass."""
 
-    def __init__(self, messages, max_parts=MAX_PARTS):
+    def __init__(self, messages, max_parts=MAX_PARTS, split=split_document):
         self.prefix = messages[:-1]
         self.payload = json.loads(messages[-1]["content"])
-        self.parts, self.covered = split_document(self.payload["evidence"][0]["excerpt"], max_parts)
+        self.parts, self.covered = split(self.payload["evidence"][0]["excerpt"], max_parts)
 
     def part(self, index):
         evidence = [{**self.payload["evidence"][0], "excerpt": self.parts[index]}]

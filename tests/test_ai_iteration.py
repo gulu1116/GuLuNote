@@ -95,6 +95,9 @@ def test_empty_apply_preserves_result_and_tree_edit_requires_fresh_review(client
 
 
 def test_analysis_covers_document_tail_and_reports_partial_budget(client, db, monkeypatch):
+    from unittest.mock import patch
+    from app.modules.notes.document_parser import parser
+
     enable(client)
     original = "开始\n\n" + ("一段正文\n\n" * 4500) + "最终结论：必须保留。"
     note, fields = setup_analysis(client, original)
@@ -106,7 +109,10 @@ def test_analysis_covers_document_tail_and_reports_partial_budget(client, db, mo
 
     monkeypatch.setattr(service, "invoke", invoke)
     rid = confirmed_post(client, "/ai/analyses", **fields).json()["data"]["request_id"]
-    assert run_once(db)
+    with patch.object(parser, "parse", wraps=parser.parse) as parse:
+        assert run_once(db)
+    # Claim and worker review independently. Handoffs recheck the inputs, not the Markdown grammar.
+    assert [call.args[0] for call in parse.call_args_list] == [original, original]
     result = client.get(f"/api/v1/ai/requests/{rid}").json()["data"]
     assert result["state"] == "completed"
     excerpts = [s["evidence"][0]["excerpt"] for s in seen if "evidence" in s]
@@ -115,6 +121,28 @@ def test_analysis_covers_document_tail_and_reports_partial_budget(client, db, mo
     assert client.get(f"/api/v1/notes/{note['id']}").json()["data"]["markdown"] == original
     parts, covered = split_document("x" * 300000)
     assert len(parts) == 24 and covered == 288000
+
+
+def test_analysis_stops_before_next_part_if_note_changes(client, db, monkeypatch):
+    from note_commands import edit
+
+    enable(client)
+    note, fields = setup_analysis(client, "甲" * 13000)
+    calls = []
+
+    def invoke(p, secret, messages, kind):
+        calls.append(json.loads(messages[-1]["content"])["part"])
+        edit(client, note, "乙" * 13000)
+        return {"summary": "旧摘要", "keywords": [], "tag_suggestions": [], "folder_candidates": []}
+
+    monkeypatch.setattr(service, "invoke", invoke)
+    rid = confirmed_post(client, "/ai/analyses", **fields).json()["data"]["request_id"]
+    assert run_once(db)
+    result = client.get(f"/api/v1/ai/requests/{rid}").json()["data"]
+    assert calls == [1]
+    assert result["state"] == "needs_confirmation"
+    assert result["result_json"]["error"] == "STALE_ANALYSIS"
+    assert client.get(f"/api/v1/notes/{note['id']}").json()["data"]["markdown"] == "乙" * 13000
 
 
 def test_directory_scores_keep_repeated_terms_and_reset_for_each_note(client, db):

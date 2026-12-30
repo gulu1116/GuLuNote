@@ -22,7 +22,7 @@ from .commands import Analysis, BatchSelection, Question
 from . import ACTIVE_REQUESTS, configuration, sources
 from . import preparation, provider, codex, agent, rule_access, global_context
 from .preparation import CHANGED
-from .analysis_context import AnalysisParts, directory_index, MAX_PARTS
+from .analysis_context import AnalysisParts, directory_index, MAX_PARTS, split_document
 from .schema import analyses, requests, citations
 
 
@@ -46,7 +46,7 @@ def _member_rows(ids, members, selected):
                    hash=row["content_hash"], included=nid in selected)
 
 
-def describe(tx, prepared, feature_version, directories=None):
+def describe(tx, prepared, feature_version, directories=None, *, split=split_document):
     r, payload, p, evidence, members = prepared
     messages, folders, turns, skipped = preparation.context(tx, prepared, directories)
     enhanced = payload["provider_snapshot"]["agent_mode"]
@@ -58,7 +58,7 @@ def describe(tx, prepared, feature_version, directories=None):
 
     covered = None
     if r["kind"] == "analysis":
-        prompt = AnalysisParts(messages, 4 if payload.get("rule_id") else MAX_PARTS)
+        prompt = AnalysisParts(messages, 4 if payload.get("rule_id") else MAX_PARTS, split)
         covered = prompt.covered
         payloads = [preview(prompt.part(i)[0], 2 * i) for i in range(len(prompt.parts))]
     elif evidence or (enhanced and not r["scope_json"].get("include_global")) or payload["workflow"] == "collection":
@@ -210,14 +210,14 @@ def _bound_payload(tx, job):
     return payload
 
 
-def recheck(tx, job, db, *, request=None, state=None):
+def recheck(tx, job, db, split=split_document, *, request=None, state=None):
     payload = _bound_payload(tx, job)
     state = features.job_access(tx, job, state)
     require(state is not None, "AUTHORIZATION_CHANGED", CHANGED, 403)
-    return _review_sources(tx, db, job["id"], payload, state, row=request)
+    return _review_sources(tx, db, job["id"], payload, state, split, row=request)
 
 
-def _review_sources(tx, db, job_id, payload, state, *, row=None):
+def _review_sources(tx, db, job_id, payload, state, split, *, row=None):
     frozen = payload["frozen"]
     if frozen.get("opening"):
         require(lan_scope.current(db.config.root) == frozen["opening"], "LAN_DISABLED", CHANGED, 403)
@@ -244,7 +244,7 @@ def _review_sources(tx, db, job_id, payload, state, *, row=None):
     if approval:
         rule = approval.rule
         meta.update(rule_id=rule["id"], rule_revision=rule["revision"])
-    view, prompt, folders = describe(tx, prepared, payload["feature_version"])
+    view, prompt, folders = describe(tx, prepared, payload["feature_version"], split=split)
     originals(db, ev)
     stored = [dict(e) for e in tx.conn.execute(select(citations).where(
         citations.c.request_id == row["id"]).order_by(citations.c.evidence_id)).mappings()]
@@ -257,7 +257,7 @@ def _review_sources(tx, db, job_id, payload, state, *, row=None):
     return Dispatch(r, p, ev, prompt, folders, approval.rule["mode"] if approval else None)
 
 
-def permit(db, job, p, messages, step):
+def permit(db, job, p, messages, step, split):
     """Commit intent separately so a stop can still win at transport handoff."""
     rid = job["payload_json"]["request_id"]
 
@@ -265,7 +265,7 @@ def permit(db, job, p, messages, step):
         # Each boundary locks and authorizes the current row, including its exact payload.
         current, state = fenced(tx, job)
         payload = _bound_payload(tx, current)
-        reviewed = _review_sources(tx, db, current["id"], payload, state)
+        reviewed = _review_sources(tx, db, current["id"], payload, state, split)
         r = reviewed.request
         if content is not None:
             require(content == wire(r, reviewed.provider, messages, step), "PREVIEW_CHANGED", CHANGED)

@@ -1,5 +1,7 @@
 """Run fenced AI jobs and schedule follow-up work."""
 
+from functools import lru_cache
+
 from sqlalchemy import select, update
 from app.core.types import uid
 from app.core.errors import require, Problem
@@ -8,7 +10,7 @@ from app.modules import features
 from app.modules.notes import read as notes
 from app.worker.jobs import enqueue, publish, fenced
 from app.infrastructure.schema import jobs
-from .analysis_context import analyze_parts, finalize_analysis
+from .analysis_context import analyze_parts, finalize_analysis, split_document
 from .configuration import provider
 from .schema import requests, analyses, events
 from .submission import persist
@@ -80,10 +82,12 @@ def run_prepare(db, job):
 
 def run(db, job):
     rid = job["payload_json"]["request_id"]
+    # Per job, keyed by full text and part limit. Every boundary still rebuilds its own preview.
+    split = lru_cache(maxsize=1)(split_document)
 
     def prepare(tx):
         _, state = fenced(tx, job)
-        prepared = scope.recheck(tx, job, db, state=state)
+        prepared = scope.recheck(tx, job, db, split, state=state)
         tx.conn.execute(update(requests).where(requests.c.id == rid)
                         .values(state="generating", dispatch_state="prepared"))
         return prepared
@@ -111,12 +115,12 @@ def run(db, job):
                 _, state = fenced(tx, job)
                 # Keep the tool's missing-request failure ahead of the scope check in this lock.
                 request = tx.conn.execute(select(requests).where(requests.c.id == rid)).mappings().one()
-                return scope.recheck(tx, job, db, request=request, state=state)
+                return scope.recheck(tx, job, db, split, request=request, state=state)
 
             tools = agent.KnowledgeTools(db, job, verified)
 
             def generate(current_messages, step=0):
-                authorize = scope.permit(db, job, p, current_messages, step)
+                authorize = scope.permit(db, job, p, current_messages, step, split)
                 if p["kind"] != "codex":
                     from .provider import dispatch_guard
 
@@ -194,7 +198,7 @@ def run(db, job):
             raise
 
     def finish(tx, state):
-        current = scope.recheck(tx, job, db, state=state)
+        current = scope.recheck(tx, job, db, split, state=state)
         current_evidence = current.evidence
         # Missing-evidence is a server decision, never a provider-supplied bypass.
         result.pop("no_evidence", None)
