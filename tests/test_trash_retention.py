@@ -185,6 +185,58 @@ def test_existing_retention_uses_newest_member_and_does_not_starve_others(client
     assert not client.get("/api/v1/trash").json()["data"]["items"]
 
 
+def test_expiry_checks_whole_subtrees_before_removing_disjoint_groups(client, db):
+    from datetime import timezone
+    from sqlalchemy import event
+    from app.infrastructure.schema import jobs
+    from app.modules.catalog.schema import closure
+
+    parent = client.get("/api/v1/sections").json()["data"]["items"][0]["root_folder_id"]
+    at = now().replace(microsecond=0)
+    cutoff = at - timedelta(days=30)
+    old = cutoff - timedelta(seconds=10)
+    groups = []
+    for i in range(11):
+        root = post(client, "/folders", parent_id=parent, name=str(i)).json()["data"]["id"]
+        child = post(client, "/folders", parent_id=root, name="nested").json()["data"]["id"]
+        nid = post(client, "/notes", folder_id=child).json()["data"]["id"]
+        groups.append((root, child, nid))
+    with db.engine.begin() as conn:
+        lid = db.identity(conn)["id"]
+        conn.execute(settings.insert().values(library_id=lid, key="trash_retention_days",
+                                              value_json=30, revision=1))
+        for i, (root, child, nid) in enumerate(groups):
+            conn.execute(update(folders).where(folders.c.id.in_([root, child])).values(
+                state="trashed", trash_group_id=root, trashed_at=old))
+            conn.execute(update(notes).where(notes.c.id == nid).values(
+                state="trashed", trash_group_id=root, trashed_at=old))
+            if i < 8:
+                table, target = (notes, nid) if i < 4 else (folders, child)
+                fields = [dict(trashed_at=cutoff), dict(trashed_at=None),
+                          dict(state="active"), dict(state="deleting")][i % 4]
+                conn.execute(update(table).where(table.c.id == target).values(**fields))
+            elif i == 8:
+                conn.execute(closure.insert().values(library_id=lid, ancestor_id=root,
+                                                     descendant_id=uid(), depth=1))
+            else:
+                # Both directions of overlap. Process either the child or parent first.
+                delta = timedelta(seconds=-1 if i == 9 else 1)
+                conn.execute(update(folders).where(folders.c.id == child).values(
+                    trash_group_id=child, trashed_at=old + delta))
+                conn.execute(update(notes).where(notes.c.id == nid).values(trash_group_id=nid))
+
+    calls = []
+    event.listen(db.engine, "before_cursor_execute", lambda c, cur, q, *a: calls.append(q))
+    assert internal(db, client.epoch, lambda tx: expire(tx, at.replace(tzinfo=timezone.utc).timestamp())) == 2
+    with db.engine.connect() as conn:
+        queues = conn.scalars(select(jobs.c.payload_json).where(jobs.c.type == "delete"))
+        assert {tuple(job["notes"]): set(job["folders"]) for job in queues} == {
+            (groups[9][2],): {groups[9][1]}, (groups[10][2],): set(groups[10][:2]),
+        }
+        assert conn.scalar(select(folders.c.state).where(folders.c.id == groups[9][0])) == "trashed"
+    assert sum("folder_closure" in q for q in calls) <= 4
+
+
 def test_worker_expiry_cleans_only_writing_data_of_permanently_deleted_notes(client, db):
     import subprocess
     import sys

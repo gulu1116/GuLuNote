@@ -40,19 +40,31 @@ def load(tx, kind, target, *, recycling=False):
         )).mappings().first()
         require(root, "NOT_FOUND", "回收站对象不存在", 404)
     elif directory:
-        root = catalog.folder(tx.conn, tx.lid, target, folders.c.revision, folders.c.is_root)
+        root = catalog.folder(tx.conn, tx.lid, target, folders.c.id, folders.c.revision, folders.c.is_root)
     else:
         root = service.get(tx.conn, tx.lid, target, body=False)
     if not directory:
         return Scope.note(target, root["revision"], kind)
 
+    descendants = subtrees(tx, {root["id"]: root})[root["id"]]
+    return folder_scope(tx, kind, target, root, descendants, recycling=recycling)
+
+
+def subtrees(tx, roots):
+    result = {id: [] for id in roots}
+    # Never expand a system root. Report the error only when that item is selected.
+    if ids := [id for id, root in roots.items() if not root["is_root"]]:
+        c, f = closure.c, folders.c
+        rows = select(c.ancestor_id, f.id, f.revision, f.state).join_from(
+            folders, closure, c.descendant_id == f.id
+        ).where(c.ancestor_id.in_(ids), c.library_id == tx.lid, f.library_id == tx.lid)
+        for row in tx.conn.execute(rows):
+            result[row.ancestor_id].append(row)
+    return result
+
+
+def folder_scope(tx, kind, target, root, descendants, *, recycling=False):
     require(not root["is_root"], "ROOT_PROTECTED", "系统根不可删除")
-    descendants = tx.conn.execute(
-        select(folders.c.id, folders.c.revision, folders.c.state)
-        .join(closure, closure.c.descendant_id == folders.c.id)
-        .where(closure.c.ancestor_id == target, closure.c.library_id == tx.lid,
-               folders.c.library_id == tx.lid)
-    ).all()
     members = tx.conn.execute(
         select(notes.c.id, notes.c.revision, notes.c.state).where(
             notes.c.library_id == tx.lid, notes.c.folder_id.in_([r.id for r in descendants]))

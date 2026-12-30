@@ -1,7 +1,7 @@
 """Optional trash expiry. Never remove a subtree containing newer or restored material."""
 
 from datetime import datetime, timedelta, timezone
-from itertools import chain
+from itertools import islice
 from sqlalchemy import select
 from app.core.types import uid
 from app.modules import features
@@ -10,47 +10,54 @@ from .schema import notes
 from . import impact, lifecycle
 
 
+def _protected_roots(tx, roots, cutoff):
+    def protected(c):
+        return (c.state != "trashed") | c.trashed_at.is_(None) | (c.trashed_at >= cutoff)
+
+    # Missing descendants, restored and newer items all keep their entire subtree.
+    c, f, n = closure.c, folders.c, notes.c
+    query = (select(c.ancestor_id).distinct().select_from(closure)
+        .outerjoin(folders, f.id == c.descendant_id)
+        .outerjoin(notes, n.folder_id == c.descendant_id)
+        .where(c.library_id == tx.lid, c.ancestor_id.in_(roots),
+               protected(f) | (n.id.is_not(None) & protected(n))))
+    return tx.conn.scalars(query)
+
+
+def _expired(tx, cutoff, members):
+    def roots(c, *fields):
+        return tx.conn.execute(select(c.id, c.revision, *fields).where(
+            c.library_id == tx.lid, c.state == "trashed",
+            c.trash_group_id == c.id, c.trashed_at < cutoff,
+        ).order_by(c.trashed_at))
+
+    covered = set()
+    for batch in roots(folders.c, folders.c.is_root).mappings().partitions(64):
+        pending = {row["id"]: row for row in batch if row["id"] not in covered}
+        if not pending:
+            continue
+        for id in _protected_roots(tx, pending, cutoff):
+            del pending[id]
+        for id, subtree in impact.subtrees(tx, pending).items():
+            if id in covered or any(row.id in covered for row in subtree):
+                continue
+            scope = impact.folder_scope(tx, "trash_folder", id, pending[id], subtree)
+            covered.update(scope.folders)
+            members.update(scope.notes)
+            yield scope
+    for id, revision in roots(notes.c):
+        if id not in members and id not in covered:
+            members.add(id)
+            yield impact.Scope.note(id, revision, "trash_note")
+
+
 def expire(tx, at):
     days = features.setting(tx.conn, tx.library, "trash_retention_days")
     if type(days) is not int or days not in {30, 90, 365}:
         return 0
     cutoff = datetime.fromtimestamp(at, timezone.utc).replace(tzinfo=None) - timedelta(days=days)
-    groups = []
-    covered = set()
     members = set()
-    for table, kind in [(folders, "folder"), (notes, "note")]:
-        if len(groups) == 20:
-            break
-        roots = tx.conn.execute(
-            select(table.c.id, table.c.revision).where(
-                table.c.library_id == tx.lid, table.c.state == "trashed",
-                table.c.trash_group_id == table.c.id, table.c.trashed_at < cutoff,
-            ).order_by(table.c.trashed_at)
-        )
-        for id, revision in roots:
-            if len(groups) == 20:
-                break
-            if id in covered:
-                continue
-            if kind == "folder":
-                subtree = tx.conn.execute(select(closure.c.descendant_id.label("id"), folders.c.state,
-                                                 folders.c.trashed_at)
-                    .outerjoin(folders, closure.c.descendant_id == folders.c.id)
-                    .where(closure.c.library_id == tx.lid, closure.c.ancestor_id == id)).all()
-                ids = {r.id for r in subtree}
-                if covered.intersection(ids):
-                    continue
-                contents = tx.conn.execute(select(notes.c.id, notes.c.state, notes.c.trashed_at)
-                                           .where(notes.c.folder_id.in_(ids))).all()
-                if any(row.state != "trashed" or not row.trashed_at or row.trashed_at >= cutoff
-                       for row in chain(subtree, contents)):
-                    continue
-                covered.update(ids)
-                members.update(row.id for row in contents)
-                groups.append(impact.load(tx, "trash_folder", id))
-            elif id not in members:
-                members.add(id)
-                groups.append(impact.Scope.note(id, revision, "trash_note"))
+    groups = list(islice(_expired(tx, cutoff, members), 20))
     if groups:
         # These disjoint groups were selected under the same library lock. There is no client round trip.
         with lifecycle.availability(tx, members, False):
