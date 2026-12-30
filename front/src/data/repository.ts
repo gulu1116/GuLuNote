@@ -6,6 +6,7 @@ import { executeServer, type Command } from "./commands";
 import { uploadServer } from "./uploads";
 import { askServer } from "./ai";
 import { openDB } from "idb";
+import { atomicWrite } from "./idb";
 import { seed } from "./seed";
 import {
   type LibraryData,
@@ -32,12 +33,17 @@ function demoDB() {
 export async function loadLibrary(): Promise<LibraryData> {
   if (!demoMode) return loadServer();
   const database = await demoDB();
-  let data = await database.get("library", "state");
-  if (!data) {
-    data = seed();
-    await database.put("library", data, "state");
-  }
-  return data;
+  const data = await database.get("library", "state");
+  if (data) return data;
+  // 另一个窗口可能已在首次读取后写入或恢复了演示库。
+  return atomicWrite(database, ["library"], async (tx) => {
+    const library = tx.objectStore("library");
+    const current = await library.get("state");
+    if (current) return current;
+    const initial = seed();
+    await library.put(initial, "state");
+    return initial;
+  });
 }
 export function applyCommand(data: LibraryData, c: Command): LibraryData {
   // IndexedDB 已返回独立副本。仅复制命令写入的行，保留调用方持有的旧快照。
@@ -271,9 +277,9 @@ export async function askLibrary(
 export async function restoreDemo(data: LibraryData) {
   if (!demoMode) throw Error("真实知识库恢复需通过服务端预检与恢复任务");
   const database = await demoDB();
-  const tx = database.transaction(["library", "drafts"], "readwrite");
-  await tx.objectStore("library").put(data, "state");
-  await tx.objectStore("drafts").clear();
-  await tx.done;
-  return data;
+  return atomicWrite(database, ["library", "drafts"], async (tx) => {
+    await tx.objectStore("library").put(data, "state");
+    await tx.objectStore("drafts").clear();
+    return data;
+  });
 }

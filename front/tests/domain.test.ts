@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
-import { describe, it, expect } from "vitest";
+import { openDB } from "idb";
+import { describe, it, expect, vi } from "vitest";
 import { findById, indexById } from "../src/lib/group-by";
 import { seed } from "../src/data/seed";
 import { folderRoute, noteFolderRoute, sectionRoute } from "../src/lib/routes";
@@ -416,6 +417,47 @@ describe("浏览器持久化", () => {
       expect(await getDraft(id)).toEqual(before);
       await clearDemoDraft(id, peer);
       expect(await getDraft(id)).toBeUndefined();
+    }
+  });
+
+  it("演示库首次读取遇到另一窗口写入时不会用示例覆盖它", async () => {
+    const other = await loadLibrary();
+    other.notes[0].body = "另一窗口刚保存的正文";
+    const peer = await openDB("gulunote-front-v1");
+    await peer.clear("library");
+    const get = IDBObjectStore.prototype.get;
+    let write: Promise<IDBValidKey> | undefined;
+    const read = vi.spyOn(IDBObjectStore.prototype, "get").mockImplementationOnce(
+      function (this: IDBObjectStore, key) {
+        const request = get.call(this, key);
+        write = peer.put("library", other, "state");
+        return request;
+      },
+    );
+    try {
+      await loadLibrary();
+      expect(await write).toBe("state");
+      expect(await loadLibrary()).toEqual(other);
+    } finally {
+      read.mockRestore();
+      peer.close();
+    }
+  });
+
+  it("恢复演示备份时清除草稿失败会回滚笔记和草稿", async () => {
+    const before = await loadLibrary();
+    await putDraft("keep", "标题", "草稿");
+    const after = seed();
+    after.notes[0].body = "备份内的正文";
+    const clear = vi.spyOn(IDBObjectStore.prototype, "clear").mockImplementationOnce(() => {
+      throw Error("clear failed");
+    });
+    try {
+      await expect(restoreDemo(after)).rejects.toThrow("clear failed");
+      expect(await loadLibrary()).toEqual(before);
+      expect((await getDraft("keep"))?.body).toBe("草稿");
+    } finally {
+      clear.mockRestore();
     }
   });
 
