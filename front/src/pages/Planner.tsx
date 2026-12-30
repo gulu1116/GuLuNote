@@ -165,7 +165,6 @@ export function Planner() {
   };
   const timeView = planPeriods.includes(view);
   const period = (timeView ? view : "none") as Task["period"];
-  const dateLabel = timeView ? displayPlanLabel(view, date) : views[view];
   const tomorrow = planDate("day", now, 1);
   const defaultDay = view === "today" ? now : view === "day" ? date : "";
   const quickLabel =
@@ -363,6 +362,17 @@ export function Planner() {
           : "未安排"
         : displayPlanLabel(t.period, t.date),
   );
+  const goToDate = (date: string) =>
+    setParams({ view, date, layout: calendar ? "week" : "list" });
+  const rangeButton = (delta: -1 | 1) => (
+    <button
+      className="icon-btn plan-nav-button"
+      aria-label={delta < 0 ? "上一个时间范围" : "下一个时间范围"}
+      onClick={() => goToDate(planDate(view, date, delta))}
+    >
+      <Icon name={delta < 0 ? "chevron-left" : "chevron-right"} />
+    </button>
+  );
   const toolbar = (
     <div className="planner-toolbar">
       {!custom &&
@@ -505,57 +515,22 @@ export function Planner() {
           {!planned && toolbar}
           {timeView && !planned && (
             <div className="plan-date-nav">
-              <button
-                className="icon-btn plan-nav-button"
-                aria-label="上一个时间范围"
-                onClick={() =>
-                  setParams({
-                    view,
-                    date: planDate(view, date, -1),
-                    layout: calendar ? "week" : "list",
-                  })
-                }
-              >
-                <Icon name="chevron-left" />
-              </button>
+              {rangeButton(-1)}
               <h2>
-                {dateLabel}
+                {displayPlanLabel(view, date)}
                 {view === "day" && date === now ? " · 今天" : ""}
               </h2>
-              <button
-                className="icon-btn plan-nav-button"
-                aria-label="下一个时间范围"
-                onClick={() =>
-                  setParams({
-                    view,
-                    date: planDate(view, date, 1),
-                    layout: calendar ? "week" : "list",
-                  })
-                }
-              >
-                <Icon name="chevron-right" />
-              </button>
+              {rangeButton(1)}
               <input
                 aria-label="查看计划日期"
                 type="date"
                 className="secondary"
                 value={date}
                 onChange={(e) => {
-                  if (e.target.value)
-                    setParams({
-                      view,
-                      date: e.target.value,
-                      layout: calendar ? "week" : "list",
-                    });
+                  if (e.target.value) goToDate(e.target.value);
                 }}
               />
-              {textButton("回到今天", () =>
-                setParams({
-                  view,
-                  date: now,
-                  layout: calendar ? "week" : "list",
-                }),
-              )}
+              {textButton("回到今天", () => goToDate(now))}
             </div>
           )}
           {quick && (
