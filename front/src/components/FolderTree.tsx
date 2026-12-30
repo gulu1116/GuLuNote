@@ -2,8 +2,7 @@ import { useSubmission } from "../hooks/submission";
 import { workspace, remember } from "../data/workspace";
 import { openBranch } from "../data/listing";
 import { DirectoryTransfer } from "./DirectoryTransfer";
-import { NoteMenu } from "./NoteMenu";
-import { NoteActions } from "./NoteActions";
+import { useNoteMenu } from "./NoteMenu";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibrary } from "../data/context";
@@ -84,17 +83,13 @@ export function FolderTree({
   }
   const treeRef = useRef<HTMLDivElement>(null);
   const menuAnchor = useRef<HTMLElement | null>(null);
-  const [noteMenu, setNoteMenu] = useState<{
-    note: Note;
-    anchor: HTMLElement;
-  } | null>(null);
-  const [detailNote, setDetailNote] = useState<Note | null>(null);
   const [renaming, setRenaming] = useState<Note | null>(null);
   const [noteName, setNoteName] = useState("");
   const rename = (note: Note) => {
     setRenaming(note);
     setNoteName(note.title);
   };
+  const noteMenu = useNoteMenu(rename, { hidden, toggle: hide });
   const createNote = async (parentId: string | null) => {
     const id = uid(),
       at = new Date().toISOString();
@@ -367,19 +362,12 @@ export function FolderTree({
             aria-selected={currentNoteId === n.id}
             title={notePath(n)}
             onClick={() => navigate(`/notes/${n.id}`)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setNoteMenu({ note: n, anchor: e.currentTarget });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "F2") {
-                e.preventDefault();
-                rename(n);
-              } else if (e.key === "ArrowLeft" && n.folderId) {
+            {...noteMenu.row(n, (e) => {
+              if (e.key === "ArrowLeft" && n.folderId) {
                 e.preventDefault();
                 focusRow("folder", n.folderId);
               } else stepRow(e);
-            }}
+            })}
           >
             <Icon name="book" />
             <span className="tree-label">{n.title}</span>
@@ -683,22 +671,8 @@ export function FolderTree({
         </button>
       )}
       <ErrorMessage message={error} />
-      {noteMenu && (
-        <NoteMenu
-          note={noteMenu.note}
-          anchor={noteMenu.anchor}
-          onClose={() => setNoteMenu(null)}
-          onRename={rename}
-          onDetails={setDetailNote}
-          treeAction={{
-            hidden: hidden.has(noteMenu.note.id),
-            toggle: () => hide(noteMenu.note.id),
-          }}
-        />
-      )}
-      {detailNote && (
-        <NoteActions note={detailNote} onClose={() => setDetailNote(null)} />
-      )}
+      {noteMenu.menu}
+      {noteMenu.details}
       {moving && (
         <Modal
           title="移动文件夹"

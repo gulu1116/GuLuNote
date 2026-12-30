@@ -1,7 +1,7 @@
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { patchNote } from "../data/commands";
-import { NoteFlags } from "./NoteActions";
+import { NoteActions, NoteFlags } from "./NoteActions";
 import { copyText } from "../lib/clipboard";
 import { exportServer } from "../data/exports";
 import { ensureServerNote } from "../data/server";
@@ -15,7 +15,40 @@ import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
 import { AnchoredMenu, ErrorMessage, Modal } from "./Primitives";
 
-export function NoteMenu({
+type TreeAction = { hidden: ReadonlySet<string>; toggle: (id: string) => void };
+
+export function useNoteMenu(onRename: (note: Note) => void, treeAction?: TreeAction) {
+  const [menu, open] = useState<{ note: Note; anchor: HTMLElement } | null>(null);
+  const [detail, show] = useState<Note | null>(null);
+  return {
+    open,
+    row(note: Note, navigate?: React.KeyboardEventHandler<HTMLButtonElement>) {
+      return {
+        onContextMenu(e: React.MouseEvent<HTMLButtonElement>) {
+          e.preventDefault();
+          open({ note, anchor: e.currentTarget });
+        },
+        onKeyDown(e: React.KeyboardEvent<HTMLButtonElement>) {
+          if (e.key !== "F2") return navigate?.(e);
+          e.preventDefault();
+          onRename(note);
+        },
+      };
+    },
+    menu: menu && (
+      <NoteMenu
+        {...menu}
+        onClose={() => open(null)}
+        onRename={onRename}
+        onDetails={show}
+        treeAction={treeAction}
+      />
+    ),
+    details: detail && <NoteActions note={detail} onClose={() => show(null)} />,
+  };
+}
+
+function NoteMenu({
   note,
   anchor,
   onClose,
@@ -28,7 +61,7 @@ export function NoteMenu({
   onClose: () => void;
   onRename: (note: Note) => void;
   onDetails: (note: Note) => void;
-  treeAction?: { hidden: boolean; toggle: () => void };
+  treeAction?: TreeAction;
 }) {
   const { data, run, notify, replace } = useLibrary();
   const reference = useContext(ReferenceContext);
@@ -157,10 +190,10 @@ export function NoteMenu({
           role="menuitem"
           onClick={() => {
             onClose();
-            treeAction.toggle();
+            treeAction.toggle(note.id);
           }}
         >
-          {treeAction.hidden ? "恢复在目录树显示" : "在目录树中隐藏"}
+          {treeAction.hidden.has(note.id) ? "恢复在目录树显示" : "在目录树中隐藏"}
         </button>
       )}
       <hr className="menu-divider" />

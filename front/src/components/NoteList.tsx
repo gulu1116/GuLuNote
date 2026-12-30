@@ -1,7 +1,6 @@
 import { startTreeDrag } from "../lib/tree-drag";
 import { useState } from "react";
-import { NoteMenu, RenameNote } from "./NoteMenu";
-import { NoteActions } from "./NoteActions";
+import { useNoteMenu, RenameNote } from "./NoteMenu";
 import { useNavigate } from "react-router-dom";
 import { type Note } from "../data/types";
 import { useLibrary } from "../data/context";
@@ -25,11 +24,8 @@ export function NoteList({
   compact: boolean;
 }) {
   const { data } = useLibrary();
-  const [menu, setMenu] = useState<{ note: Note; anchor: HTMLElement } | null>(
-    null,
-  );
   const [renaming, setRenaming] = useState<Note | null>(null);
-  const [detail, setDetail] = useState<Note | null>(null);
+  const { open, row, menu, details } = useNoteMenu(setRenaming);
   const navigate = useNavigate();
   const selection = new Set(selected);
   return (
@@ -72,16 +68,7 @@ export function NoteList({
                     ? onSelect(n.id, e.shiftKey)
                     : navigate(`/notes/${n.id}`)
                 }
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setMenu({ note: n, anchor: e.currentTarget });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "F2") {
-                    e.preventDefault();
-                    setRenaming(n);
-                  }
-                }}
+                {...row(n)}
               >
                 <span className="row-title" title={n.title}>
                   {n.title}
@@ -115,7 +102,7 @@ export function NoteList({
                 <button
                   className="note-more"
                   aria-label={`${n.title}的更多操作`}
-                  onClick={(e) => setMenu({ note: n, anchor: e.currentTarget })}
+                  onClick={(e) => open({ note: n, anchor: e.currentTarget })}
                 >
                   <Icon name="more" />
                 </button>
@@ -126,19 +113,11 @@ export function NoteList({
       ) : (
         <Empty>{empty}</Empty>
       )}
-      {menu && (
-        <NoteMenu
-          note={menu.note}
-          anchor={menu.anchor}
-          onClose={() => setMenu(null)}
-          onRename={setRenaming}
-          onDetails={setDetail}
-        />
-      )}
+      {menu}
       {renaming && (
         <RenameNote note={renaming} onClose={() => setRenaming(null)} />
       )}
-      {detail && <NoteActions note={detail} onClose={() => setDetail(null)} />}
+      {details}
     </>
   );
 }
