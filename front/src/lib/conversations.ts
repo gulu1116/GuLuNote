@@ -7,18 +7,19 @@ export const conversationPurposes: Record<string, string> = {
   decisions: "梳理决策",
   weekly: "每周回顾",
 };
-export function conversationGroup(
-  value: string,
-  timezone: string,
-  now = new Date(),
-) {
-  const date = today(timezone, new Date(value));
-  const current = today(timezone, now);
-  if (date >= current) return "今天";
-  if (date === planDate("day", current, -1)) return "昨天";
-  if (date >= planDate("day", current, -6)) return "近七天";
-  if (date.slice(0, 7) === current.slice(0, 7)) return "本月更早";
-  return date.slice(0, 7).replace("-", "年") + "月";
+export function conversationGrouper(zone: string, current: string) {
+  let yesterday: string | undefined, recent: string | undefined;
+  const month = current.slice(0, 7);
+  return ({ updated_at }: { updated_at: string }) => {
+    const date = today(zone, new Date(updated_at));
+    if (date >= current) return "今天";
+    yesterday ??= planDate("day", current, -1);
+    if (date === yesterday) return "昨天";
+    recent ??= planDate("day", current, -6);
+    if (date >= recent) return "近七天";
+    if (date.slice(0, 7) === month) return "本月更早";
+    return date.slice(0, 7).replace("-", "年") + "月";
+  };
 }
 export function sameConversationProvider(
   binding: { providerId?: string; providerRevision?: string },

@@ -2,7 +2,7 @@ import { groupBy, withoutExisting } from "../lib/group-by";
 import { today } from "../data/types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, write } from "../data/session";
-import { conversationGroup, conversationPurposes } from "../lib/conversations";
+import { conversationGrouper, conversationPurposes } from "../lib/conversations";
 import { useLibrary } from "../data/context";
 import { type Provider } from "../lib/providers";
 import { ErrorMessage, Icon, Modal } from "./Primitives";
@@ -52,15 +52,15 @@ export function Conversations({
   const [query, setQuery] = useState("");
   const [purpose, setPurpose] = useState("");
   const [account, setAccount] = useState("");
-  const [editing, setEditing] = useState<Conversation | null>(null);
-  const [title, setTitle] = useState("");
+  const [editing, setEditing] = useState<Pick<Conversation, "id" | "title">>();
+  const title = editing?.title.trim();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [next, setNext] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
   const generation = useRef(0);
-  const load = async (offset = 0, run = generation.current) => {
+  const load = async (offset: number, run = generation.current) => {
     setLoading(true);
     try {
       const params = new URLSearchParams({
@@ -110,10 +110,9 @@ export function Conversations({
     };
   }, []);
   const zone = data!.preferences.timezone || "Asia/Shanghai";
-  const now = new Date();
-  const day = items.length && today(zone, now);
+  const day = items.length ? today(zone) : "";
   const groups = useMemo(
-    () => groupBy(items, (c) => conversationGroup(c.updated_at, zone, now)),
+    () => groupBy(items, conversationGrouper(zone, day)),
     [items, zone, day],
   );
   return (
@@ -196,10 +195,7 @@ export function Conversations({
                 <button
                   className="icon-btn"
                   aria-label={`重命名对话：${c.title}`}
-                  onClick={() => {
-                    setEditing(c);
-                    setTitle(c.title);
-                  }}
+                  onClick={() => setEditing({ id: c.id, title: c.title })}
                 >
                   <Icon name="edit" />
                 </button>
@@ -233,23 +229,23 @@ export function Conversations({
         <Modal
           title="重命名对话"
           onClose={() => {
-            if (!saving) setEditing(null);
+            if (!saving) setEditing(undefined);
           }}
         >
           <ErrorMessage message={error} />
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!title.trim() || saving) return;
+              if (!title || saving) return;
               setSaving(true);
               void write(
                 `/ai/sessions/${editing.id}/title`,
-                { title: title.trim() },
+                { title },
                 "PUT",
               )
                 .then(() => {
-                  onRename(editing.id, title.trim());
-                  setEditing(null);
+                  onRename(editing.id, title);
+                  setEditing(undefined);
                   setRefresh((v) => v + 1);
                 })
                 .catch((e) => setError(e.message))
@@ -261,18 +257,18 @@ export function Conversations({
               className="form-input"
               aria-label="对话名称"
               maxLength={128}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              value={editing.title}
+              onChange={(e) => setEditing({ ...editing, title: e.target.value })}
             />
             <div className="action-row">
-              <button className="primary" disabled={saving || !title.trim()}>
+              <button className="primary" disabled={saving || !title}>
                 保存名称
               </button>
               <button
                 type="button"
                 className="secondary"
                 disabled={saving}
-                onClick={() => setEditing(null)}
+                onClick={() => setEditing(undefined)}
               >
                 取消
               </button>
