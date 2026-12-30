@@ -1,6 +1,6 @@
 import { openDB } from "idb";
 import { atomicWrite, startWrite } from "./idb";
-import { receiptPath, type Authorization } from "./operations";
+import { receiptPath, sameScope, type Authorization } from "./operations";
 import { activeAuthorization, api, connect, write } from "./session";
 import { today, uid } from "./types";
 import { checksum, describeFile, uploadStatusPath } from "./upload-anchor";
@@ -182,22 +182,30 @@ async function commitPending(row: Pending, files?: PendingFile[]) {
   updated();
 }
 
+function canCapture(
+  boot: Authorization & { capabilities: { capture_enabled: boolean } },
+  origin: Authorization,
+) {
+  return boot.authorization_version === origin.authorization_version &&
+    boot.capabilities.capture_enabled;
+}
+
+function withCaptureLock<T>(id: string, action: () => Promise<T>) {
+  return navigator.locks
+    ? navigator.locks.request("capture:" + id, action)
+    : action();
+}
+
 async function deliver(row: Pending) {
   await current(row);
   const { origin, files, ...payload } = row;
   const boot = await connect();
-  if (
-    boot.library_id !== origin.library_id ||
-    boot.library_epoch !== origin.library_epoch
-  )
+  if (!sameScope(boot, origin))
     throw Error("笔记库已变化，请先取回本机输入");
   const receipt = await api(receiptPath(row.operation_id, origin.library_epoch));
   let result = receipt.result;
   if (receipt.state !== "committed") {
-    if (
-      boot.authorization_version !== origin.authorization_version ||
-      !boot.capabilities.capture_enabled
-    )
+    if (!canCapture(boot, origin))
       throw Error("原授权已失效，请取回内容并重新确认");
     const asset_ids: string[] = [];
     for (const file of files) asset_ids.push(await upload(row, file));
@@ -213,11 +221,9 @@ export function send(row: Pending) {
   const id = row.capture_id;
   const started = sending.get(id);
   if (started) return started;
-  const attempt = (
-    navigator.locks
-      ? navigator.locks.request("capture:" + id, () => deliver(row))
-      : deliver(row)
-  ).finally(() => sending.delete(id));
+  const attempt = withCaptureLock(id, () => deliver(row)).finally(() =>
+    sending.delete(id),
+  );
   sending.set(id, attempt);
   return attempt;
 }
@@ -251,12 +257,7 @@ export async function removePendingFile(row: Pending, item: PendingFile) {
   const action = async () => {
     await current(row);
     const boot = await connect();
-    if (
-      boot.library_id !== origin.library_id ||
-      boot.library_epoch !== origin.library_epoch ||
-      boot.authorization_version !== origin.authorization_version ||
-      !boot.capabilities.capture_enabled
-    )
+    if (!sameScope(boot, origin) || !canCapture(boot, origin))
       throw Error("授权或笔记库已变化，请取回原文件");
     const lookup = (id: string) =>
       api(receiptPath(id, origin.library_epoch));
@@ -293,7 +294,5 @@ export async function removePendingFile(row: Pending, item: PendingFile) {
     await commitPending(row, row.files.filter((x) => x.create !== item.create));
   };
   if (sending.has(capture_id)) throw Error("上传处理中，请稍后重试");
-  return navigator.locks
-    ? navigator.locks.request("capture:" + capture_id, action)
-    : action();
+  return withCaptureLock(capture_id, action);
 }

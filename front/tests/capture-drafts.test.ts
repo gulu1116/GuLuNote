@@ -187,6 +187,49 @@ it.each([
   },
 );
 
+it.each(["version", "feature", "library", "epoch"])(
+  "preserves a capture through a %s change and looks up only eligible receipts",
+  async (change) => {
+    const { connect } = await import("../src/data/session");
+    const boot = await connect();
+    const previous = structuredClone(boot);
+    const request = vi.fn((_: string, action: () => Promise<unknown>) => action());
+    vi.stubGlobal("navigator", { locks: { request } });
+    const input = { markdown: "keep", files: [new File(["content"], "f")] };
+    const row = freeze(input, "UTC", false);
+    await finishDraft(change, input, row);
+    const sameLibrary = change === "version" || change === "feature";
+    try {
+      if (change === "version") boot.authorization_version = "changed";
+      if (change === "feature") boot.capabilities.capture_enabled = false;
+      if (change === "library") boot.library_id = "other";
+      if (change === "epoch") boot.library_epoch = "restored";
+      await expect(removePendingFile(row, row.files[0])).rejects.toThrow("授权或笔记库已变化");
+      expect(api).not.toHaveBeenCalled();
+      api.mockResolvedValueOnce({ state: "unknown" });
+      await expect(send(row)).rejects.toThrow(sameLibrary ? "原授权已失效" : "笔记库已变化");
+      expect(api).toHaveBeenCalledTimes(sameLibrary ? 1 : 0);
+      if (sameLibrary) {
+        const result = { id: row.capture_id };
+        api.mockResolvedValueOnce({ state: "committed", result });
+        const started = send(row);
+        expect(send(row)).toBe(started);
+        await expect(removePendingFile(row, row.files[0])).rejects.toThrow("上传处理中");
+        await expect(started).resolves.toEqual(result);
+        expect(api).toHaveBeenCalledTimes(2);
+      }
+      expect(request.mock.calls.map(([name]) => name)).toEqual(
+        Array(sameLibrary ? 3 : 2).fill("capture:" + row.capture_id),
+      );
+    } finally {
+      Object.assign(boot, previous);
+    }
+    const saved = (await pending()).find((x) => x.capture_id === row.capture_id);
+    if (sameLibrary) expect(saved).toBeUndefined();
+    else expect(await saved?.files[0].file.text()).toBe("content");
+  },
+);
+
 it("changes the operation only after removing a pending file", async () => {
   vi.stubGlobal("navigator", {});
   const input = {

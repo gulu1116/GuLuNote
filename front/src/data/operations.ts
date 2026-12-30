@@ -16,8 +16,17 @@ export function validCounter(value: unknown): value is string {
   );
 }
 
-export const sameScope = (a?: LibraryScope, b?: LibraryScope) =>
+// Older queued writes can carry only the epoch. Keep their missing fields distinct.
+type SavedAuthorization = Partial<Authorization> & { library_epoch: string };
+
+export const scopeKey = ({ library_id, library_epoch }: LibraryScope) =>
+  library_id + "." + library_epoch;
+
+export const sameScope = (a?: LibraryScope, b?: SavedAuthorization) =>
   a?.library_epoch === b?.library_epoch && a?.library_id === b?.library_id;
+
+export const sameAuthorization = (a: Authorization, b: SavedAuthorization) =>
+  sameScope(a, b) && a.authorization_version === b.authorization_version;
 
 export function authorization({
   library_id,
@@ -39,15 +48,10 @@ export function expected(row: Proof) {
   };
 }
 
-export function checkScope(
-  boot: any,
-  origin?: Partial<Authorization> & { library_epoch: string },
-) {
+export function checkScope(boot: any, origin?: SavedAuthorization) {
   if (
     !origin ||
-    origin.library_id !== boot.library_id ||
-    origin.library_epoch !== boot.library_epoch ||
-    origin.authorization_version !== boot.authorization_version ||
+    !sameAuthorization(boot, origin) ||
     !boot.capabilities?.note_recovery_v1 ||
     boot.maintenance?.active
   )

@@ -2,6 +2,7 @@ import { mergeNotePage } from "../lib/domain";
 import { idSet, indexById } from "../lib/group-by";
 import { sectionByCode, type SectionRoot } from "./sections";
 import { proof } from "./edit-session";
+import { sameScope } from "./operations";
 import { local, cacheMatches, type BodyIndex } from "./note-cache";
 import { api, boot, connect, recoveryScope } from "./session";
 import {
@@ -271,11 +272,9 @@ export const canReviewOriginals = () => !!boot?.capabilities?.management;
 
 export function checkListing(page: any, origin: any) {
   if (
-    page.library_epoch !== origin.library_epoch ||
-    page.library_id !== origin.library_id ||
+    !sameScope(page, origin) ||
     page.tree_revision !== origin.tree_revision ||
-    boot.library_epoch !== origin.library_epoch ||
-    boot.library_id !== origin.library_id ||
+    !sameScope(boot, origin) ||
     boot.tree_revision !== origin.tree_revision
   )
     throw Error("目录或知识库已变化，请刷新后重新选择");

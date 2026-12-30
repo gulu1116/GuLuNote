@@ -1,5 +1,5 @@
 import { atomicWrite, startWrite } from "./idb";
-import { sameScope, type Authorization, type LibraryScope } from "./operations";
+import { sameAuthorization, sameScope, type Authorization, type LibraryScope } from "./operations";
 import { noteLookup } from "../lib/domain";
 import { idSet, groupBy, indexById } from "../lib/group-by";
 import { openDB, type IDBPObjectStore } from "idb";
@@ -428,9 +428,8 @@ export async function offlineBody(header: Note, scope: Scope) {
     !stored ||
     cache.epoch !== epoch ||
     stored.libraryEpoch !== epoch ||
-    boot?.library_epoch !== epoch ||
-    boot.library_id !== scope.library_id ||
-    boot.authorization_version !== scope.authorization_version ||
+    !boot ||
+    !sameAuthorization(boot, scope) ||
     !cacheMatches(stored, index?.[id]) ||
     !cacheMatches(header, index?.[id]) ||
     stored.title !== header.title ||

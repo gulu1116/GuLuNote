@@ -221,8 +221,7 @@ export function createOnce(note: Note) {
         sessionStorage.setItem(slot, JSON.stringify(proof));
         const result = await submit("/notes", "POST", body, !!saved);
         if (
-          result.library_id !== scope.library_id ||
-          result.library_epoch !== scope.library_epoch ||
+          !sameScope(result, scope) ||
           typeof result.id !== "string" ||
           !result.id
         )

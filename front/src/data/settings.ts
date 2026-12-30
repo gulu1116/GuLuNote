@@ -1,5 +1,5 @@
 import { pendingCount } from "./capture-store";
-import { receiptPath } from "./operations";
+import { receiptPath, scopeKey } from "./operations";
 import { ask, confirmDanger } from "../lib/confirm";
 import { featureSummary, features } from "./features";
 import { defaultPreferences, type Preferences, uid } from "./types";
@@ -106,7 +106,7 @@ export function editSettings(key: string, values: Preferences) {
 
 export async function checkSettings(scope: string, operation: string) {
   const current = await connect();
-  if (scope !== current.library_id + "." + current.library_epoch)
+  if (scope !== scopeKey(current))
     throw Error("知识库已变化，请先取回原输入");
   const receipt = await api(receiptPath(operation, current.library_epoch));
   return receipt.state === "committed";
@@ -124,7 +124,7 @@ export async function reviewHistory(scope: string) {
   }
   const current = await connect();
   if (
-    scope !== current.library_id + "." + current.library_epoch ||
+    scope !== scopeKey(current) ||
     !current.capabilities?.management ||
     !current.capabilities.settings_batch_v1
   )
@@ -228,7 +228,7 @@ export async function saveSettings(
     )
       throw Error("请在支持整批设置的部署机修改库设置");
     if (
-      scope !== current.library_id + "." + current.library_epoch ||
+      scope !== scopeKey(current) ||
       input.settingsRevision !== current.capabilities.feature_state.revision
     )
       throw Error("设置已变化，请刷新并重新核对");

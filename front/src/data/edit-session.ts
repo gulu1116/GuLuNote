@@ -1,5 +1,5 @@
 import { atomicWrite } from "./idb";
-import { sameScope, type EditGrant } from "./operations";
+import { sameAuthorization, type EditGrant } from "./operations";
 import { capabilities } from "./session";
 import { local, deviceId, scanStore } from "./note-cache";
 import { uid, type Note } from "./types";
@@ -169,8 +169,7 @@ export async function acknowledge(op: any, result: any, lease: string) {
   const { key, body, note_id, operation_id } = op;
   if (
     !next ||
-    !sameScope(next, body) ||
-    next.authorization_version !== body.authorization_version ||
+    !sameAuthorization(next, body) ||
     result.id !== note_id ||
     result.operation_id !== operation_id ||
     result.writer_id !== body.writer_id ||
@@ -211,8 +210,7 @@ export async function acknowledge(op: any, result: any, lease: string) {
       });
     const sameBase = (value?: Origin) =>
       !!value &&
-      sameScope(value, body) &&
-      value.authorization_version === body.authorization_version &&
+      sameAuthorization(value, body) &&
       value.base_revision === body.base_revision &&
       value.base_content_hash === body.base_content_hash &&
       value.edit_token === body.edit_token;

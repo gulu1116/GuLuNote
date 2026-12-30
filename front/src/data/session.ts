@@ -1,5 +1,5 @@
 import { singleFlight } from "../lib/single-flight";
-import type { Authorization } from "./operations";
+import { scopeKey, type Authorization } from "./operations";
 import { isNetworkError, requestError } from "../lib/network-errors";
 import { local } from "./note-cache";
 import { uid } from "./types";
@@ -9,7 +9,7 @@ export const connection = { online: true, notice: "" };
 export const capabilities = () => boot?.capabilities;
 export const getLibraryId = (): string => boot?.library_id || "demo";
 export const libraryScope = () =>
-  boot ? boot.library_id + "." + boot.library_epoch : "demo";
+  boot ? scopeKey(boot) : "demo";
 export const getAuthorizationVersion = () => boot?.authorization_version;
 export const getLibraryEpoch = () => boot?.library_epoch || "";
 

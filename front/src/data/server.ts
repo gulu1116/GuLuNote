@@ -22,7 +22,7 @@ import {
   restoreSession,
 } from "./session";
 import { readTask, taskPatch } from "./tasks";
-import { checkScope, sameScope } from "./operations";
+import { checkScope, sameAuthorization, sameScope } from "./operations";
 import { readFeatures } from "./features";
 import { readDevice } from "./device-settings";
 import type { Origin } from "./edit-session";
@@ -389,15 +389,12 @@ export async function refreshNotes(
   }
   const epoch = boot.library_epoch;
   const library = boot.library_id;
+  const scope = { library_id: library, library_epoch: epoch };
   let expected = window?.prior ?? (await sharedCursor(epoch));
   if (!window && !synchronize.pending() && applied?.cursor !== expected) {
     await synchronize();
     expected = await sharedCursor(epoch);
-    if (
-      applied?.cursor !== expected ||
-      boot.library_epoch !== epoch ||
-      boot.library_id !== library
-    )
+    if (applied?.cursor !== expected || !sameScope(boot, scope))
       throw new SnapshotChanged("同步水位已变化，请重试");
   }
   const selected = new Set(ids);
@@ -430,8 +427,7 @@ export async function refreshNotes(
   const current = await connect();
   if (creation) checkScope(current, creation);
   if (
-    current.library_epoch !== epoch ||
-    current.library_id !== library ||
+    !sameScope(current, scope) ||
     (window && (window.epoch !== epoch || window.library !== library))
   )
     throw Error("知识库已切换，请重新加载；没有应用旧正文。");
@@ -444,11 +440,7 @@ export async function refreshNotes(
       if (latest !== previous.get(id))
         throw Error("笔记状态已变化，请重新同步");
     } else {
-      if (
-        !incoming.origin ||
-        incoming.origin.library_id !== library ||
-        incoming.origin.library_epoch !== epoch
-      )
+      if (!incoming.origin || !sameScope(incoming.origin, scope))
         throw Error("缺少同版正文凭据，请重新同步");
       if (!latest && previous.has(id))
         throw Error("笔记状态已变化，请重新同步");
@@ -492,7 +484,7 @@ export async function refreshNotes(
     if (window) throw e;
     cached = false;
   }
-  if (boot.library_epoch !== epoch || boot.library_id !== library)
+  if (!sameScope(boot, scope))
     throw Error("知识库已切换，请重新读取");
   // Loading the body of an unchanged row must not reset paging or scroll.
   const listingChanged =
@@ -581,9 +573,7 @@ export async function ensureServerNote(
       : undefined;
     if (
       !saved ||
-      boot.library_id !== scope.library_id ||
-      boot.library_epoch !== scope.library_epoch ||
-      boot.authorization_version !== scope.authorization_version ||
+      !sameAuthorization(boot, scope) ||
       state.notes.find((n) => n.id === id) !== note
     )
       throw Error("当前版本的正文尚未缓存，请联网后打开；没有写入空白内容。");
@@ -640,6 +630,7 @@ async function synchronizeOnce() {
   const epoch = boot.library_epoch;
   const db = await local;
   const library = boot.library_id;
+  const scope = { library_id: library, library_epoch: epoch };
   if (!state || loadServer.pending()) await loadServer();
   if (!applied || applied.library !== library || applied.epoch !== epoch)
     await loadServer();
@@ -706,12 +697,12 @@ async function synchronizeOnce() {
     if (!page.has_more) break;
   }
   const sent = await flush({ epoch, affected });
-  if (!connection.online || epoch !== boot.library_epoch || library !== boot.library_id)
+  if (!connection.online || !sameScope(boot, scope))
     throw Error("连接或知识库已改变，稍后重新同步");
   if (changed || sent) {
     if (full) await loadServer();
     else if (tree) await openBranch("");
-    if (!connection.online || epoch !== boot.library_epoch || library !== boot.library_id)
+    if (!connection.online || !sameScope(boot, scope))
       throw Error("知识库已切换，请重新同步");
     const savedNow = await db.get("state", "sync_cursor");
     if (!prior && savedNow?.epoch === epoch && savedNow.cursor) {
@@ -722,10 +713,7 @@ async function synchronizeOnce() {
     const updates: { id: string; revision: string }[] = [];
     for (const id of affectedTasks) {
       const row = await api("/tasks/" + encodeURIComponent(id));
-      if (
-        row.id !== id ||
-        !sameScope(row, { library_id: library, library_epoch: epoch })
-      )
+      if (row.id !== id || !sameScope(row, scope))
         throw Error("知识库已变化，请重新加载。");
       updates.push(row);
     }

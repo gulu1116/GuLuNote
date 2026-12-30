@@ -21,7 +21,7 @@ import {
   taskSelectionBatch,
 } from "../data/tasks";
 import { recentTaskSources } from "../data/opened";
-import { sameScope } from "../data/operations";
+import { sameScope, scopeKey } from "../data/operations";
 import type { LibraryData, Note, Task } from "../data/types";
 import { Modal, ErrorMessage } from "./Primitives";
 import { MoreTasks } from "./TaskSources";
@@ -235,7 +235,7 @@ export function NoteTasks({
         (path) => api(path, {}, false),
         () =>
           !!active.current &&
-          libraryScope() === scope.library_id + "." + scope.library_epoch,
+          libraryScope() === scopeKey(scope),
       );
       if (!confirmed) {
         setError("尚未查到原解除回执，请稍后再核对。未重新提交。");

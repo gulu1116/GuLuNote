@@ -1,3 +1,4 @@
+import { scopeKey } from "../data/operations";
 import { startWrite } from "../data/idb";
 import { secondaryButton } from "./buttons";
 import { folderRoute } from "../lib/routes";
@@ -104,7 +105,7 @@ export async function checkNote(
   }
   if (
     item?.id !== id ||
-    item.library_id + "." + item.library_epoch !== library ||
+    scopeKey(item) !== library ||
     item.authorization_version !== getAuthorizationVersion() ||
     typeof item.markdown !== "string" ||
     !item.edit_token ||

@@ -6,7 +6,7 @@ import {
 } from "../components/buttons";
 import { bindValue, selectOption } from "../components/options";
 import { useSubmission } from "../hooks/submission";
-import { receiptPath, validCounter } from "../data/operations";
+import { receiptPath, scopeKey, validCounter } from "../data/operations";
 import { CaptureTrash } from "../captures";
 import { capabilities } from "../data/session";
 import { InactiveTasks } from "../components/InactiveTasks";
@@ -188,8 +188,7 @@ export function Trash() {
               "恢复",
               () => {
                 if (
-                  item.library_id + "." + item.library_epoch !==
-                  libraryScope()
+                  scopeKey(item) !== libraryScope()
                 ) {
                   setError("知识库已变化，请重新读取回收站");
                   return;
@@ -645,7 +644,7 @@ export async function restoreFromLink(
       (r) =>
         r.kind === group.kind &&
         r.id === group.id &&
-        r.library_id + "." + r.library_epoch === libraryScope() &&
+        scopeKey(r) === libraryScope() &&
         revision(r.revision) > 0n,
     );
     if (

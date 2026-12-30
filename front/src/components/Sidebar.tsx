@@ -1,3 +1,4 @@
+import { scopeKey } from "../data/operations";
 import { primaryButton, secondaryButton, textButton } from "./buttons";
 import { checkbox, toggleOption } from "./options";
 import { sectionRoute } from "../lib/routes";
@@ -27,7 +28,7 @@ export function useSectionCounts() {
     return observeResult(
       api("/notes?section_counts=true"),
       (r) => {
-        if (r.counts && r.library_id + "." + r.library_epoch === scope)
+        if (r.counts && scopeKey(r) === scope)
           setSummary({ key, counts: r.counts });
       },
       () => setSummary(undefined),
