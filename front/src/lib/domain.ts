@@ -31,14 +31,41 @@ export function findNote(notes: Note[], id: string) {
     : notes.find((note) => note.id === id);
 }
 
-export function descendants(folders: Folder[], root: string | string[]): Set<string> {
-  const out = new Set(Array.isArray(root) ? root : [root]);
-  if (!out.size) return out;
+// Each pass consumes child lists so overlapping roots never expand the same branch twice.
+function branches(folders: Folder[]) {
   const children = groupBy(folders, (f) => f.parentId);
-  for (const id of out)
-    if (id) for (const child of children.get(id) || []) out.add(child.id);
-  return out;
+  return (roots: Set<string>) => {
+    for (const id of roots) {
+      const branch = id && children.get(id);
+      if (!branch) continue;
+      for (const child of branch) roots.add(child.id);
+      children.delete(id);
+    }
+    return roots;
+  };
 }
+
+export function descendants(folders: Folder[], root: string | string[]) {
+  const ids = new Set(Array.isArray(root) ? root : [root]);
+  return ids.size ? branches(folders)(ids) : ids;
+}
+
+// One synchronous page. Keep change order across roots and listing order within a root.
+export function movedBodies({ folders, notes }: LibraryData, affected: Set<string>) {
+  let pending = notes;
+  const expand = branches(folders);
+  return (root: string) => {
+    if (!pending.length) return;
+    const tree = expand(new Set([root]));
+    pending = pending.filter((note) => {
+      if (!note.folderId || note.bodyLoaded === false) return false;
+      if (!tree.has(note.folderId)) return true;
+      affected.add(note.id);
+      return false;
+    });
+  };
+}
+
 export function newNote(
   id: string,
   section: Section,

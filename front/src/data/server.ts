@@ -42,7 +42,7 @@ import {
   updateOfflinePin,
   type OfflinePin,
 } from "./note-cache";
-import { descendants } from "../lib/domain";
+import { descendants, movedBodies } from "../lib/domain";
 import {
   defaultPreferences,
   type LibraryData,
@@ -704,6 +704,7 @@ async function synchronizeOnce() {
       };
     }
     changed ||= page.items.length > 0;
+    let moved: ReturnType<typeof movedBodies> | undefined;
     for (const change of page.items) {
       if (change.entity_type === "task" && boot.capabilities.edit_token_v1)
         affectedTasks.add(change.entity_id);
@@ -711,10 +712,8 @@ async function synchronizeOnce() {
       else if (change.entity_type === "folder" && state.listingGeneration) {
         tree = true;
         if (change.action === "scope_invalidated") {
-          const subtree = descendants(state.folders, change.entity_id);
-          for (const n of state.notes)
-            if (n.folderId && subtree.has(n.folderId) && n.bodyLoaded !== false)
-              affected.add(n.id);
+          moved ??= movedBodies(state, affected);
+          moved(change.entity_id);
         }
       } else full = true;
     }

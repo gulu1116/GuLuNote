@@ -3342,6 +3342,54 @@ it("repins the exact revision even if a pin-only change preserves the content ha
   expect(await server.offlinePins()).toHaveLength(1);
 });
 
+it("reads moved bodies in first change order and rebuilds folder membership on the next page", async () => {
+  const { data: current } = await server.synchronize();
+  const base = fetch;
+  let scans = 0;
+  const publish = (extra: boolean) => {
+    const row = current!.notes[0];
+    const data = { ...current!, listingGeneration: 1, openedBranches: [""] };
+    const at = (id: string, folderId: string) => ({ ...row, id, folderId });
+    server.publish({
+      ...data,
+      notes: [
+        at("outer", "a"), at("first", "c"), at("second", "b"),
+        { ...at("header", "b"), bodyLoaded: false },
+        at("new", extra ? "c" : "elsewhere"),
+      ],
+      folders: ["a", "b", "c"].map((id, i) => ({
+        id, section: "work", name: id,
+        get parentId() {
+          scans++;
+          return ["missing", "a", "b"][i];
+        },
+      })),
+    });
+  };
+  publish(false);
+  const move = (entity_id: string) => ({ entity_type: "folder", action: "scope_invalidated", entity_id });
+  const requests: string[] = [];
+  let pages = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    const u = new URL(url, "http://localhost");
+    if (u.pathname.endsWith("/changes")) {
+      if (pages++) publish(true);
+      const items = pages === 1
+        ? [move("b"), { entity_type: "note", entity_id: "direct" }, move("missing"), move("c"), move("a")]
+        : [move("b"), move("c")];
+      return Response.json({ data: { items, next_cursor: "p" + pages, window_token: "w", has_more: pages < 2 } });
+    }
+    if (u.pathname.endsWith("/note-bundles")) {
+      requests.push(u.searchParams.get("note_ids")!);
+      throw Error("stop after collecting the window");
+    }
+    return base(url, options);
+  });
+  await expect(server.synchronize()).rejects.toThrow("stop after collecting the window");
+  expect(requests).toEqual(["first,second,direct,outer,new"]);
+  expect(scans).toBeLessThanOrEqual(6);
+});
+
 it("reads the moved child at its final revision from a folder window without a library reload", async () => {
   const base = fetch;
   const { local } = await import("../src/data/note-cache");
