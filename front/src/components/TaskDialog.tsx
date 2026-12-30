@@ -10,7 +10,7 @@ import {
   timingError,
 } from "../lib/task-time";
 import { PropertiesPanel } from "./PropertiesPanel";
-import { TaskSources } from "./TaskSources";
+import { noteAdditions, TaskSources } from "./TaskSources";
 import {
   dueToday,
   rememberTaskSource,
@@ -116,18 +116,20 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
       /* Failed reads must not fall back to cached server fields. */
     }
   }
+  const additions = noteAdditions(data!.notes, add);
+  const planDate = normalizePlanDate(draft.period, draft.date);
   const fields = taskDiff(base, {
     ...draft,
     title: draft.title === base.title ? base.title : draft.title.trim(),
-    date: normalizePlanDate(draft.period, draft.date),
+    date: planDate,
   });
   const dirty = !!(add.length || remove.length || Object.keys(fields).length);
   const invalid =
     !!timingError(draft, zone) ||
     !!reminderError(draft, zone) ||
     !draft.title.trim() ||
-    add.some((id) => !data!.notes.some((n) => n.id === id)) ||
-    (draft.period !== "none" && !normalizePlanDate(draft.period, draft.date));
+    !!additions.missing.length ||
+    (draft.period !== "none" && !planDate);
   function reset(row: Task) {
     row = normalizeTask(row, zone);
     setBase(row);
@@ -565,7 +567,7 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
         {!wrongScope && (
           <TaskSources
             task={base}
-            add={add}
+            add={additions}
             remove={remove}
             toggle={(id, exists) => {
               const set = exists ? setRemove : setAdd;

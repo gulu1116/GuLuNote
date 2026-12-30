@@ -1161,6 +1161,19 @@ it("keeps each reverse page authoritative during unlink and concurrent refresh",
   expect(fail).not.toHaveBeenCalled();
 });
 
+it("shows added notes in library order and missing notes in selection order", async () => {
+  const { noteAdditions } = await import("../src/components/TaskSources");
+  mockTasks();
+  const sample = (await server.loadServer()).notes[0];
+  const notes = ["a", "b", "c"].map((id) => ({ ...sample, id }));
+  const add = ["c", "hidden", "a", "gone"];
+  const result = noteAdditions(notes, add);
+  expect(result.selected).toEqual([notes[0], notes[2]]);
+  expect(result.missing).toEqual(["hidden", "gone"]);
+  expect([...result.ids]).toEqual(add);
+  expect(noteAdditions(notes.slice(1), add).missing).toEqual(["hidden", "a", "gone"]);
+});
+
 it("checks conflicts and grants before reusing a task as its own selection", async () => {
   const { noteTaskRows, noteTaskVersion } = await import("../src/data/tasks");
   mockTasks();

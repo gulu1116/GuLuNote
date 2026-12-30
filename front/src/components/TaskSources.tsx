@@ -1,3 +1,4 @@
+import { findById, idSet } from "../lib/group-by";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -5,11 +6,11 @@ import { useLibrary } from "../data/context";
 import { api } from "../data/session";
 import { taskLinks, recentTaskSources } from "../data/tasks";
 import { sameScope } from "../data/operations";
-import { sectionNames, type Task, type NoteLink } from "../data/types";
+import { sectionNames, type Note, type Task, type NoteLink } from "../data/types";
 
 function Source({ edge, task }: { edge: NoteLink; task: Task }) {
   const { data, mode } = useLibrary();
-  const note = data!.notes.find((n) => n.id === edge.note_id);
+  const note = findById(data!.notes, edge.note_id);
   const [title, setTitle] = useState("");
   const current = sameScope(data!.taskScope, task.scope);
   useEffect(() => {
@@ -85,14 +86,21 @@ export function MoreTasks() {
   );
 }
 
+export function noteAdditions(notes: Note[], add: string[]) {
+  const ids = new Set(add);
+  const selected = ids.size ? notes.filter((n) => ids.has(n.id)) : [];
+  const found = idSet(selected);
+  return { ids, selected, missing: add.filter((id) => !found.has(id)) };
+}
+
 export function TaskSources({
   task,
-  add,
+  add: { ids, selected, missing },
   remove,
   toggle,
 }: {
   task: Task;
-  add: string[];
+  add: ReturnType<typeof noteAdditions>;
   remove: string[];
   toggle: (id: string, existing: boolean) => void;
 }) {
@@ -102,18 +110,20 @@ export function TaskSources({
     [status, setStatus] = useState("");
   const links = taskLinks(task);
   const notes = data!.notes;
-  const selected = notes.filter((n) => add.includes(n.id));
+  const linked = new Set(links.map((edge) => edge.note_id));
+  const dropped = new Set(remove);
+  const term = query.trim().toLowerCase();
   const recent = recentTaskSources("note", task.scope);
   const matches = notes
     .filter(
       (n) =>
         (!section || n.section === section) &&
-        n.title.toLowerCase().includes(query.trim().toLowerCase()) &&
+        n.title.toLowerCase().includes(term) &&
         (!status ||
           (status === "recent"
             ? recent.includes(n.id)
             : status === "added"
-              ? add.includes(n.id)
+              ? ids.has(n.id)
               : status === "archived"
                 ? n.archivedAt
                 : !n.archivedAt)),
@@ -131,10 +141,10 @@ export function TaskSources({
           <Source task={task} edge={edge} />
           <button
             className="text-button"
-            aria-pressed={remove.includes(edge.note_id)}
+            aria-pressed={dropped.has(edge.note_id)}
             onClick={() => toggle(edge.note_id, true)}
           >
-            {remove.includes(edge.note_id) ? "将解除 · 撤回" : "解除"}
+            {dropped.has(edge.note_id) ? "将解除 · 撤回" : "解除"}
           </button>
         </div>
       ))}
@@ -175,12 +185,12 @@ export function TaskSources({
           </select>
         </div>
         {matches.map((n) => {
-          const exists = links.some((e) => e.note_id === n.id);
+          const exists = linked.has(n.id);
           return (
             <label key={n.id}>
               <input
                 type="checkbox"
-                checked={exists || add.includes(n.id)}
+                checked={exists || ids.has(n.id)}
                 disabled={exists}
                 onChange={() => toggle(n.id, false)}
               />
@@ -193,15 +203,13 @@ export function TaskSources({
       <p className="inline-note">
         新增 {selected.length} {selected.map((n) => n.title).join("、")} ·
         已关联不重复添加 · 解除 {remove.length} · 不可用{" "}
-        {add.length - selected.length}
+        {ids.size - selected.length}
       </p>
-      {add
-        .filter((id) => !notes.some((n) => n.id === id))
-        .map((id) => (
-          <button key={id} onClick={() => toggle(id, false)}>
-            移出不可用项 {id}
-          </button>
-        ))}
+      {missing.map((id) => (
+        <button key={id} onClick={() => toggle(id, false)}>
+          移出不可用项 {id}
+        </button>
+      ))}
     </fieldset>
   );
 }
