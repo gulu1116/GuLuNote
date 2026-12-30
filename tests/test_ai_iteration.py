@@ -62,6 +62,39 @@ def test_analysis_views_resolve_ties_and_report_each_job_state(client, db):
     assert detail == state["latest_success"]
 
 
+def test_analysis_reuses_checked_note_only_within_the_requested_scope(client, db, sql_calls):
+    from app.core.types import now
+    from app.modules.ai.schema import requests
+    from app.modules.notes.schema import notes
+
+    enable(client)
+    note, fields = setup_analysis(client)
+    other = post(client, "/notes", title="范围之外", markdown="正文").json()["data"]
+    rid = confirmed_post(client, "/ai/analyses", **fields).json()["data"]["request_id"]
+    assert run_once(db)
+    path = "/api/v1/notes/" + note["id"]
+    calls = []
+    for archived, include, selected, state in (
+        (False, False, note, "active"), (True, False, note, "unavailable"),
+        (True, True, note, "active"), (False, True, other, "unavailable"),
+    ):
+        with db.engine.begin() as conn:
+            conn.execute(notes.update().where(notes.c.id == note["id"]).values(
+                archived_at=now() if archived else None))
+            scope = dict(kind="selected_notes", include_archived=include, note_ids=[selected["id"]])
+            conn.execute(requests.update().where(requests.c.id == rid).values(scope_json=scope))
+        detail = client.get("/api/v1/ai/requests/" + rid).json()["data"]
+        assert detail["evidence"][0]["state"] == state
+        sql_calls.clear()
+        assert client.get(path + "/analysis").json()["data"] == detail
+        detail.pop("evidence")
+        assert client.get(path + "/ai-state").json()["data"] == dict(
+            current=detail, active=None, latest_success=detail)
+        calls.append((sum("FROM notes " in q for q in sql_calls),
+                      sum("FROM ai_requests" in q for q in sql_calls)))
+    assert calls == [(2, 2)] * 3 + [(4, 2)]
+
+
 def test_empty_apply_preserves_result_and_tree_edit_requires_fresh_review(client, db):
     enable(client)
     note, fields = setup_analysis(client)

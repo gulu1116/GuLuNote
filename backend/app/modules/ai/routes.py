@@ -11,7 +11,7 @@ from app.http import read_response, response, write_command
 from app.infrastructure.schema import jobs
 from . import ACTIVE_REQUESTS, organization, organization_routes, scope
 from .commands import Analysis, ApplySelection, Question
-from .history import analysis_state, event_pending, question_history, snapshots, successful_analysis
+from .history import analysis_state, event_pending, question_history, snapshots
 from .schema import requests
 from .submission import persist
 
@@ -77,7 +77,7 @@ def register(app):
     @app.get("/api/v1/notes/{note_id}/analysis")
     def latest_analysis(note_id: str, request: Request):
         return read_response(
-            request, lambda c, lib: successful_analysis(c, lib, note_id), snapshot=True,
+            request, lambda c, lib: analysis_state(c, lib, note_id, latest_only=True), snapshot=True,
         )
 
     @app.get("/api/v1/ai/requests/{id}")

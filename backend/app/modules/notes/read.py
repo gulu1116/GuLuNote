@@ -78,6 +78,7 @@ def _lookup(*columns):
 
 _STATUS, _ = _lookup(notes.c.id, notes.c.state)
 _ARCHIVE, _ = _lookup(notes.c.id, notes.c.state, notes.c.archived_at)
+_SOURCE, _ = _lookup(notes.c.id, notes.c.state, notes.c.content_hash, notes.c.archived_at)
 _REVISIONS, _ = _lookup(notes.c.id, notes.c.state, notes.c.revision)
 _HEADER = _lookup(*HEADER_COLUMNS)
 _FULL = _lookup(notes)
@@ -106,6 +107,10 @@ def _checked(c, lid, ids, query):
 
 def require_notes(c, lid, *ids):
     _checked(c, lid, ids, _STATUS)
+
+
+def checked_source(c, lid, id):
+    return _checked(c, lid, (id,), _SOURCE)[id_key(id)]._mapping
 
 
 def checked_ids(c, lid, ids, *, include_archived):

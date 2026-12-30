@@ -93,7 +93,7 @@ def summarize_jobs(conn, library, rows):
             row["summary"] = prefix + (names.get(provider.get("provider_id")) or "已删除的服务")
 
 
-def _snapshot_hashes(tx, found, evidence):
+def _snapshot_hashes(tx, found, evidence, note):
     """Share the lookup, never the list of notes authorized for each request."""
     selected, groups = {}, defaultdict(list)
     for rid, refs in evidence.items():
@@ -114,13 +114,16 @@ def _snapshot_hashes(tx, found, evidence):
             continue  # Let the ordinary per-request validator handle invalid scopes.
 
     result = {}
-    ids = {nid for chosen, _ in selected.values() for nid in chosen}
+    visible = {note["id"]: note} if note else {}
+    ids = {nid for chosen, _ in selected.values() for nid in chosen if nid not in visible}
     c = note_table.c
-    rows = notes.visible_rows(tx.conn, tx.lid, ids, c.id, c.content_hash, c.archived_at.is_(None).label("live"))
-    visible = {n["id"]: n for n in rows}
+    rows = notes.visible_rows(tx.conn, tx.lid, ids, c.id, c.content_hash, c.archived_at)
+    visible.update((n["id"], n) for n in rows)
     for rid, (chosen, archived) in selected.items():
         if chosen <= visible.keys():
-            result[rid] = {n: visible[n]["content_hash"] for n in chosen if archived or visible[n]["live"]}
+            result[rid] = {
+                n: visible[n]["content_hash"] for n in chosen if archived or visible[n]["archived_at"] is None
+            }
 
     for group in groups.values():
         if len(group) == 1:
@@ -185,6 +188,14 @@ _SNAPSHOTS = _with_snapshots(
 )
 
 
+def _page_snapshots(page, *fields):
+    return _with_snapshots(
+        select(*fields).select_from(page)
+        .join(requests, requests.c.id == page.c.id)
+        .join(jobs, jobs.c.id == requests.c.job_id)
+    )
+
+
 def _history_queries():
     r = requests.c
     session, cursor, stamp = bindparam("sid"), bindparam("cursor"), bindparam("stamp")
@@ -198,9 +209,7 @@ def _history_queries():
             .order_by(r.created_at.desc(), r.id.desc()).limit(bindparam("probe")).subquery())
     page = (select(keys.c.id, func.count().over().label("page_size"))
             .order_by(keys.c.created_at.desc(), keys.c.id.desc()).limit(bindparam("take")).subquery())
-    query = (select(page.c.page_size).select_from(page)
-             .join(requests, r.id == page.c.id).join(jobs, jobs.c.id == r.job_id))
-    return base.with_only_columns(r.created_at).where(r.id == cursor), _with_snapshots(query)
+    return base.with_only_columns(r.created_at).where(r.id == cursor), _page_snapshots(page, page.c.page_size)
 
 
 _CURSOR, _HISTORY = _history_queries()
@@ -215,7 +224,7 @@ def question_history(conn, library, session_id, before_id, limit):
     found = {r["id"]: r for r in conn.execute(_HISTORY, args).mappings()}
     ids = sorted(found, key=lambda id: (found[id]["created_at"], id))
     next_before = ids[0] if ids and found[ids[0]]["page_size"] > limit else None
-    return dict(items=list(_present(conn, library, ids, found)), next_before=next_before)
+    return dict(items=list(_present(conn, library, found, order=ids)), next_before=next_before)
 
 
 def snapshots(conn, library, ids, *, include_evidence=True):
@@ -223,15 +232,16 @@ def snapshots(conn, library, ids, *, include_evidence=True):
     if ids:
         args = dict(lid=library["id"], epoch=library["epoch"], ids=ids)
         found = {r["id"]: r for r in conn.execute(_SNAPSHOTS, args).mappings()}
-        yield from _present(conn, library, ids, found, include_evidence)
+        yield from _present(conn, library, found, order=ids, include_evidence=include_evidence)
 
 
-def _present(conn, library, ids, found, include_evidence=True):
+def _present(conn, library, found, *, order=None, include_evidence=True, note=None):
+    ids = found if order is None else order
     if not ids:
         return
     evidence = grouped_citations(conn, found, check_only=not include_evidence)
     tx = ReadContext(conn, library)
-    hashes = _snapshot_hashes(tx, found, evidence)
+    hashes = _snapshot_hashes(tx, found, evidence, note)
     valid_extra = global_extras.validator(tx, (
         e for rid, group in evidence.items() if found[rid]["scope_json"].get("include_global") for e in group
     ))
@@ -291,37 +301,47 @@ def _present(conn, library, ids, found, include_evidence=True):
         yield data
 
 
-def _latest(conn, library, note_id):
-    notes.require_notes(conn, library["id"], note_id)
-    return (
-        readable_requests(library, requests.c.id)
-        .join(analyses, analyses.c.id == requests.c.id)
-        .where(analyses.c.note_id == note_id)
-        .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-        .limit(1)
-    )
+def _analysis_queries():
+    r = requests.c
+    order = r.created_at.desc(), r.id.desc()
+    visible = (readable_requests(_SCOPE, r.id)
+               .join(analyses, analyses.c.id == r.id)
+               .where(analyses.c.note_id == bindparam("nid")))
+    completed = r.state == "completed"
+    latest = visible.where(completed).order_by(*order).limit(1).subquery()
+    active = r.state.in_(ACTIVE_REQUESTS) & jobs.c.state.in_(ACTIVE_JOBS)
+    role = case((active, "active"), (completed, "latest_success"))
+    # Rank keys before loading JSON. The latest request can also be active or successful.
+    ranked = visible.add_columns(
+        r.created_at, role.label("role"),
+        func.row_number().over(partition_by=role, order_by=order).label("in_role"),
+    ).subquery().c
+    overall = func.row_number().over(order_by=(ranked.created_at.desc(), ranked.id.desc()))
+    winners = (select(ranked.id, ranked.role, overall.label("overall"))
+               .where(ranked.in_role == 1).subquery())
+    page = select(winners).where((winners.c.overall == 1) | winners.c.role.is_not(None)).subquery()
+    return _page_snapshots(page, page.c.role, page.c.overall), _page_snapshots(latest)
 
 
-def analysis_state(conn, library, note_id):
-    current = _latest(conn, library, note_id)
-    active = current.where(
-        requests.c.state.in_(ACTIVE_REQUESTS),
-        jobs.c.state.in_(ACTIVE_JOBS),
-    )
-    success = current.where(requests.c.state == "completed")
-    ids = conn.execute(select(
-        current.scalar_subquery().label("current"),
-        active.scalar_subquery().label("active"),
-        success.scalar_subquery().label("latest_success"),
-    )).mappings().one()
-    unique = dict.fromkeys(id for id in ids.values() if id)
-    items = {r["id"]: r for r in snapshots(conn, library, unique, include_evidence=False)}
-    return {role: items.get(id) for role, id in ids.items()}
+_STATE, _SUCCESS = _analysis_queries()
 
 
-def successful_analysis(conn, library, note_id):
-    id = conn.scalar(_latest(conn, library, note_id).where(requests.c.state == "completed"))
-    return next(snapshots(conn, library, [id])) if id else None
+def analysis_state(conn, library, note_id, *, latest_only=False):
+    note = notes.checked_source(conn, library["id"], note_id)
+    args = dict(lid=library["id"], epoch=library["epoch"], nid=note_id)
+    query = _SUCCESS if latest_only else _STATE
+    found = {r["id"]: r for r in conn.execute(query, args).mappings() if r["id"]}
+    items = _present(conn, library, found, include_evidence=latest_only, note=note)
+    if latest_only:
+        return next(items, None)
+    roles = dict(current=None, active=None, latest_success=None)
+    for item in items:
+        row = found[item["id"]]
+        if row["overall"] == 1:
+            roles["current"] = item
+        if row["role"]:
+            roles[row["role"]] = item
+    return roles
 
 
 def recent_page(conn, lib, timestamp, offset, limit, *filters, fields=()):
