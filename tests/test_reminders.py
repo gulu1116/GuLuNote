@@ -109,6 +109,43 @@ def test_replace_many_deliveries_keeps_unchanged_ids_and_claims(client, db, sql_
     assert sum(s.startswith("INSERT INTO reminders") for s in sql_calls) == 1
 
 
+def test_task_receipts_keep_the_locked_order_without_reloading_unchanged_deliveries(client, sql_calls):
+    rules = [dict(anchor="fixed", at=f"2099-03-07T11:{m:02}+08:00") for m in (15, 10, 5)]
+    task = send(client, TASKS, title="核对", reminders=rules)
+    path = TASKS + "/" + task["id"]
+    ids, original = task["reminder_ids"], task["reminders"]
+
+    def reads():
+        return [q for q in sql_calls if q.startswith("SELECT") and "FROM reminders" in q]
+
+    def verify(result, indexes):
+        assert result["reminder_ids"] == [ids[i] for i in indexes]
+        assert result["reminders"] == [original[i] for i in indexes]
+        sql_calls.clear()
+        current = client.get(path).json()["data"]
+        assert current["reminder_ids"] == result["reminder_ids"]
+        assert current["reminders"] == result["reminders"]
+        assert len(reads()) == 1 and "reminders.devices" not in reads()[0]
+
+    verify(task, [0, 1, 2])
+    for keep, indexes in ((rules, [0, 1, 2]), (rules[::2], [0, 2])):
+        sql_calls.clear()
+        changed = send(client, path, "PATCH", **origin(task),
+                       fields=dict(reminders=keep, reminder_ids=task["reminder_ids"]))
+        assert len(reads()) == 1
+        verify(changed, indexes)
+        task = changed
+
+    sql_calls.clear()
+    closed = send(client, path + "/completion", "PUT", **origin(task), completed=True)
+    assert len(reads()) == 1
+    verify(closed, [])
+    sql_calls.clear()
+    reopened = send(client, path + "/completion", "PUT", **origin(closed), completed=False)
+    assert len(reads()) == 1
+    verify(reopened, [])
+
+
 def test_snooze_reuses_the_existing_delivery_at_the_same_minute(client, monkeypatch, sql_calls):
     stamp = datetime(2031, 11, 25, 5, 0)
     monkeypatch.setattr(routes, "now", lambda: stamp)
@@ -176,7 +213,9 @@ def test_project_reminder_with_padded_key_cannot_clear_unseen_deliveries(client,
     assert sum("FROM reminders" in q for q in sql_calls if q.startswith("SELECT")) == 1
     assert sum("FROM library_heads" in q for q in sql_calls) == 1
     assert not any("projects.description" in q or "projects.origin" in q for q in sql_calls)
+    sql_calls.clear()
     saved = client.get(path).json()["data"]
+    assert not any("reminders.devices" in q for q in sql_calls)
     padded = client.get(path + "%20").json()["data"]
     assert saved["reminder_ids"] and not padded["reminder_ids"]
     response = client.put(path + "%20", json=dict(**origin(padded), operation_id=uid(), reminders=[]))

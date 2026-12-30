@@ -39,7 +39,7 @@ def register(app):
         fields = (projects.c.title, projects.c.revision, *service.schedule_fields(projects))
         row = library_row(conn, library["id"], projects, key, columns=fields)
         require(service.active(row), "NOT_FOUND", "Active project not found", 404)
-        grouped = service.rows(conn, library, "project", [key])
+        grouped = service.rows(conn, library, "project", [key], delivery=sign is not None)
         rules = service.fields(grouped[key])
         if sign is None:
             sign = proof_factory(db, conn, library)

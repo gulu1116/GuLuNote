@@ -106,14 +106,15 @@ def signed_rows(db, conn, library, rows):
     return _describe(conn, library, rows, proof_factory(db, conn, library))
 
 
-def _describe(conn, library, rows, sign, linked=None):
+def _describe(conn, library, rows, sign, linked=None, scheduled=None):
     ids = [row["id"] for row in rows]
     if linked is None:
         linked = linked_notes(conn, library["id"], ids)
     for _, details in linked.values():
         for link in details:
             _checked(link["reason"])
-    scheduled = reminders.rows(conn, library, "task", ids)
+    if scheduled is None:
+        scheduled = reminders.rows(conn, library, "task", ids, delivery=False)
     result = []
     for row in rows:
         tid = row["id"]
@@ -185,8 +186,9 @@ def touch_tasks(tx, stamps):
         ))
 
 
-def signed(tx, row, event_id, removed=(), *, linked=None):
-    result = _describe(tx.conn, tx.library, [row], tx.sign, linked)[0]
+def signed(tx, row, event_id, instances=None, *, removed=(), linked=None):
+    scheduled = None if instances is None else {row["id"]: instances}
+    result = _describe(tx.conn, tx.library, [row], tx.sign, linked, scheduled)[0]
     result["event_id"] = event_id or tx.event_id("task", row)
     result["note_task_counts"] = counts(tx, set(result["note_ids"]).union(removed))
     return result

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 from pydantic import Field, StrictInt
-from sqlalchemy import delete, select
+from sqlalchemy import bindparam, delete, select
 
 from app.core.errors import require
 from app.core.types import Input, now, uid
@@ -25,14 +25,18 @@ def scope(library):
     return (r.c.library_id == library["id"]) & (r.c.epoch == library["epoch"])
 
 
-def rows(conn, library, kind, ids):
+# Only the order within one entity is visible. Follow the delivery index across a page.
+_RULES = select(r.c.id, r.c.entity_id, r.c.rules).where(
+    scope({"id": bindparam("lid"), "epoch": bindparam("epoch")}),
+    r.c.entity_type == bindparam("kind"), r.c.entity_id.in_(bindparam("ids", expanding=True)),
+).order_by(r.c.entity_id, r.c.due_at)
+_DELIVERIES = _RULES.add_columns(r.c.due_at, r.c.devices)
+
+
+def rows(conn, library, kind, ids, *, delivery=True):
     result = defaultdict(list)
-    query = (
-        select(r.c.id, r.c.entity_id, r.c.due_at, r.c.rules, r.c.devices)
-        .where(scope(library), r.c.entity_type == kind, r.c.entity_id.in_(ids))
-        .order_by(r.c.due_at)
-    )
-    for row in conn.execute(query).mappings():
+    params = dict(lid=library["id"], epoch=library["epoch"], kind=kind, ids=list(ids))
+    for row in conn.execute(_DELIVERIES if delivery else _RULES, params).mappings():
         result[row["entity_id"]].append(row)
     return result
 
@@ -109,10 +113,11 @@ def check_ids(instances, expected):
 
 
 def sync(tx, kind, row, rules=None, expected=None):
+    """Return the retained rows, or None if new deliveries need a readback."""
     key = row["id"]
     old = rows(tx.conn, tx.library, kind, [key])[key]
     if not old and not rules:
-        return
+        return old
     if rules is not None:
         check_ids(old, expected)
     if rules:
@@ -122,7 +127,7 @@ def sync(tx, kind, row, rules=None, expected=None):
             "Reminders unavailable for this item",
             422,
         )
-    reschedule(tx, kind, row, old, rules)
+    return reschedule(tx, kind, row, old, rules)
 
 
 def reschedule(tx, kind, row, old, rules=None):
@@ -150,20 +155,23 @@ def reschedule(tx, kind, row, old, rules=None):
         if data not in grouped[stamp]:
             grouped[stamp].append(data)
     # 未变化的投递保持原 ID 和设备认领状态，编辑其它属性不重投。
-    removed = []
+    removed, kept = [], []
     for stamp, instance in prior.items():
         if stamp in grouped and instance["rules"] == grouped[stamp]:
             grouped.pop(stamp)
+            kept.append(instance)
         else:
             removed.append(instance["id"])
     if removed:
         tx.conn.execute(delete(r).where(r.c.id.in_(removed)))
-    if grouped:
-        tx.conn.execute(r.insert(), [
-            dict(id=uid(), library_id=tx.lid, epoch=tx.epoch, entity_type=kind, entity_id=row["id"],
-                 due_at=stamp, rules=values, devices=prior[stamp]["devices"] if stamp in prior else [])
-            for stamp, values in grouped.items()
-        ])
+    # Kept rows are already in due order. New rows need their stored order and JSON.
+    if not grouped:
+        return kept
+    tx.conn.execute(r.insert(), [
+        dict(id=uid(), library_id=tx.lid, epoch=tx.epoch, entity_type=kind, entity_id=row["id"],
+             due_at=stamp, rules=values, devices=prior[stamp]["devices"] if stamp in prior else [])
+        for stamp, values in grouped.items()
+    ])
 
 
 def disable(tx, changes):

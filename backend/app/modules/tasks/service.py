@@ -100,10 +100,10 @@ def execute(tx, id, cmd, action):
     if action in ("edit", "patch"):
         return edit(tx, old, cmd, set(current["note_ids"]), linked, patch=action == "patch")
     if action == "undo":
-        row, event_id = undo(tx, old, cmd.event_id)
+        change = undo(tx, old, cmd.event_id)
     else:
-        row, event_id = transition(tx, old, action, getattr(cmd, "reason", None))
-    return signed(tx, row, event_id, linked=linked)
+        change = transition(tx, old, action, getattr(cmd, "reason", None))
+    return signed(tx, *change, linked=linked)
 
 
 def edit(tx, old, cmd, existing, linked, *, patch):
@@ -136,9 +136,9 @@ def edit(tx, old, cmd, existing, linked, *, patch):
     require(merged["priority"] and merged["task_type"], "INVALID_INPUT", "Choose task type", 422)
     if merged["task_type"] != old["task_type"] or clock.timezone != tx.library["timezone"]:
         dates.validate(merged, tx.library["timezone"])
-    row, event_id = apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a,
-                          rules=fields.reminders, reminder_ids=fields.reminder_ids)
-    return signed(tx, row, event_id, remove, linked=None if add or remove else linked)
+    change = apply(tx, old, values, add, remove, existing, archive=patch and cmd.archive_day_a,
+                   rules=fields.reminders, reminder_ids=fields.reminder_ids)
+    return signed(tx, *change, removed=remove, linked=None if add or remove else linked)
 
 
 def _revise(tx, old, fields, stamp):
@@ -163,7 +163,7 @@ def transition(tx, old, action, reason=None):
         require(not cancelled, "REVISION_CONFLICT", "Reopen cancelled task first")
         target = action == "complete"
         if target == done:
-            return old, None
+            return old, None, None
         values = dict(status="Done" if target else old["previous_status"] or "Todo",
                       completed_at=stamp if target else None,
                       previous_status=old["status"] if target else None)
@@ -185,9 +185,9 @@ def transition(tx, old, action, reason=None):
     row = _revise(tx, old, values, stamp)
     event_id = tx.event("task", tid, action, rev, row["revision"], delta=delta,
                         due_date=old["due_date"], at=stamp)
-    reminders.sync(tx, "task", row)
+    instances = reminders.sync(tx, "task", row)
     tx.change("task", tid, row["revision"])
-    return row, event_id
+    return row, event_id, instances
 
 
 def undo(tx, old, event_id):
@@ -217,7 +217,7 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
     added = sorted(add - existing)
     fields = {k: v for k, v in values.items() if old[k] != v}
     if rules is None and not (fields or added or remove):
-        return old, None
+        return old, None, None
     stamp = now()
     row = _revise(tx, old, fields, stamp)
     id, rev = row["id"], row["revision"]
@@ -234,13 +234,14 @@ def apply(tx, old, values, add, remove, existing=frozenset(), *, archive=False,
             for key, value in old.items() if key in SCHEDULE | {"start_timezone", "end_timezone"}
         }
         changes["after_schedule"] = dates.stamp(row)
+    instances = None
     if rules is not None or scheduled:
-        reminders.sync(tx, "task", row, rules, reminder_ids)
+        instances = reminders.sync(tx, "task", row, rules, reminder_ids)
     if archive:
         changes["archived_day_a"] = {"plan_kind":"day", "plan_start":str(old["plan_start"])}
     event_id = tx.event("task", id, "edit", old["revision"], rev, delta=changes, at=stamp)
     tx.change("task", id, rev)
-    return row, event_id
+    return row, event_id, instances
 
 
 @contextmanager
