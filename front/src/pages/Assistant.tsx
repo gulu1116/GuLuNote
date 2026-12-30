@@ -66,6 +66,16 @@ type SavedView = Omit<QuestionOptions, "reviewBeforeSend" | "exactMaterials" | "
   selected: string[];
   archived: boolean;
 };
+function attachments(view?: Partial<SavedView> | null) {
+  return {
+    pdfIds: view?.pdfIds || [],
+    taskIds: view?.taskIds || [],
+    projectIds: view?.projectIds || [],
+    collectionId: view?.collectionId,
+    pageInputs: view?.pageInputs || {},
+    includeTasks: view?.includeTasks || false,
+  };
+}
 const hasLink = (params: URLSearchParams) =>
   ["account", "notes", "task", "project", "q", "collection"].some((k) => params.has(k));
 
@@ -143,29 +153,18 @@ export function Assistant() {
   const [workflow, setWorkflow] = useState<QuestionOptions["workflow"]>(
     initial?.workflow || "general",
   );
-  const [taskIds, setTaskIds] = useState<string[]>(initial?.taskIds || []);
-  const [projectIds, setProjectIds] = useState<string[]>(
-    initial?.projectIds || [],
-  );
   const [materialOpen, setMaterialOpen] = useState(false);
-  const [collectionId, setCollectionId] = useState(initial?.collectionId);
-  const [pageInputs, setPageInputs] = useState<Record<string, string>>(
-    initial?.pageInputs || {},
-  );
-  const [pdfIds, setPdfIds] = useState<string[]>(initial?.pdfIds || []);
-  const [includeTasks, setIncludeTasks] = useState(
-    initial?.includeTasks || false,
-  );
+  const [attached, setAttached] = useState(() => attachments(initial));
+  const { pdfIds, taskIds, projectIds, collectionId, pageInputs, includeTasks } = attached;
   const [question, setQuestion] = useState(
-      initial?.question ??
-        (initial?.workflow ? workflowPrompts[initial.workflow] : ""),
-    ),
-    [scope, setScope] = useState(initial?.scope || "all"),
-    [selected, setSelected] = useState<string[]>(initial?.selected || []),
-    [scopeOpen, setScopeOpen] = useState(false);
-  const [reselecting, setReselecting] = useState(false);
-  const [draftScope, setDraftScope] = useState("all");
-  const [draftSelected, setDraftSelected] = useState<string[]>([]);
+    initial?.question ?? (initial?.workflow ? workflowPrompts[initial.workflow] : ""),
+  );
+  const [range, setRange] = useState(() => ({
+    scope: initial?.scope || "all",
+    selected: initial?.selected || [],
+  }));
+  const { scope, selected } = range;
+  const [draft, setDraft] = useState<typeof range & { reselect: boolean }>();
   const [provider, setProvider] = useState<Provider>(),
     [entries, setEntries] = useState<Entry[]>([]),
     [error, setError] = useState(""),
@@ -317,12 +316,7 @@ export function Assistant() {
         workflow,
         question,
         mode: requestMode,
-        pdfIds,
-        taskIds,
-        projectIds,
-        collectionId,
-        pageInputs,
-        includeTasks,
+        ...attached,
       }),
     );
   }, [
@@ -338,12 +332,7 @@ export function Assistant() {
     workflow,
     question,
     requestMode,
-    pdfIds.join(","),
-    taskIds,
-    projectIds,
-    collectionId,
-    pageInputs,
-    includeTasks,
+    attached,
   ]);
   useEffect(() => {
     if (!initial?.collectionId || initial.id || initial.selected?.length)
@@ -358,8 +347,7 @@ export function Assistant() {
       })
       .then((r) => {
         if (active && attempt === selection.current) {
-          setSelected(r.note_ids);
-          setScope("selected");
+          setRange({ scope: "selected", selected: r.note_ids });
         }
       })
       .catch((e) => {
@@ -382,6 +370,18 @@ export function Assistant() {
     setError("");
     followBottom.current = true;
   };
+  function changeAttachments(change: Partial<typeof attached>) {
+    newTopic();
+    setAttached((current) => ({ ...current, ...change }));
+  }
+  function editScope(reselect: boolean) {
+    setDraft({
+      scope: reselect || exact ? "selected" : scope,
+      selected: reselect ? [] : selected,
+      reselect,
+    });
+    setSettingsOpen(false);
+  }
   function chooseWorkflow(key: keyof typeof workflowPrompts) {
     newTopic();
     setWorkflow(key);
@@ -443,26 +443,22 @@ export function Assistant() {
       );
       setIncludeGlobal(!!c.scope.include_global);
       setGlobalSession(!!c.scope.include_global);
-      setScope(nextScope);
-      setSelected(c.scope.note_ids || []);
+      setRange({ scope: nextScope, selected: c.scope.note_ids || [] });
       setIncludeArchived(!!c.scope.include_archived);
       setSessionId(c.id);
       setSessionTitle(c.title);
       setWorkflow(c.workflow || "general");
       setRequestMode(c.mode || "basic");
-      setPdfIds(c.scope.pdf_asset_ids || []);
-      setTaskIds(c.scope.task_ids || []);
-      setProjectIds(c.scope.project_ids || []);
-      setCollectionId(c.scope.collection_id);
-      setPageInputs(
-        Object.fromEntries(
-          Object.entries(c.scope.pdf_pages || {}).map(([id, pages]) => [
-            id,
-            pages.join(","),
-          ]),
+      setAttached({
+        pdfIds: c.scope.pdf_asset_ids || [],
+        taskIds: c.scope.task_ids || [],
+        projectIds: c.scope.project_ids || [],
+        collectionId: c.scope.collection_id,
+        pageInputs: Object.fromEntries(
+          Object.entries(c.scope.pdf_pages || {}).map(([id, pages]) => [id, pages.join(",")]),
         ),
-      );
-      setIncludeTasks(!!c.scope.include_tasks);
+        includeTasks: !!c.scope.include_tasks,
+      });
       setError("");
       followBottom.current = true;
       if (window.innerWidth < 1100) setHistoryOpen(false);
@@ -954,13 +950,7 @@ export function Assistant() {
               <button
                 className="text-button"
                 disabled={locked}
-                onClick={() => {
-                  setReselecting(false);
-                  setDraftScope(exact ? "selected" : scope);
-                  setDraftSelected(selected);
-                  setSettingsOpen(false);
-                  setScopeOpen(true);
-                }}
+                onClick={() => editScope(false)}
               >
                 调整范围
               </button>
@@ -990,10 +980,7 @@ export function Assistant() {
                         type="checkbox"
                         checked={includeTasks}
                         disabled={locked}
-                        onChange={(e) => {
-                          newTopic();
-                          setIncludeTasks(e.target.checked);
-                        }}
+                        onChange={(e) => changeAttachments({ includeTasks: e.target.checked })}
                       />
                       附带我勾选的待办
                     </label>
@@ -1002,10 +989,7 @@ export function Assistant() {
                         selected={taskIds}
                         notes={scope === "all" ? undefined : sources.ids}
                         disabled={locked}
-                        onChange={(ids) => {
-                          newTopic();
-                          setTaskIds(ids);
-                        }}
+                        onChange={(ids) => changeAttachments({ taskIds: ids })}
                       />
                     )}
                     {pdfIds.map((id) => (
@@ -1018,21 +1002,14 @@ export function Assistant() {
                             disabled={locked}
                             placeholder="1-2,4"
                             value={pageInputs[id] || ""}
-                            onChange={(e) => {
-                              newTopic();
-                              setPageInputs({
-                                ...pageInputs,
-                                [id]: e.target.value,
-                              });
-                            }}
+                            onChange={(e) => changeAttachments({
+                              pageInputs: { ...pageInputs, [id]: e.target.value },
+                            })}
                           />
                         </label>
                         <button
                           disabled={locked}
-                          onClick={() => {
-                            newTopic();
-                            setPdfIds(pdfIds.filter((i) => i !== id));
-                          }}
+                          onClick={() => changeAttachments({ pdfIds: pdfIds.filter((i) => i !== id) })}
                         >
                           移除此附件
                         </button>
@@ -1046,10 +1023,7 @@ export function Assistant() {
                       assets={sources.assets}
                       selected={pdfIds}
                       disabled={locked}
-                      onChange={(ids) => {
-                        newTopic();
-                        setPdfIds(ids);
-                      }}
+                      onChange={(ids) => changeAttachments({ pdfIds: ids })}
                     />
                   </>
                 )}
@@ -1176,11 +1150,7 @@ export function Assistant() {
                 setMaterialOpen(true);
                 return;
               }
-              setReselecting(true);
-              setDraftScope("selected");
-              setDraftSelected([]);
-              setSettingsOpen(false);
-              setScopeOpen(true);
+              editScope(true);
             }}
             retryGlobal={
               !demoMode && enabled
@@ -1307,48 +1277,36 @@ export function Assistant() {
               rows.filter((r) => r.kind === kind).map((r) => r.id);
             newTopic();
             chooseGlobal(false);
-            setScope("objects");
-            setSelected(ids("note"));
+            setRange({ scope: "objects", selected: ids("note") });
             const tasks = ids("task");
-            setTaskIds(tasks);
-            setIncludeTasks(tasks.length > 0);
-            setProjectIds(ids("project"));
-            setPdfIds([]);
-            setPageInputs({});
-            setCollectionId(undefined);
+            setAttached(attachments({ taskIds: tasks, projectIds: ids("project"), includeTasks: !!tasks.length }));
             setMaterialOpen(false);
             setNotice("");
             requestAnimationFrame(() => input.current?.focus());
           }}
         />
       )}
-      {scopeOpen && (
-        <Modal title="问答范围" onClose={() => setScopeOpen(false)}>
+      {draft && (
+        <Modal title="问答范围" onClose={() => setDraft(undefined)}>
           <p>新问题使用所选范围，已有回答保留原范围标识。</p>
           <ScopePicker
             includeArchived={includeArchived}
-            value={draftScope}
-            selected={draftSelected}
-            onChange={setDraftScope}
-            onSelect={setDraftSelected}
+            value={draft.scope}
+            selected={draft.selected}
+            onChange={(scope) => setDraft({ ...draft, scope })}
+            onSelect={(selected) => setDraft({ ...draft, selected })}
           />
           <button
             className="primary"
-            disabled={draftScope === "selected" && !draftSelected.length}
+            disabled={draft.scope === "selected" && !draft.selected.length}
             onClick={() => {
-              if (reselecting || exact) {
-                setProjectIds([]);
-                setPdfIds([]);
-                setPageInputs({});
-                setTaskIds([]);
-                setIncludeTasks(false);
-              }
-              setCollectionId(undefined);
+              setAttached((current) =>
+                draft.reselect || exact ? attachments() : { ...current, collectionId: undefined },
+              );
               chooseGlobal(false);
-              setScope(draftScope);
-              setSelected(draftSelected);
+              setRange({ scope: draft.scope, selected: draft.selected });
               newTopic();
-              setScopeOpen(false);
+              setDraft(undefined);
             }}
           >
             确认范围

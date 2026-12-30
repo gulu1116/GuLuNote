@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { pageRoot, walk } from "./react-host";
 import { registerConfirm } from "../src/lib/confirm";
+import { ScopePicker } from "../src/components/ScopePicker";
 import { Assistant } from "../src/pages/Assistant";
 import { Knowledge } from "../src/pages/Knowledge";
 import { Conversations } from "../src/components/Conversations";
@@ -142,6 +143,49 @@ const open = async (chat = true) => {
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+it("调整问答范围可取消，普通确认保留附件，重新选资料才清除附带选择", async () => {
+  setup();
+  const key = "gulunote.assistant.view";
+  const original = {
+    id: "s", scope: "all", question: "未发出的问题", selected: ["n"], archived: true,
+    pdfIds: ["a"], pageInputs: { a: "1,3-5" }, taskIds: ["t"], projectIds: ["p"],
+    collectionId: "c", includeTasks: true,
+  };
+  sessionStorage.setItem(key, JSON.stringify(original));
+  const saved = () => JSON.parse(sessionStorage.getItem(key)!);
+  page.api.mockResolvedValue(history);
+  await act(async () => root.render(<Chat />));
+
+  const click = (name: string) => act(async () =>
+    nodes.find((el) => el.type === "button" &&
+      (el.props["aria-label"] === name || el.props.children === name)).props.onClick(),
+  );
+  async function adjust() {
+    await click("问答设置");
+    await click("调整范围");
+    await act(async () => slot(ScopePicker).onChange("selected"));
+    await act(async () => slot(ScopePicker).onSelect(["other"]));
+  }
+  await adjust();
+  expect(saved()).toMatchObject(original);
+  await act(async () => nodes.find((el) => el.props?.title === "问答范围").props.onClose());
+  expect(saved()).toMatchObject(original);
+  await adjust();
+  await click("确认范围");
+  const { collectionId: _collection, ...kept } = original;
+  expect(saved()).toMatchObject({ ...kept, id: "", scope: "selected", selected: ["other"] });
+  expect(saved()).not.toHaveProperty("collectionId");
+
+  await act(async () => messages().reselect("另一问题"));
+  expect(slot(ScopePicker).selected).toEqual([]);
+  await act(async () => slot(ScopePicker).onSelect(["n"]));
+  await click("确认范围");
+  expect(saved()).toMatchObject({
+    scope: "selected", selected: ["n"], question: original.question, archived: true,
+    taskIds: [], projectIds: [], pdfIds: [], pageInputs: {}, includeTasks: false,
+  });
 });
 
 it("uses only currently visible note attachments when the assistant settings open", async () => {
