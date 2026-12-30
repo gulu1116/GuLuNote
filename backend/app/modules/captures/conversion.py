@@ -18,6 +18,7 @@ from app.modules.tasks.links import task_proof
 from app.infrastructure.schema import events
 from app.infrastructure.uow import locked_library
 from app.http import response, write_command
+from app.modules.assets.references import add_refs
 from app.modules.assets.schema import assets, refs
 from app.modules.assets.service import intact_original
 from app.modules.catalog import service as catalog
@@ -294,8 +295,7 @@ def _record(tx, kind, row, line, target_type, target, linked, *, check_source):
         tx, kind, sid, row, line, {"processed": True}, True if check_source else None, "convert")
     converted["target_hash"] = target_hash(tx, target_type, target["id"])
     tx.conn.execute(v.insert().values(**converted))
-    for asset in linked:
-        tx.conn.execute(refs.insert().values(asset_id=asset["id"], ref_kind="conversion", ref_owner_id=cid))
+    add_refs(tx, "conversion", cid, (asset["id"] for asset in linked))
     tx.change("conversion", cid, 1)
     tx.event("conversion", cid, "create", None, 1, delta=result(converted))
     return result(converted)

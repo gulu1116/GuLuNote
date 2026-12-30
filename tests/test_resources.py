@@ -166,6 +166,57 @@ def test_fixed_delivery_protects_original(client):
     assert client.get("/api/v1/resources/outcomes/" + rid).json()["data"]["content"] == body
 
 
+def test_fixed_delivery_checks_originals_in_link_order_and_keeps_them_on_replay(client, db, sql_calls):
+    from sqlalchemy import select
+    from app.modules.assets.schema import assets, refs
+    from app.modules.resources.schema import outcomes
+    from asset_commands import upload
+    from trash_commands import recycle
+
+    source, other = [post(client, "/notes", title=t).json()["data"] for t in ["交接", "旧笔记"]]
+    task = post(client, "/tasks", title="任务").json()["data"]
+    ids = sorted(upload(client, source["id"], bytes([i])) for i in range(4))
+    body = "\n".join(f"[文件](asset:{aid})" for aid in [*reversed(ids), ids[0]])
+    edit(client, source, body)
+    fields = dict(title="留档", kind="fixed", note_revision="2", note_id=source["id"],
+                  delivered="2026-12-18", task_id=task["id"], operation_id=uid())
+
+    def change(aid, **values):
+        with db.engine.begin() as conn:
+            conn.execute(assets.update().where(assets.c.id == aid).values(**values))
+
+    def rejects(status, message):
+        response = post(client, "/resources/outcomes", **fields)
+        assert response.status_code == status and response.json()["error"]["message"] == message
+        with db.engine.connect() as conn:
+            assert not conn.scalar(select(outcomes.c.id))
+            assert not conn.scalar(select(refs.c.asset_id).where(refs.c.ref_kind == "delivery"))
+
+    change(ids[1], owner_note_id=other["id"])
+    change(ids[2], state="deleted")
+    rejects(404, "Check source file")
+    change(ids[0], state="deleted")
+    rejects(404, "Missing file")
+    change(ids[0], state="ready")
+    assert recycle(client, "note", other["id"], "1").is_success
+    rejects(410, "笔记已删除或正在删除")
+    change(ids[1], owner_note_id=source["id"])
+    rejects(404, "Missing file")
+    change(ids[2], state="ready")
+
+    sql_calls.clear()
+    saved = submit(client, "outcomes", **fields)
+    assert sum("FROM assets " in s for s in sql_calls) == 1
+    assert sum("INSERT INTO asset_refs" in s for s in sql_calls) == 1
+    assert not any("assets.storage_key" in s for s in sql_calls)
+    assert submit(client, "outcomes", **fields) == saved
+    with db.engine.connect() as conn:
+        row = conn.execute(select(outcomes).where(outcomes.c.id == saved["id"])).mappings().one()
+        assert row["content"] == body and row["asset_ids"] == ids
+        assert sorted(conn.scalars(select(refs.c.asset_id).where(
+            refs.c.ref_kind == "delivery", refs.c.ref_owner_id == saved["id"]))) == ids
+
+
 def test_group_removal_preserves_object_and_star(client):
     view = submit(
         client, "views", title="未完成", filters=dict(kind="task", layout="board", status="open")

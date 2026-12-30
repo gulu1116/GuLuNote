@@ -6,10 +6,9 @@ from .schema import refs, links
 
 
 def add_refs(tx, kind, owner, ids):
-    if ids:
-        tx.conn.execute(refs.insert(), [
-            dict(asset_id=id, ref_kind=kind, ref_owner_id=owner) for id in ids
-        ])
+    rows = [dict(asset_id=id, ref_kind=kind, ref_owner_id=owner) for id in ids]
+    if rows:
+        tx.conn.execute(refs.insert(), rows)
 
 
 def clear_links(tx, ids):

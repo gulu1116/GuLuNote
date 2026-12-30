@@ -14,6 +14,7 @@ from app.infrastructure.edit import check
 from .dependencies import dependencies, protections
 from app.worker.jobs import enqueue
 from app.operations import lookup
+from .references import add_refs
 from .schema import refs, assets, uploads
 from .service import require_id
 
@@ -184,9 +185,7 @@ def register(app):
             ids = set(cmd.asset_ids)
             _owned(tx, id, ids, ("ready",))
             release(tx, id, cmd.writer_id)
-            if ids:
-                tx.conn.execute(refs.insert(), [dict(asset_id=aid,ref_kind="draft",
-                    ref_owner_id=cmd.writer_id) for aid in ids])
+            add_refs(tx, "draft", cmd.writer_id, ids)
             return {"protected":len(ids)}
 
         return write_command(request, cmd, action)

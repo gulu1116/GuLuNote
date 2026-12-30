@@ -7,11 +7,15 @@ from pydantic import Field
 from sqlalchemy import select, update
 from app.core.errors import require
 from app.core.types import Command, Counter, Expected, digest, now, uid
-from app.modules.assets.schema import assets, refs
+from app.infrastructure.schema import id_key
+from app.modules.assets.references import add_refs
+from app.modules.assets.schema import assets
 from app.modules.notes import service as notes
 from app.modules.notes.document_parser import linked_assets
 from app.modules.notes.commands import NoteDraft
-from app.modules.projects.schema import areas, project_links, projects
+from app.modules.projects.relations import CLOSED, insert_links
+from app.modules.projects.schema import areas, projects
+from app.modules.tasks.schema import tasks
 from app.modules.tasks.read import find
 from .schema import clips, outcomes
 
@@ -99,53 +103,35 @@ def attach(tx, kind, target, project_id, area_id=None):
     for owner, table, oid in [("project", projects, project_id), ("area", areas, area_id)]:
         if not oid:
             continue
-        row = (
-            tx.conn.execute(select(table).where(table.c.id == oid, table.c.library_id == tx.lid))
-            .mappings()
-            .first()
-        )
-        require(
-            row and row["status"] not in {"Archived", "Done", "Cancelled"},
-            "NOT_FOUND",
-            "Unavailable owner",
-            404,
-        )
-        tx.conn.execute(
-            project_links.insert().values(
-                library_id=tx.lid,
-                owner_type=owner,
-                owner_id=oid,
-                kind=kind,
-                target_id=target,
-                role="member",
-            )
-        )
+        row = tx.conn.execute(select(table.c.status, table.c.revision).where(
+            table.c.id == oid, table.c.library_id == tx.lid
+        )).first()
+        require(row and row.status not in (*CLOSED, "Archived"), "NOT_FOUND", "Unavailable owner", 404)
+        insert_links(tx, owner, kind, [(oid, target)])
         tx.conn.execute(
             update(table)
             .where(table.c.id == oid)
             .values(revision=table.c.revision + 1, updated_at=now())
         )
-        tx.change(owner, oid, row["revision"] + 1)
+        tx.change(owner, oid, row.revision + 1)
 
 
-def asset(tx, aid):
-    row = (
-        tx.conn.execute(
-            select(assets).where(
-                assets.c.library_id == tx.lid, assets.c.id == aid, assets.c.state == "ready"
-            )
-        )
-        .mappings()
-        .first()
-    )
-    require(row and row["owner_note_id"], "NOT_FOUND", "Missing file", 404)
-    notes.require_notes(tx.conn, tx.lid, row["owner_note_id"])
-    return row
-
-
-def protect(tx, kind, target, ids):
+def source_files(tx, ids, *, checked_note=None):
+    if not ids:
+        return
+    a = assets.c
+    fields = () if checked_note else (a.original_name, a.sha256)
+    files = {r.id: r for r in tx.conn.execute(select(a.id, a.owner_note_id, *fields).where(
+        a.library_id == tx.lid, a.id.in_(ids), a.state == "ready"
+    ))}
     for aid in ids:
-        tx.conn.execute(refs.insert().values(asset_id=aid, ref_kind=kind, ref_owner_id=target))
+        row = files.get(id_key(aid))
+        require(row and row.owner_note_id, "NOT_FOUND", "Missing file", 404)
+        if row.owner_note_id != checked_note:
+            # Preserve deleted/hidden owner errors before rejecting a link to another note.
+            notes.require_notes(tx.conn, tx.lid, row.owner_note_id)
+            require(checked_note is None, "NOT_FOUND", "Check source file", 404)
+        yield row
 
 
 def created(tx, table, entity_type, ident, **data):
@@ -168,10 +154,10 @@ def create_clip(tx, cmd):
     if cmd.url.strip():
         title, key = address(cmd.url.strip())
     elif cmd.asset_id:
-        file = asset(tx, cmd.asset_id)
-        title, key = file["original_name"], digest(["file", file["sha256"]])
+        file, = source_files(tx, [cmd.asset_id])
+        title, key = file.original_name, digest(["file", file.sha256])
     elif cmd.note_id:
-        note = notes.get(tx.conn, tx.lid, cmd.note_id)
+        note = notes.get(tx.conn, tx.lid, cmd.note_id, body=False)
         title, key = note["title"], digest(["note", note["id"]])
     else:
         title = cmd.excerpt.strip()[:80]
@@ -185,7 +171,7 @@ def create_clip(tx, cmd):
     ident = uid()
     attach(tx, "clip", ident, cmd.project_id, cmd.area_id)
     if cmd.asset_id:
-        protect(tx, "clip", ident, [cmd.asset_id])
+        add_refs(tx, "clip", ident, [cmd.asset_id])
     return created(
         tx,
         clips,
@@ -286,36 +272,32 @@ def deliver(tx, cmd):
     )
     if cmd.task_id:
         require(
-            not find(tx.conn, tx.lid, cmd.task_id)["trashed_at"], "NOT_FOUND", "Inactive task", 404
+            not find(tx.conn, tx.lid, cmd.task_id, tasks.c.trashed_at)["trashed_at"],
+            "NOT_FOUND", "Inactive task", 404
         )
     ident = uid()
     attach(tx, "delivery", ident, cmd.project_id)
     content, ids = "", []
     revision = None
     if cmd.kind in ("fixed", "live"):
-        n = notes.get(tx.conn, tx.lid, cmd.note_id)
+        n = notes.get(tx.conn, tx.lid, cmd.note_id, body=cmd.kind == "fixed")
         revision = n["revision"]
         require(
             str(revision) == cmd.note_revision, "REVISION_CONFLICT", "Reopen the note and confirm"
         )
         if cmd.kind == "fixed":
             content = n["markdown"]
-            ids = sorted(linked_assets(content))
-            for aid in ids:
-                require(
-                    asset(tx, aid)["owner_note_id"] == n["id"],
-                    "NOT_FOUND",
-                    "Check source file",
-                    404,
-                )
+            files = source_files(tx, sorted(linked_assets(content)), checked_note=n["id"])
+            ids = [f.id for f in files]
     elif cmd.kind == "file":
-        ids = [asset(tx, cmd.asset_id)["id"]]
+        file, = source_files(tx, [cmd.asset_id])
+        ids = [file.id]
     else:
         content = cmd.content.strip()
         require(content, "INVALID_INPUT", "Add content", 422)
         if cmd.kind == "url":
             address(content)
-    protect(tx, "delivery", ident, ids)
+    add_refs(tx, "delivery", ident, ids)
     if cmd.is_primary:
         match = (outcomes.c.project_id == cmd.project_id) & (outcomes.c.task_id == cmd.task_id)
         tx.conn.execute(

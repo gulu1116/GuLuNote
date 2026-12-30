@@ -17,7 +17,8 @@ from app.modules.notes import service as notes
 from app.modules.notes.commands import NoteDraft
 from app.modules.notes.schema import notes as nt
 from app.modules.catalog import service as catalog
-from app.modules.assets.schema import assets, refs
+from app.modules.assets.references import add_refs
+from app.modules.assets.schema import assets
 from .schema import transfers
 from .service import find
 from .archive import unpack, verify
@@ -255,11 +256,7 @@ def _create_notes(db, tx, group, targets, files, mapping, asset_ids):
                             created_at=now(),
                         )
                     )
-                    tx.conn.execute(
-                        refs.insert().values(
-                            asset_id=aid, ref_kind="explicit", ref_owner_id=n["id"]
-                        )
-                    )
+                    add_refs(tx, "explicit", n["id"], [aid])
                 replacements[url] = "asset:" + aid
         body = rewrite(body, replacements, parsed=parsed)
         del parsed, links

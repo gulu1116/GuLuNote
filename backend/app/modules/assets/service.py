@@ -186,13 +186,8 @@ def complete(db, tx, u):
                 created_at=now(),
             )
         )
-        tx.conn.execute(
-            refs.insert().values(
-                asset_id=aid,
-                ref_kind="pending_insert" if u["capture_id"] or u["category"] == "image" else "explicit",
-                ref_owner_id=u["capture_id"] or u["note_id"],
-            )
-        )
+        kind = "pending_insert" if u["capture_id"] or u["category"] == "image" else "explicit"
+        add_refs(tx, kind, u["capture_id"] or u["note_id"], [aid])
         tx.conn.execute(update(uploads).where(uploads.c.id == id).values(state="finalized"))
         if u["category"] == "image" and not u["capture_id"]:
             enqueue_assets(tx, "thumbnail", [{"asset_id": aid}])
