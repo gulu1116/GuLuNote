@@ -51,6 +51,90 @@ def test_frozen_commands_use_console_entry_and_allowlisted_role(monkeypatch):
         runtime_command("arbitrary.module")
 
 
+@pytest.mark.parametrize("limited", [False, True])
+@pytest.mark.parametrize("failure", [None, "ownership", "resume", "timeout", "exit"])
+def test_windows_children_are_owned_before_resume_and_cleaned_up(monkeypatch, limited, failure):
+    import ctypes
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from app.platform import processes
+
+    events = []
+    setup = {}
+    handle = object()
+
+    def assign(job, pid):
+        assert job is handle and pid == 7
+        events.append("owned")
+        if failure == "ownership":
+            raise OSError("ownership")
+
+    def communicate(*args, **kwargs):
+        events.append("communicate")
+        assert kwargs["timeout"] == 4
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired("cmd", 4)
+        return b"out", b"err"
+
+    process = MagicMock(_handle=7, returncode=int(failure == "exit"))
+    process.__enter__.return_value = process
+    process.communicate.side_effect = communicate
+    process.poll.return_value = None if failure in ("ownership", "resume") else process.returncode
+    process.kill.side_effect = lambda: events.append("kill")
+    process.wait.side_effect = lambda: events.append("wait")
+    factory = MagicMock(return_value=process)
+    job = SimpleNamespace(
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY=1, JOB_OBJECT_LIMIT_PROCESS_TIME=2,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE=4, JobObjectExtendedLimitInformation=5,
+        CreateJobObject=lambda a, b: handle,
+        QueryInformationJobObject=lambda j, k: {"BasicLimitInformation": {}},
+        SetInformationJobObject=lambda j, k, data: setup.update(data),
+        AssignProcessToJobObject=assign,
+        TerminateJobObject=lambda j, code: events.append("terminate"),
+    )
+    resume = MagicMock(side_effect=lambda pid: events.append("resume") or int(failure == "resume"))
+    monkeypatch.setattr(processes, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(processes, "subprocess", SimpleNamespace(
+        Popen=factory, CompletedProcess=subprocess.CompletedProcess,
+    ))
+    monkeypatch.setattr(ctypes, "WinDLL", lambda dll: SimpleNamespace(NtResumeProcess=resume), raising=False)
+    monkeypatch.setitem(sys.modules, "win32job", job)
+    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(CloseHandle=lambda j: events.append("close")))
+
+    def run():
+        if limited:
+            return processes.limited_run(["cmd"], check=True, timeout=4)
+        tree = ProcessTree()
+        try:
+            return tree.run(["cmd"], check=True, timeout=4)
+        finally:
+            tree.close()
+
+    if failure:
+        error = {"timeout": subprocess.TimeoutExpired, "exit": subprocess.CalledProcessError}.get(failure, OSError)
+        with pytest.raises(error):
+            run()
+    else:
+        result = run()
+        assert (result.stdout, result.stderr) == (b"out", b"err")
+    assert factory.call_args.kwargs["creationflags"] == 0x08000004
+    limits = setup["BasicLimitInformation"]
+    assert limits["LimitFlags"] == (7 if limited else 4)
+    if limited:
+        assert limits["PerProcessUserTimeLimit"] == 200_000_000
+        assert setup["ProcessMemoryLimit"] == 512 * 1024**2
+    expected = ["owned"]
+    if failure != "ownership":
+        expected.append("resume")
+    if failure in ("ownership", "resume"):
+        expected.extend(["kill", "wait"])
+    else:
+        expected.append("communicate")
+        if failure == "timeout":
+            expected.extend(["terminate" if limited else "kill", "wait"])
+    assert events == [*expected, "close"]
+
+
 def test_owned_process_receives_stdin_without_command_line_secrets():
     tree = ProcessTree()
     try:

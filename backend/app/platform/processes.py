@@ -29,70 +29,54 @@ def runtime_command(role, *args):
     return [sys.executable, "-m", "app.desktop.roles", role, *map(str, args)]
 
 
-def posix_limits(memory_bytes=512 * 1024**2, cpu_seconds=20):
+_MEMORY_LIMIT = 512 * 1024**2
+
+
+def posix_limits(*, cpu_seconds):
     if os.name != "nt":
         import resource
 
-        resource.setrlimit(resource.RLIMIT_AS, (memory_bytes,) * 2)
+        resource.setrlimit(resource.RLIMIT_AS, (_MEMORY_LIMIT,) * 2)
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds,) * 2)
         resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
 
 
-def limited_run(command, *, timeout, memory_bytes=512 * 1024**2, cpu_seconds=20, **kwargs):
+def limited_run(command, *, timeout, **kwargs):
     if os.name != "nt":
         return subprocess.run(command, timeout=timeout, **kwargs)
-    import ctypes
-    import win32api
-    import win32job
-
-    job = win32job.CreateJobObject(None, "")
-    info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
-    info["BasicLimitInformation"].update(
-        LimitFlags=win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY
-        | win32job.JOB_OBJECT_LIMIT_PROCESS_TIME
-        | win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        PerProcessUserTimeLimit=cpu_seconds * 10_000_000,
-    )
-    info["ProcessMemoryLimit"] = memory_bytes
-    win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
-    check = kwargs.pop("check", False)
-    process = None
+    tree = ProcessTree(restricted=True)
     try:
-        process = subprocess.Popen(command, creationflags=0x4 | 0x08000000, **kwargs)
-        win32job.AssignProcessToJobObject(job, int(process._handle))
-        resume = ctypes.WinDLL("ntdll").NtResumeProcess
-        resume.argtypes = [ctypes.c_void_p]
-        if resume(int(process._handle)) != 0:
-            raise OSError("Cannot resume restricted child")
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except BaseException:
-            win32job.TerminateJobObject(job, 1)
-            process.wait()
-            raise
-        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-        if check:
-            result.check_returncode()
-        return result
+        return tree.run(command, timeout=timeout, **kwargs)
     finally:
-        if process is not None and process.poll() is None:
-            process.kill()
-            process.wait()
-        win32api.CloseHandle(job)
+        tree.close()
 
 
 class ProcessTree:
     """Close-on-owner-death Windows job; suspend children until they are owned."""
 
-    def __init__(self):
+    def __init__(self, *, restricted=False):
         self.job = None
-        if os.name == "nt":
-            import win32job
+        self.restricted = restricted
+        if os.name != "nt":
+            return
+        import win32job
 
-            self.job = win32job.CreateJobObject(None, "")
-            info = win32job.QueryInformationJobObject(self.job, win32job.JobObjectExtendedLimitInformation)
-            info["BasicLimitInformation"]["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            win32job.SetInformationJobObject(self.job, win32job.JobObjectExtendedLimitInformation, info)
+        self.job = win32job.CreateJobObject(None, "")
+        try:
+            kind = win32job.JobObjectExtendedLimitInformation
+            info = win32job.QueryInformationJobObject(self.job, kind)
+            limits = info["BasicLimitInformation"]
+            limits["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if restricted:
+                limits["LimitFlags"] |= (
+                    win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY | win32job.JOB_OBJECT_LIMIT_PROCESS_TIME
+                )
+                limits["PerProcessUserTimeLimit"] = 20 * 10_000_000
+                info["ProcessMemoryLimit"] = _MEMORY_LIMIT
+            win32job.SetInformationJobObject(self.job, kind, info)
+        except BaseException:
+            self.close()
+            raise
 
     def popen(self, command, **kwargs):
         if self.job is None:
@@ -107,7 +91,8 @@ class ProcessTree:
             resume = ctypes.WinDLL("ntdll").NtResumeProcess
             resume.argtypes = [ctypes.c_void_p]
             if resume(int(process._handle)) != 0:
-                raise OSError("Cannot resume owned child")
+                role = "restricted" if self.restricted else "owned"
+                raise OSError(f"Cannot resume {role} child")
             return process
         except BaseException:
             process.kill()
@@ -125,7 +110,17 @@ class ProcessTree:
             try:
                 stdout, stderr = process.communicate(input=input, timeout=timeout)
             except BaseException:
-                process.kill()
+                # A decoder owns a private job. A desktop command shares its job with siblings.
+                if self.restricted and self.job is not None:
+                    import win32job
+
+                    try:
+                        win32job.TerminateJobObject(self.job, 1)
+                    except BaseException:
+                        process.kill()
+                        raise
+                else:
+                    process.kill()
                 process.wait()
                 raise
             result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
