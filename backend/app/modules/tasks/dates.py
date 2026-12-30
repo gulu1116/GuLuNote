@@ -35,8 +35,7 @@ def local(moment, zone):
 
 def day_range(start, end):
     """Calendar days including both endpoints."""
-    day = timedelta(days=1)
-    return (start + day * i for i in range((end - start).days + 1))
+    return map(date.fromordinal, range(start.toordinal(), end.toordinal() + 1))
 
 
 def midnight(day, zone):

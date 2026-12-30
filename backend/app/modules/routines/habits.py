@@ -1,5 +1,6 @@
 """计划版本和暂停区间均按库日。打卡唯一键是目标、日期。"""
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, timedelta
 import re
@@ -69,18 +70,35 @@ def records(conn, lid, *scope, visible=()):
     return data
 
 
-def planned(row, day):
-    if day < row["start_day"] or row["end_day"] and day > row["end_day"]:
-        return False
-    key = str(day)
-    if any(a <= key and (not b or key < b) for a, b in row["breaks"]):
-        return False
-    return day.weekday() in next(r["weekdays"] for r in reversed(row["rules"]) if r["from"] <= key)
-
-
 def planned_days(row, start, end):
-    days = day_range(max(start, row["start_day"]), min(end, row["end_day"] or end))
-    return (day for day in days if planned(row, day))
+    """Yield scheduled dates, jumping to the first possible day after each pause."""
+    day = row["start_day"] if start < row["start_day"] else start
+    if row["end_day"] and end > row["end_day"]:
+        end = row["end_day"]
+    while day <= end:
+        key = day.isoformat()
+        for pause, resume in row["breaks"]:
+            if pause <= key and (not resume or key < resume):
+                if not resume or resume > end.isoformat():
+                    return
+                # Keep the original string comparison for stored boundaries.
+                rest = range(day.toordinal() + 1, end.toordinal() + 1)
+                first = bisect_left(rest, resume, key=lambda d: date.fromordinal(d).isoformat())
+                day = date.fromordinal(rest[first])
+                break
+        else:
+            for rule in reversed(row["rules"]):
+                if rule["from"] <= key:
+                    if day.weekday() in rule["weekdays"]:
+                        yield day
+                    break
+            if day == end:
+                return
+            day += DAY
+
+
+def planned(row, day):
+    return any(planned_days(row, day, day))
 
 
 def streaks(row, checked, end, today):
@@ -108,7 +126,7 @@ def streaks(row, checked, end, today):
 
 
 def _summary(goals, checks, start, end, today, *, totals_only=False):
-    days = {d: dict(day=str(d), done=0, due=0) for d in day_range(start, end)}
+    days = {d: {"day": d.isoformat(), "done": 0, "due": 0} for d in day_range(start, end)}
     targets = []
     for row in goals:
         key = row["id"]
@@ -118,8 +136,9 @@ def _summary(goals, checks, start, end, today, *, totals_only=False):
             hit = day in checked
             due += 1
             done += hit
-            days[day]["due"] += 1
-            days[day]["done"] += hit
+            cell = days[day]
+            cell["due"] += 1
+            cell["done"] += hit
         if not totals_only:
             targets.append(dict(
                 id=key, title=row["title"], start_day=str(row["start_day"]), area_id=row["area_id"],
@@ -174,26 +193,19 @@ def snapshot(conn, library, clock, flags, week, month):
     visible = {*calendar, *days, today}
     checks = records(conn, lid, visible=visible) if goals else {}
     info = _summary(goals, checks, today - DAY * today.weekday(), today, today)
-    targets = []
+    targets = info.pop("targets")
     refs = diary_refs(conn, lid) if any(r["status"] == "archived" for r in goals) else {}
-    for row, stats in zip(goals, info["targets"]):
-        key = row["id"]
-        cells = {}
-        for d in visible:
-            if planned(row, d):
-                cells[str(d)] = checks[key].get(d)
-        targets.append(
-            {
-                **stats,
-                "icon": row["icon"],
-                "remark": row["remark"],
-                "status": row["status"],
-                "end_day": str(row["end_day"]) if row["end_day"] else None,
-                "revision": row["revision"],
-                "rule": row["rules"][-1],
-                "cells": cells,
-                "impact": impact(row, checks, refs) if row["status"] == "archived" else None,
-            }
+    for row, stats in zip(goals, targets):
+        history = checks[row["id"]]
+        stats.update(
+            icon=row["icon"],
+            remark=row["remark"],
+            status=row["status"],
+            end_day=str(row["end_day"]) if row["end_day"] else None,
+            revision=row["revision"],
+            rule=row["rules"][-1],
+            cells={str(d): history.get(d) for d in visible if planned(row, d)},
+            impact=impact(row, checks, refs) if row["status"] == "archived" else None,
         )
     groups = None
     if flags["projects_enabled"]:
@@ -212,7 +224,7 @@ def snapshot(conn, library, clock, flags, week, month):
         areas=groups,
         period=flags["period_enabled"],
         diary=prefs(conn, lid) or "off",
-        week={k: v for k, v in info.items() if k != "targets"},
+        week=info,
     )
 
 

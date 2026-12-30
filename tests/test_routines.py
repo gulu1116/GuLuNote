@@ -188,6 +188,33 @@ def test_long_habit_history_keeps_streaks_without_visiting_every_empty_year(clie
     assert visits < 100
 
 
+def test_streak_skips_whole_pauses_and_counts_the_first_resumed_day():
+    from datetime import date
+    from app.modules.routines.habits import planned_days, streaks
+
+    class Breaks(list):
+        visits = 0
+
+        def __iter__(self):
+            self.visits += 1
+            return super().__iter__()
+
+    first = date(1900, 1, 1)
+    today = date(2026, 11, 23)
+    pauses = Breaks([["1900-01-02", "2000-01-01"], ["1999-01-01", str(today)]])
+    row = dict(start_day=first, end_day=None, breaks=pauses,
+               rules=[{"from": str(first), "weekdays": list(range(7))}])
+    checked = {first, today, date(1950, 1, 1)}
+    assert list(planned_days(row, first, today)) == [first, today]
+    assert streaks(row, checked, today, today) == dict(current=2, longest=2, last_day=str(today))
+    pauses[-1][1] = None
+    assert streaks(row, checked, today, today) == dict(current=1, longest=1, last_day=str(first))
+    assert pauses.visits < 30
+    # Legacy boundaries compare as stored, without parsing them as alternate ISO forms.
+    row["breaks"] = [["1900-01-02", "2025-12-31T12:00"]]
+    assert list(planned_days(row, first, date(2026, 1, 1))) == [first, date(2026, 1, 1)]
+
+
 def test_habit_aggregates_skip_remarks_and_respect_the_report_cutoff(client, clock, sql_calls):
     key = post(client, H, action="create", title="Study", start_day="2026-10-31")["id"]
     for revision, day in enumerate(["2026-10-31", "2026-11-01", "2026-11-02"], 1):
