@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+function limit(n: number, min: number, max: number) {
+  return Math.round(Math.max(min, Math.min(max, n)));
+}
 
 export function usePanelWidth(
   key: string,
@@ -6,25 +10,26 @@ export function usePanelWidth(
   min: number,
   max: number,
 ) {
+  const storageKey = `gulunote.width.${key}`;
   const [value, update] = useState(() => {
     try {
-      const saved = Number(localStorage.getItem(`gulunote.width.${key}`));
+      const saved = Number(localStorage.getItem(storageKey));
       return saved > 0 ? saved : initial;
     } catch {
       return initial;
     }
   });
-  const limit = (n: number) => Math.round(Math.max(min, Math.min(max, n)));
-  const set = (n: number) => {
-    const next = limit(n);
+  const onChange = useCallback((n: number) => {
+    const next = limit(n, min, max);
     update(next);
     try {
-      localStorage.setItem(`gulunote.width.${key}`, String(next));
+      localStorage.setItem(storageKey, String(next));
     } catch {
       /* 本次仍可调整。 */
     }
-  };
-  return [limit(value), set] as const;
+  }, [min, max, storageKey]);
+  const width = limit(value, min, max);
+  return [width, { value: width, onChange, min, max, reset: initial }] as const;
 }
 
 export function ResizeHandle({
@@ -42,18 +47,18 @@ export function ResizeHandle({
   min: number;
   max: number;
   reverse?: boolean;
-  reset?: number;
+  reset: number;
 }) {
+  const shifted = useCallback(
+    (start: number, delta: number) =>
+      Math.max(min, Math.min(max, start + (reverse ? -delta : delta))),
+    [min, max, reverse],
+  );
   const [drag, setDrag] = useState<{ x: number; width: number } | null>(null);
   useEffect(() => {
     if (!drag) return;
     const move = (e: PointerEvent) =>
-      onChange(
-        Math.max(
-          min,
-          Math.min(max, drag.width + (e.clientX - drag.x) * (reverse ? -1 : 1)),
-        ),
-      );
+      onChange(shifted(drag.width, e.clientX - drag.x));
     const end = () => setDrag(null);
     document.body.classList.add("resizing");
     window.addEventListener("pointermove", move);
@@ -67,7 +72,7 @@ export function ResizeHandle({
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("blur", end);
     };
-  }, [drag, min, max, reverse, onChange]);
+  }, [drag, shifted, onChange]);
   return (
     <div
       className="resize-handle"
@@ -85,33 +90,23 @@ export function ResizeHandle({
           setDrag({ x: e.clientX, width: value });
         }
       }}
-      onDoubleClick={() => onChange(reset ?? min)}
+      onDoubleClick={() => onChange(reset)}
       onKeyDown={(e) => {
-        const delta =
-          e.key === "ArrowLeft" ? -20 : e.key === "ArrowRight" ? 20 : 0;
-        if (delta || e.key === "Home" || e.key === "End") {
-          e.preventDefault();
-          onChange(
-            e.key === "Home"
-              ? min
-              : e.key === "End"
-                ? max
-                : Math.max(
-                    min,
-                    Math.min(max, value + delta * (reverse ? -1 : 1)),
-                  ),
-          );
-        }
+        let next: number;
+        if (e.key === "ArrowLeft") next = shifted(value, -20);
+        else if (e.key === "ArrowRight") next = shifted(value, 20);
+        else if (e.key === "Home") next = min;
+        else if (e.key === "End") next = max;
+        else return;
+        e.preventDefault();
+        onChange(next);
       }}
     />
   );
 }
 
-export function useAvailableWidth(
-  selector: string,
-  initial = window.innerWidth,
-) {
-  const [width, setWidth] = useState(initial);
+export function useAvailableWidth(selector: string) {
+  const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const element = document.querySelector(selector);
     if (!element) return;

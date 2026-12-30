@@ -49,7 +49,7 @@ vi.mock("../src/data/repository", () => ({
 }));
 vi.mock("../src/components/ResizeHandle", () => ({
   ResizeHandle: vi.fn(),
-  usePanelWidth: () => [400, vi.fn()],
+  usePanelWidth: () => [400, { value: 400, onChange: vi.fn() }],
   useAvailableWidth: () => 1200,
 }));
 vi.mock("../src/lib/providers", async (load) => ({

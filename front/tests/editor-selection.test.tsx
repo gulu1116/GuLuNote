@@ -44,7 +44,7 @@ vi.mock("../src/data/context", () => ({
   }),
 }));
 vi.mock("../src/components/ResizeHandle", () => ({
-  usePanelWidth: () => [400, vi.fn()],
+  usePanelWidth: () => [400, { value: 400, onChange: vi.fn() }],
   useAvailableWidth: () => 1200,
   ResizeHandle: () => null,
 }));

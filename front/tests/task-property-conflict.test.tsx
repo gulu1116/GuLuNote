@@ -19,7 +19,7 @@ vi.mock("../src/data/session", () => ({
   capabilities: () => ({ projects_enabled: true }),
 }));
 vi.mock("../src/components/ResizeHandle", () => ({
-  usePanelWidth: () => [400, vi.fn()],
+  usePanelWidth: () => [400, { value: 400, onChange: vi.fn() }],
   useAvailableWidth: () => 1200,
 }));
 vi.mock("react-dom", async (load) => ({

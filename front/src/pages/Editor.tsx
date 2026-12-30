@@ -101,7 +101,7 @@ export function Editor() {
   const { id } = useParams();
   const [treeOpen, setTreeOpen] = useMediaState("(max-width: 1100px)", true);
   const availableWidth = useAvailableWidth(".workspace");
-  const [width, setWidth] = usePanelWidth(
+  const [width, widthHandle] = usePanelWidth(
     "editor.folders",
     200,
     150,
@@ -183,14 +183,7 @@ export function Editor() {
             currentNoteId={note.id}
           />
         </aside>
-        <ResizeHandle
-          label="调整编辑页目录宽度"
-          value={width}
-          onChange={setWidth}
-          min={150}
-          max={360}
-          reset={200}
-        />
+        <ResizeHandle {...widthHandle} label="调整编辑页目录宽度" max={360} />
         <NoteEditor
           key={`${note.libraryEpoch || "demo"}:${id}`}
           note={note}
@@ -279,7 +272,7 @@ function NoteEditor({
       titleRef.current?.focus({ preventScroll: true });
   }, [note.id]);
   const [writingWidth, setWritingWidth] = useState(900);
-  const [previewWidth, setPreviewWidth] = usePanelWidth(
+  const [previewWidth, previewHandle] = usePanelWidth(
     "editor.preview",
     380,
     240,
@@ -885,7 +878,7 @@ function NoteEditor({
       })
       .catch((e) => setError(e.message));
   const editorRegion = useAvailableWidth(".note-editor-with-assistant");
-  const [assistantWidth, setAssistantWidth] = usePanelWidth(
+  const [assistantWidth, assistantHandle] = usePanelWidth(
     "note.assistant",
     320,
     280,
@@ -1532,13 +1525,10 @@ function NoteEditor({
               />
               {mode === "split" && !compact && (
                 <ResizeHandle
+                  {...previewHandle}
                   label="调整编辑与预览宽度"
-                  value={previewWidth}
-                  onChange={setPreviewWidth}
-                  min={240}
-                  max={Math.max(240, writingWidth - 280)}
-                  reverse
                   reset={320}
+                  reverse
                 />
               )}
               <div className="reading-block">
@@ -1666,15 +1656,7 @@ function NoteEditor({
         )}
       </article>
       {assistantOpen && !assistantPage && (
-        <ResizeHandle
-          label="调整笔记助手宽度"
-          value={assistantWidth}
-          onChange={setAssistantWidth}
-          min={280}
-          max={440}
-          reverse
-          reset={320}
-        />
+        <ResizeHandle {...assistantHandle} label="调整笔记助手宽度" reverse />
       )}
       {writing && panel === "writing" && (
         <WritingPanel id={note.id} body={body} frame={frame} drop={draftDrop}

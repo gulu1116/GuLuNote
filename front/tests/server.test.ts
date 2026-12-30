@@ -4427,7 +4427,7 @@ async function clickOfflinePin(
     useNavigate: () => vi.fn(),
   }));
   vi.doMock("../src/components/ResizeHandle", () => ({
-    usePanelWidth: () => [300, vi.fn()],
+    usePanelWidth: () => [300, { value: 300, onChange: vi.fn() }],
     useAvailableWidth: () => 1100,
     ResizeHandle: () => null,
   }));

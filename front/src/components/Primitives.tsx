@@ -297,7 +297,6 @@ export function Modal({
   children,
   onClose,
   footer,
-  wide = false,
   side = false,
   compact = false,
   confirmDiscard = false,
@@ -306,7 +305,6 @@ export function Modal({
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
-  wide?: boolean;
   side?: boolean;
   compact?: boolean;
   confirmDiscard?: boolean;
@@ -314,7 +312,7 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const viewport = useAvailableWidth("body");
-  const [width, setWidth] = usePanelWidth(
+  const [width, widthHandle] = usePanelWidth(
     `panel.${title}`,
     480,
     Math.min(320, viewport - 16),
@@ -385,11 +383,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className={
-        wide
-          ? "appearance-dialog"
-          : `detail-dialog ${side ? "panel-dialog" : ""} ${compact ? "compact-dialog" : ""}`
-      }
+      className={`detail-dialog ${side ? "panel-dialog" : ""} ${compact ? "compact-dialog" : ""}`}
       style={side ? { width } : undefined}
       onInputCapture={(e) => edited(e.target)}
       onChangeCapture={(e) => edited(e.target)}
@@ -397,13 +391,11 @@ export function Modal({
     >
       {side && (
         <ResizeHandle
+          {...widthHandle}
           label={`调整${title}面板宽度`}
-          value={width}
-          onChange={setWidth}
           min={320}
           max={960}
           reverse
-          reset={480}
         />
       )}
       <div className="dialog-head">
@@ -416,7 +408,7 @@ export function Modal({
           <Icon name="close" />
         </button>
       </div>
-      {wide ? children : <div className="detail-body">{children}</div>}
+      <div className="detail-body">{children}</div>
       <div className="dialog-foot">
         {footer || (
           <>

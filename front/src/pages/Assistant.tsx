@@ -99,7 +99,7 @@ function inSession(items: unknown, sessionId: string) {
 export function Assistant() {
   const available = useAvailableWidth(".workspace");
   const historyMax = Math.max(200, Math.min(480, available - 430));
-  const [historyWidth, setHistoryWidth] = usePanelWidth(
+  const [historyWidth, historyHandle] = usePanelWidth(
     "assistant.history",
     250,
     200,
@@ -760,14 +760,7 @@ export function Assistant() {
         </aside>
       )}
       {!demoMode && historyOpen && (
-        <ResizeHandle
-          label="调整对话列表宽度"
-          value={historyWidth}
-          onChange={setHistoryWidth}
-          min={200}
-          max={historyMax}
-          reset={250}
-        />
+        <ResizeHandle {...historyHandle} label="调整对话列表宽度" />
       )}
       <div className="assistant-main">
         <header className="assistant-head">

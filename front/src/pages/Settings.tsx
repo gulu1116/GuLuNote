@@ -53,7 +53,7 @@ export function Settings() {
   const current = categories.some(([id]) => id === tab) ? tab! : "features";
   const availableWidth = useAvailableWidth(".workspace");
   const maxWidth = Math.max(140, Math.min(300, availableWidth - 400));
-  const [width, setWidth] = usePanelWidth("settings", 180, 140, maxWidth);
+  const [width, widthHandle] = usePanelWidth("settings", 180, 140, maxWidth);
   return (
     <section className="content-panel settings-page">
       <PageHead kicker="" title="设置与数据" />
@@ -73,14 +73,7 @@ export function Settings() {
             </button>
           ))}
         </nav>
-        <ResizeHandle
-          label="调整设置导航宽度"
-          value={width}
-          onChange={setWidth}
-          min={140}
-          max={maxWidth}
-          reset={180}
-        />
+        <ResizeHandle {...widthHandle} label="调整设置导航宽度" />
         {current === "appearance" ? (
           <ReadingSettings />
         ) : (

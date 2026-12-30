@@ -46,7 +46,7 @@ export function AppShell() {
     [query, setQuery] = useState("");
   const path = location.pathname;
   const viewport = useAvailableWidth("body");
-  const [navWidth, setNavWidth] = usePanelWidth(
+  const [navWidth, navHandle] = usePanelWidth(
     "navigation",
     228,
     180,
@@ -62,7 +62,7 @@ export function AppShell() {
   }
   const [tools, setTools] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const [toolWidth, setToolWidth] = usePanelWidth(
+  const [toolWidth, toolHandle] = usePanelWidth(
     "workspace.tools",
     320,
     280,
@@ -481,14 +481,7 @@ export function AppShell() {
             </div>
           </div>
         </aside>
-        <ResizeHandle
-          label="调整导航宽度"
-          value={navWidth}
-          onChange={setNavWidth}
-          min={180}
-          max={360}
-          reset={228}
-        />
+        <ResizeHandle {...navHandle} label="调整导航宽度" max={360} />
         <main className="workspace" inert={overlay} id="main-content">
           <div className="mobile-head">
             <div className="mobile-brand">
@@ -600,15 +593,7 @@ export function AppShell() {
           </footer>
         </main>
         {docked && (
-          <ResizeHandle
-            label="调整工具宽度"
-            value={toolWidth}
-            min={280}
-            max={440}
-            reverse
-            onChange={setToolWidth}
-            reset={320}
-          />
+          <ResizeHandle {...toolHandle} label="调整工具宽度" reverse />
         )}
         {tools && data && !docked && (
           <button

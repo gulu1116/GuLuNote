@@ -68,7 +68,7 @@ export function Library() {
     [showTree, setShowTree] = useState(false),
     [limit, setLimit] = useState(saved?.limit ?? 30);
   const availableWidth = useAvailableWidth(".workspace");
-  const [width, setWidth] = usePanelWidth(
+  const [width, widthHandle] = usePanelWidth(
     "folders",
     210,
     150,
@@ -499,14 +499,7 @@ export function Library() {
                 currentId={folderId}
               />
             </aside>
-            <ResizeHandle
-              label="调整目录宽度"
-              value={width}
-              onChange={setWidth}
-              min={150}
-              max={440}
-              reset={210}
-            />
+            <ResizeHandle {...widthHandle} label="调整目录宽度" max={440} />
           </>
         )}
         <div className="library-content">
