@@ -5,14 +5,13 @@ import time
 from fastapi import Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy import select, update
+from sqlalchemy import update
 from app.core.types import Command, Empty
-from app.core.errors import require
 from app.http import read_response, response, write_command
 from app.infrastructure.schema import jobs
 from . import ACTIVE_REQUESTS, organization, organization_routes, scope
 from .commands import Analysis, ApplySelection, Question
-from .history import analysis_state, event_pending, readable, snapshots, successful_analysis
+from .history import analysis_state, event_pending, question_history, snapshots, successful_analysis
 from .schema import requests
 from .submission import persist
 
@@ -66,37 +65,9 @@ def register(app):
         before_id: str | None = None,
         limit: int = Query(50, ge=1, le=100),
     ):
-        with db.read_library(snapshot=True) as (conn, lib):
-            filters = [
-                readable(requests, lib),
-                requests.c.kind == "question",
-            ]
-            if session_id:
-                filters.append(requests.c.session_id == session_id)
-            if before_id:
-                before = conn.scalar(
-                    select(requests.c.created_at).where(*filters, requests.c.id == before_id)
-                )
-                require(before, "NOT_FOUND", "历史记录已变化，请刷新对话", 404)
-                filters.append(
-                    (requests.c.created_at < before)
-                    | ((requests.c.created_at == before) & (requests.c.id < before_id))
-                )
-            ids = list(
-                conn.execute(
-                    select(requests.c.id)
-                    .where(*filters)
-                    .order_by(requests.c.created_at.desc(), requests.c.id.desc())
-                    .limit(limit + 1)
-                ).scalars()
-            )
-            items = list(snapshots(conn, lib, reversed(ids[:limit])))
-        return response(
-            request,
-            {
-                "items": items,
-                "next_before": ids[limit - 1] if len(ids) > limit else None,
-            },
+        return read_response(
+            request, lambda c, lib: question_history(c, lib, session_id, before_id, limit),
+            snapshot=True,
         )
 
     @app.get("/api/v1/notes/{note_id}/ai-state")

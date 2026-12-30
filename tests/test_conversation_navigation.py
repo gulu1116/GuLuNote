@@ -66,6 +66,38 @@ def test_sessions_paginate_all_history_and_filter_accounts(client, db):
     assert client.get("/api/v1/ai/sessions?offset=-1").status_code == 422
 
 
+def test_history_orders_tied_visible_keys_before_reading_answers(client, db, sql_calls):
+    from app.infrastructure.schema import jobs
+
+    enable(client)
+    provider = post(client, "/providers", display_name="测试", kind="mock").json()["data"]
+    original = confirmed_post(client, "/ai/questions", scope={"kind": "all"},
+                              question="历史", provider_id=provider["id"]).json()["data"]
+    with db.engine.begin() as conn:
+        template = conn.execute(select(requests)).mappings().one()
+        ids = sorted(uid() for _ in range(9))
+        copies = [dict(template, id=id, question=str(i), session_id=uid()) for i, id in enumerate(ids)]
+        add_history(conn, copies)
+        # Same timestamp. Three newer rows must consume neither a slot nor the extra key.
+        conn.execute(jobs.update().where(jobs.c.id == copies[8]["job_id"]).values(epoch=uid()))
+        conn.execute(jobs.update().where(jobs.c.id == copies[6]["job_id"]).values(
+            payload_json={"request_id": ids[5]}))
+        conn.execute(sessions.insert().values(id=copies[4]["session_id"], epoch=template["epoch"],
+                                              library_id=uid(), title="外库", updated_at=template["created_at"]))
+    visible = sorted([original["request_id"], *(ids[i] for i in (0, 1, 2, 3, 5, 7))])
+    expected = [client.get("/api/v1/ai/requests/" + id).json()["data"] for id in visible]
+    url = "/api/v1/ai/history?limit=3"
+    for i, start in enumerate((4, 1, 0)):
+        sql_calls.clear()
+        page = client.get(url).json()["data"]
+        cursor = visible[start] if start else None
+        assert page == {"items": expected[start:len(expected) - 3 * i], "next_before": cursor}
+        assert sum("FROM ai_requests" in q for q in sql_calls) == 1 + bool(i)
+        url = "/api/v1/ai/history?limit=3&before_id=" + str(cursor)
+    for id in (ids[4], ids[6], ids[8]):
+        assert client.get("/api/v1/ai/history?before_id=" + id).status_code == 404
+
+
 def test_history_pagination_and_provider_scope_fences(client, db):
     enable(client)
     p = post(client, "/providers", display_name="账号甲", kind="mock").json()["data"]

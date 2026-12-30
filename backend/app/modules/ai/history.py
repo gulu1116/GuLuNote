@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, bindparam, case, func, select
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
@@ -160,24 +160,75 @@ def _reported_state(row):
     return row["state"]
 
 
+# Reuse statement structure only. Library, epoch, request and cursor come from this read.
+_SCOPE = dict(id=bindparam("lid"), epoch=bindparam("epoch"))
+_PENDING = readable_requests(
+    _SCOPE, requests.c.id, requests.c.state, jobs.c.state.label("job_state")
+).where(requests.c.id == bindparam("rid"))
+
+
 def event_pending(conn, library, id):
-    query = readable_requests(
-        library, requests.c.id, requests.c.state, jobs.c.state.label("job_state")
-    ).where(requests.c.id == id)
-    row = conn.execute(query).mappings().first()
+    row = conn.execute(_PENDING, dict(lid=library["id"], epoch=library["epoch"], rid=id)).mappings().first()
     require(row and row["id"] == id, "NOT_FOUND", "请求不存在", 404)
     return _reported_state(row) in ACTIVE_REQUESTS
 
 
+def _with_snapshots(query):
+    return query.add_columns(
+        requests, jobs.c.state.label("job_state"), jobs.c.last_error, jobs.c.phase,
+        jobs.c.progress_current, jobs.c.progress_total, job_summary, analyses,
+    ).outerjoin(analyses, analyses.c.id == requests.c.id)
+
+
+_SNAPSHOTS = _with_snapshots(
+    readable_requests(_SCOPE).where(requests.c.id.in_(bindparam("ids", expanding=True)))
+)
+
+
+def _history_queries():
+    r = requests.c
+    session, cursor, stamp = bindparam("sid"), bindparam("cursor"), bindparam("stamp")
+    base = select(r.id, r.created_at).where(
+        readable(requests, _SCOPE), r.kind == "question",
+        session.is_(None) | (r.session_id == session),
+    )
+    older = stamp.is_(None) | (r.created_at < stamp) | ((r.created_at == stamp) & (r.id < cursor))
+    # Count at most one extra authorized key. Never read the extra answer or sort JSON.
+    keys = (base.where(older)
+            .order_by(r.created_at.desc(), r.id.desc()).limit(bindparam("probe")).subquery())
+    page = (select(keys.c.id, func.count().over().label("page_size"))
+            .order_by(keys.c.created_at.desc(), keys.c.id.desc()).limit(bindparam("take")).subquery())
+    query = (select(page.c.page_size).select_from(page)
+             .join(requests, r.id == page.c.id).join(jobs, jobs.c.id == r.job_id))
+    return base.with_only_columns(r.created_at).where(r.id == cursor), _with_snapshots(query)
+
+
+_CURSOR, _HISTORY = _history_queries()
+
+
+def question_history(conn, library, session_id, before_id, limit):
+    args = dict(lid=library["id"], epoch=library["epoch"], sid=session_id or None,
+                cursor=before_id, stamp=None, probe=limit + 1, take=limit)
+    if before_id:
+        args["stamp"] = conn.scalar(_CURSOR, args)
+        require(args["stamp"], "NOT_FOUND", "历史记录已变化，请刷新对话", 404)
+    found = {r["id"]: r for r in conn.execute(_HISTORY, args).mappings()}
+    ids = sorted(found, key=lambda id: (found[id]["created_at"], id))
+    next_before = ids[0] if ids and found[ids[0]]["page_size"] > limit else None
+    return dict(items=list(_present(conn, library, ids, found)), next_before=next_before)
+
+
 def snapshots(conn, library, ids, *, include_evidence=True):
     ids = list(ids)
+    if ids:
+        args = dict(lid=library["id"], epoch=library["epoch"], ids=ids)
+        found = {r["id"]: r for r in conn.execute(_SNAPSHOTS, args).mappings()}
+        yield from _present(conn, library, ids, found, include_evidence)
+
+
+def _present(conn, library, ids, found, include_evidence=True):
     if not ids:
         return
-    query = readable_requests(
-        library, requests, jobs.c.state.label("job_state"), jobs.c.last_error, jobs.c.phase,
-        jobs.c.progress_current, jobs.c.progress_total, job_summary, analyses,
-    ).outerjoin(analyses, analyses.c.id == requests.c.id).where(requests.c.id.in_(ids))
-    found = {r["id"]: r for r in conn.execute(query).mappings()}
     evidence = grouped_citations(conn, found, check_only=not include_evidence)
     tx = ReadContext(conn, library)
     hashes = _snapshot_hashes(tx, found, evidence)
