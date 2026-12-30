@@ -1,73 +1,20 @@
+"""AI requests and registration of the model, review and knowledge endpoints."""
+
 import json
-import os
 import time
-from typing import Literal
 from fastapi import Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from app.modules import features
-from sqlalchemy import select, update, delete
-from app.core.types import Command, Expected, Empty, Counter, uid
+from sqlalchemy import select, update
+from app.core.types import Command, Empty
 from app.core.errors import require
 from app.http import response, write_command
-from . import ACTIVE_REQUESTS, configuration
+from app.infrastructure.schema import jobs
+from . import ACTIVE_REQUESTS, organization, organization_routes, scope
 from .commands import Analysis, ApplySelection, Question
 from .history import analysis_state, event_pending, readable, snapshots, successful_analysis
-from app.infrastructure.schema import jobs
-from .schema import providers, requests
-from . import organization_routes, scope
+from .schema import requests
 from .submission import persist
-from .provider import validate_endpoint, normalize_endpoint
-
-
-class Provider(Command):
-    display_name: str = Field(max_length=128)
-    kind: Literal["mock", "openai_compatible_chat_completions", "codex"]
-    endpoint: str = Field(default="", max_length=1024)
-    model: str = Field(default="", max_length=255)
-    parameters: dict = {}
-
-
-class Credential(Expected):
-    action: Literal["set", "clear"]
-    secret: str = ""
-
-
-class EditProvider(Provider):
-    expected_revision: Counter
-
-
-def provider_values(cmd, mode):
-    """Normalize before hashing the command. Creation and editing persist the same fields."""
-    cmd.display_name = cmd.display_name.strip()
-    cmd.model = cmd.model.strip()
-    require(bool(cmd.display_name), "INVALID_INPUT", "请输入服务名称", 422)
-    if cmd.kind == "openai_compatible_chat_completions":
-        cmd.endpoint = normalize_endpoint(cmd.endpoint)
-        validate_endpoint(cmd.endpoint, mode)
-        allowed = {"temperature", "max_tokens", "agent_mode"}
-    elif cmd.kind == "codex":
-        require(not cmd.endpoint, "INVALID_INPUT", "Codex 官方账号不使用自定义 API 地址", 422)
-        allowed = {"agent_mode"}
-    else:
-        allowed = {"scenario"}
-    require(cmd.parameters.keys() <= allowed, "INVALID_INPUT", "模型参数未登记", 422)
-    for key, value in cmd.parameters.items():
-        valid = {
-            "agent_mode": isinstance(value, bool),
-            "temperature": type(value) in {int, float} and 0 <= value <= 2,
-            "max_tokens": type(value) is int and 1 <= value <= 32768,
-            "scenario": isinstance(value, str),
-        }[key]
-        require(valid, "INVALID_INPUT", "模型参数格式或范围不正确", 422)
-    return dict(
-        display_name=cmd.display_name, kind=cmd.kind, endpoint=cmd.endpoint,
-        model=cmd.model, parameters_json=cmd.parameters,
-    )
-
-
-class ProviderTest(Expected):
-    agent_test: bool = False
 
 
 class Apply(ApplySelection, Command):
@@ -79,162 +26,15 @@ class ApplyGroup(Command):
 
 
 def register(app):
-    from . import auth_routes, connections, classification_routes, material_routes
+    from . import (
+        action_routes, auth_routes, automation_routes, classification_routes, collection_routes,
+        connections, discovery, documents, knowledge_routes, material_routes, provider_routes,
+        session_routes,
+    )
 
-    material_routes.register(app)
-    auth_routes.register(app)
-    connections.register(app)
-    classification_routes.register(app)
+    for routes in (material_routes, auth_routes, connections, classification_routes, provider_routes):
+        routes.register(app)
     db = app.state.db
-
-    @app.get("/api/v1/providers")
-    def listing(request: Request):
-        with db.engine.connect() as c:
-            library = db.identity(c)
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    select(providers).where(providers.c.library_id == library["id"])
-                ).mappings()
-            ]
-            statuses = configuration.test_statuses(c, library, rows)
-            for r in rows:
-                basic = statuses[r["id"]].get(False)
-                agent_state = statuses[r["id"]].get(True)
-                r["revision"] = str(r["revision"])
-                r["key_configured"] = bool(r.pop("secret_ref"))
-                r["verified"] = basic == "succeeded"
-                r["last_test_status"] = basic
-                r["agent_verified"] = agent_state == "succeeded"
-                r["agent_test_status"] = agent_state
-        return response(request, {"items": rows})
-
-    @app.post("/api/v1/providers")
-    def create(cmd: Provider, request: Request):
-        require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-        values = provider_values(cmd, db.config.mode)
-
-        def action(tx):
-            id = uid()
-            tx.conn.execute(providers.insert().values(id=id, library_id=tx.lid, revision=1, **values))
-            return {"id": id, "revision": "1"}
-
-        return write_command(request, cmd, action)
-
-    @app.post("/api/v1/providers/{id}/credentials")
-    def credentials(id: str, cmd: Credential, request: Request):
-        require(app.state.management, "LOCAL_ONLY", "请在本机配置密钥", 403)
-
-        def action(tx):
-            p = configuration.provider(tx, id)
-            require(
-                p["kind"] == "openai_compatible_chat_completions",
-                "INVALID_INPUT",
-                "此配置不使用 API 密钥",
-                422,
-            )
-            configuration.check_revision(p, cmd.expected_revision)
-            ref = uid() if cmd.action == "set" else None
-            if ref:
-                secret = cmd.secret.strip()
-                require(
-                    bool(secret) and secret.isascii() and secret.isprintable() and " " not in secret,
-                    "INVALID_INPUT",
-                    "请仅粘贴 API Key，不要包含空格、前缀或换行。",
-                    422,
-                )
-                fd = os.open(
-                    db.config.root / "secrets" / ref, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
-                )
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(secret)
-                    f.flush()
-                    os.fsync(f.fileno())
-            revision = configuration.revise(tx, p, secret_ref=ref)
-            return {"key_configured": bool(ref), "revision": revision}
-
-        # Do not persist a plaintext credential in the operation payload hash or receipt.
-        return write_command(request, cmd, action)
-
-    @app.put("/api/v1/providers/{id}")
-    def edit_provider(id: str, cmd: EditProvider, request: Request):
-        require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-        values = provider_values(cmd, db.config.mode)
-
-        def action(tx):
-            p = configuration.provider(tx, id)
-            require(p["kind"] == cmd.kind, "INVALID_INPUT", "切换接入方式请新建配置", 422)
-            configuration.check_revision(p, cmd.expected_revision)
-            secret = p["secret_ref"] if p["endpoint"] == cmd.endpoint else None
-            revision = configuration.revise(tx, p, secret_ref=secret, **values)
-            return {"id": id, "revision": revision}
-
-        return write_command(request, cmd, action)
-
-    @app.post("/api/v1/providers/{id}/delete")
-    def delete_provider(id: str, cmd: Expected, request: Request):
-        require(app.state.management, "LOCAL_ONLY", "请在本机管理模型配置", 403)
-
-        def action(tx):
-            p = configuration.provider(tx, id)
-            configuration.check_revision(p, cmd.expected_revision)
-            configuration.cancel_requests(tx, id)
-            if p["kind"] == "codex":
-                from app.worker.jobs import enqueue
-
-                enqueue(
-                    tx,
-                    "codex_auth_cleanup",
-                    {"provider_id": id, "revision": p["revision"] + 1},
-                    "codex_logout:" + cmd.operation_id,
-                )
-            tx.conn.execute(delete(providers).where(providers.c.id == id))
-            return {"id": id}
-
-        return write_command(request, cmd, action)
-
-    @app.post("/api/v1/providers/{id}/test")
-    def test_provider(id: str, cmd: ProviderTest, request: Request):
-        require(app.state.management, "LOCAL_ONLY", "请在本机测试模型配置", 403)
-
-        def action(tx):
-            from app.worker.jobs import enqueue
-
-            p = configuration.provider(tx, id)
-            configuration.check_revision(p, cmd.expected_revision)
-            jid = enqueue(
-                tx,
-                "provider_test",
-                {"provider_id": id, "revision": p["revision"], "agent_test": cmd.agent_test},
-                "provider_test:" + cmd.operation_id,
-                max_attempts=1,
-            )
-            return {"job_id": jid}
-
-        return write_command(request, cmd, action)
-
-    @app.get("/api/v1/providers/{id}/models")
-    def provider_models(id: str, request: Request):
-        features.check_probe(db)
-        require(app.state.management, "LOCAL_ONLY", "请在本机读取模型列表", 403)
-        with db.engine.connect() as conn:
-            library = db.identity(conn)
-            p = configuration.find(conn, library["id"], id)
-            require(p, "NOT_FOUND", "服务配置不存在", 404)
-            p = dict(p)
-        if p["kind"] == "codex":
-            from . import codex
-
-            result = codex.call(
-                db.config, library["id"], id, "models", library_epoch=library["epoch"]
-            )
-        else:
-            from .provider import list_models
-
-            require(p["secret_ref"], "PROVIDER_AUTH_REQUIRED", "请先保存 API Key", 422)
-            secret = (db.config.root / "secrets" / p["secret_ref"]).read_text(encoding="utf-8")
-            result = list_models(p, secret)
-        return response(request, result)
 
     @app.post("/api/v1/ai/scope-preview")
     def preview(cmd: Question | Analysis | organization_routes.Batch, request: Request):
@@ -258,10 +58,6 @@ def register(app):
     @app.post("/api/v1/ai/analyses")
     def analysis(cmd: Analysis, request: Request):
         return submit(request, cmd)
-
-    def snapshot(id):
-        with db.snapshot() as conn:
-            return next(snapshots(conn, db.identity(conn), [id]))
 
     @app.get("/api/v1/ai/history")
     def history(
@@ -319,7 +115,9 @@ def register(app):
     @app.get("/api/v1/ai/requests/{id}")
     @app.get("/api/v1/ai/analyses/{id}")
     def get(id: str, request: Request):
-        return response(request, snapshot(id))
+        with db.snapshot() as conn:
+            data = next(snapshots(conn, db.identity(conn), [id]))
+        return response(request, data)
 
     @app.get("/api/v1/ai/requests/{id}/events")
     def stream(id: str, request: Request):
@@ -374,14 +172,15 @@ def register(app):
 
     @app.post("/api/v1/ai/analyses/{id}/apply")
     def apply(id: str, cmd: Apply, request: Request):
-        from .organization import apply_analysis
-
-        return write_command(request, cmd, lambda tx: apply_analysis(tx, id, cmd))
+        return write_command(request, cmd, lambda tx: organization.apply_analysis(tx, id, cmd))
 
     @app.post("/api/v1/ai/organization/apply")
     def apply_selected(cmd: ApplyGroup, request: Request):
-        from .organization import apply_group
-
-        return write_command(request, cmd, lambda tx: apply_group(tx, cmd.items))
+        return write_command(request, cmd, lambda tx: organization.apply_group(tx, cmd.items))
 
     organization_routes.register(app, submit)
+    for routes in (
+        automation_routes, action_routes, session_routes, documents, discovery,
+        collection_routes, knowledge_routes,
+    ):
+        routes.register(app)

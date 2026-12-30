@@ -125,29 +125,3 @@ def register(app, submit):
     @app.post("/api/v1/ai/organization/operations/{id}/undo")
     def undo(id: str, cmd: Empty, request: Request):
         return write_command(request, cmd, lambda tx: organization.undo(tx, id))
-
-    from .automation_routes import register as register_automation
-
-    register_automation(app)
-
-    from .action_routes import register as register_actions
-
-    register_actions(app)
-
-    from .session_routes import register as register_sessions
-
-    register_sessions(app)
-
-    from .documents import register as register_documents
-
-    register_documents(app)
-
-    from .discovery import register as register_discovery
-
-    register_discovery(app)
-
-    from .collection_routes import register as register_collections
-    register_collections(app)
-
-    from .knowledge_routes import register as register_knowledge
-    register_knowledge(app)
