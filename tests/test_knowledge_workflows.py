@@ -463,6 +463,76 @@ def test_study_pagination_checks_only_visible_content_and_keeps_user_notes(
     assert personal["id"] == ids[1] and personal["payload"]["user_notes"] == "仅个人笔记"
 
 
+def test_card_search_only_reads_bodies_for_visible_hits_on_a_deep_page(client, db, monkeypatch):
+    from sqlalchemy import select
+    from app.modules.ai import knowledge_sources
+    from app.modules.ai.schema import knowledge_cards as cards
+
+    note, provider = setup(client)
+    text = "应先看日志。"
+    question = dict(question="排查", answer=text, quote=text, evidence_id="E1")
+    monkeypatch.setattr(service, "invoke", lambda *a: dict(answer="自测", citations=["E1"], cards=[question]))
+    request = ask(client, db, provider, note, "study")
+    initial, = post(client, "/ai/cards", request_id=request["id"], kind="study").json()["data"]["ids"]
+    notes = [post(client, "/notes", title=f"记录{i}", markdown=f"现在的正文{i}").json()["data"]
+             for i in range(8)]
+    with db.engine.begin() as conn:
+        template = conn.execute(select(cards).where(cards.c.id == initial)).mappings().one()
+        ref = template["sources_json"][0]
+        rows = []
+        for i, item in enumerate(notes):
+            current = dict(ref, id=item["id"], note_id=item["id"])
+            refs = [current, dict(ref, id=uid())] if i in (2, 6) else [current, current]
+            rows.append(dict(template, id=uid(), slot=f"n{i}", title="检索", sources_json=refs))
+        conn.execute(cards.insert(), rows)
+
+    def page(**params):
+        return client.get("/api/v1/ai/cards", params=params).json()["data"]
+
+    full = page()["items"]
+    visible = [r for r in full if r["title"] == "检索"]
+    hidden = [r for r in full if r["state"] == "missing"]
+    assert len(visible) == 6 and len(hidden) == 2
+    loaded = []
+    original = knowledge_sources.visible_bodies
+
+    def read(tx, ids):
+        for row in original(tx, ids):
+            loaded.append(row[0])
+            yield row
+
+    monkeypatch.setattr(knowledge_sources, "visible_bodies", read)
+    result = page(q="检索", offset=3, limit=2)
+    assert result == {"items": visible[3:5], "next_offset": 5}
+    assert sorted(loaded) == sorted(row["sources"][0]["id"] for row in visible[3:5])
+    loaded.clear()
+    assert page(q="来源不可用", limit=1) == {"items": hidden[:1], "next_offset": 1}
+    assert loaded == [hidden[0]["sources"][0]["id"]]
+    loaded.clear()
+    assert page(q="检索", offset=6, limit=2) == {"items": [], "next_offset": None}
+    assert not loaded
+
+    # The first query is the authorization boundary for IDs used by the rest of this page.
+    from sqlalchemy import event, update
+
+    moved = False
+
+    def move_after_filter(conn, cursor, statement, *args):
+        nonlocal moved
+        if not moved and statement.startswith("SELECT") and "knowledge_cards" in statement:
+            moved = True
+            with db.engine.begin() as other:
+                other.execute(update(cards).where(cards.c.slot.like("n%")).values(epoch=uid()))
+
+    engine = client.app.state.db.engine
+    event.listen(engine, "after_cursor_execute", move_after_filter)
+    try:
+        assert page(q="检索", offset=3, limit=2) == result
+    finally:
+        event.remove(engine, "after_cursor_execute", move_after_filter)
+    assert moved and page(q="检索") == {"items": [], "next_offset": None}
+
+
 def test_card_search_matches_displayed_fields_across_tied_and_hidden_rows(client, db, monkeypatch, sql_calls):
     from sqlalchemy import select
     from app.modules.ai.schema import knowledge_cards as cards

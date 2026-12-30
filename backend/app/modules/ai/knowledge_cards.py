@@ -70,7 +70,7 @@ def missing_title(kind, title):
     return STUDY_UNAVAILABLE if kind == "study" else title
 
 
-def matches(tx, query, term):
+def matches(tx, query, term, limit):
     # Stream the searchable fields only. Keep Python casefold and the original sort order.
     c = cards.c
     fields = query.with_only_columns(
@@ -86,21 +86,28 @@ def matches(tx, query, term):
                 # None matches either way. Otherwise the source status decides membership.
                 candidates[id] = None if shown and hidden else hidden
 
-    proofs = query.with_only_columns(c.id, c.request_id, c.sources_json)
+    # These IDs are already authorized by the search in this same read snapshot.
+    proofs = select(c.id, c.request_id, c.sources_json).where(c.library_id == tx.lid)
     for group in batched(candidates, 128):
         uncertain = [id for id in group if candidates[id] is not None]
-        inspected = {}
+        inspected, deferred = {}, {}
         if uncertain:
             checks = []
             for id, request, evidence in tx.conn.execute(proofs.where(c.id.in_(uncertain))):
-                inspected[id] = evidence
-                checks.append((request, evidence))
+                # Checking availability alone avoids reading large bodies outside the requested page.
+                if len(uncertain) > limit and all(s["kind"] == "note" for s in evidence):
+                    deferred[id] = {s["id"] for s in evidence}
+                else:
+                    inspected[id] = evidence
+                    checks.append((request, evidence))
             knowledge_sources.inspect_groups(tx, checks)
+        ids = {nid for refs in deferred.values() for nid in refs}
+        visible = {row.id for row in note_read.visible_rows(tx.conn, tx.lid, ids, note_table.c.id)}
+        missing = {id for id, refs in deferred.items() if not refs <= visible}
+        missing.update(id for id, refs in inspected.items() if unavailable(refs))
         for id in group:
-            if candidates[id] is None:
-                yield id, None
-            elif unavailable(inspected[id]) == candidates[id]:
-                yield id, inspected[id]
+            if candidates[id] is None or (id in missing) == candidates[id]:
+                yield id, inspected.get(id)
 
 
 def page(tx, term, offset, limit, *, kind, include_summary, note_id, request_id, due):
@@ -122,16 +129,18 @@ def page(tx, term, offset, limit, *, kind, include_summary, note_id, request_id,
         ))
     checked = {}
     if term:
-        query = select(cards).where(readable(cards, tx.library), *filters).order_by(c.updated_at.desc(), c.id)
+        ordered = select(cards).order_by(c.updated_at.desc(), c.id)
+        query = ordered.where(readable(cards, tx.library), *filters)
         next_offset = None
-        for index, (id, proof) in enumerate(matches(tx, query, term)):
+        for index, (id, proof) in enumerate(matches(tx, query, term, limit)):
             if index < offset:
                 continue
             if len(checked) == limit:
                 next_offset = offset + limit
                 break
             checked[id] = proof
-        rows = tx.conn.execute(query.where(cards.c.id.in_(checked))).mappings() if checked else ()
+        page_query = ordered.where(c.library_id == tx.lid, c.id.in_(checked))
+        rows = tx.conn.execute(page_query).mappings() if checked else ()
     else:
         rows, next_offset = recent_page(tx.conn, tx.library, c.updated_at, offset, limit, *filters)
     return {"items": details(tx, rows, checked), "next_offset": next_offset}
