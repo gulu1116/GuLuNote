@@ -144,12 +144,18 @@ def test_period_commands_read_only_the_required_inputs(client, sql_calls):
     assert data(client.get(url))["revision"] == info["revision"]
 
 
-def test_report_period_and_detail_use_identical_task_events(client):
+def test_report_period_and_detail_use_identical_task_events(client, sql_calls):
     pid = send(client, "create", title="阅读")["id"]
     target = send(client, "link", id=pid, title="第二章")["target_id"]
     for _ in range(3):
         send(client, "complete", id=target)
+    sql_calls.clear()
     response = client.get("/api/v1/reports")
+    assert not any("tasks.revision" in sql or "tasks.created_at" in sql for sql in sql_calls)
+    assert sum(
+        "library_heads.last_change_seq" in sql or "min(business_events.library_day)" in sql
+        for sql in sql_calls
+    ) == 1
     assert response.status_code == 200, response.text
     report = response.json()["data"]
     groups = report["groups"]

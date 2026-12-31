@@ -8,6 +8,7 @@ from app.core.types import iso, now
 from app.infrastructure.schema import events, heads, stream_dicts
 from app.modules import features
 from app.modules.notes.schema import notes
+from app.modules.tasks.read import CALENDAR_FIELDS
 from app.modules.tasks.schema import tasks
 from app.modules.tasks.dates import Clock, facts, first_day
 from app.modules.projects.schema import projects, areas, project_links
@@ -64,7 +65,10 @@ def snapshot(conn, lib, start, end):
         1000 <= start.year and start <= end <= clock.today, "INVALID_RANGE", "请核对统计区间", 422
     )
     lid = lib["id"]
-    version = conn.scalar(select(heads.c.last_change_seq).where(heads.c.library_id == lid))
+    version = select(heads.c.last_change_seq).where(heads.c.library_id == lid)
+    first, version = conn.execute(
+        select(func.min(events.c.library_day), version.scalar_subquery()).where(events.c.library_id == lid)
+    ).one()
     groups = {"task": {}, "note": {}}
     if flags["projects_enabled"]:
         groups.update(project={}, area={})
@@ -81,7 +85,8 @@ def snapshot(conn, lib, start, end):
 
     for row in rows(
         tasks,
-        *(c for c in tasks.c if c.name not in ("description", "remark", "next_step")),
+        tasks.c.id, tasks.c.title, tasks.c.status, tasks.c.completed_at,
+        tasks.c.cancelled_at, tasks.c.promoted_project_id, *CALENDAR_FIELDS,
         where=tasks.c.trashed_at.is_(None),
     ):
         f = facts(row, clock)
@@ -106,11 +111,14 @@ def snapshot(conn, lib, start, end):
             for row in rows(table, table.c.id, table.c.title, table.c.status):
                 add(kind, row, row["status"], row["status"] not in ("Cancelled", "Archived"))
         members = defaultdict(set)
-        for edge in rows(project_links, project_links):
-            key = edge["kind"], edge["target_id"]
+        edge = project_links.c
+        for link in rows(
+            project_links, edge.owner_id, edge.kind, edge.target_id,
+            where=(edge.owner_type == "area") | (edge.role == "member"),
+        ):
+            key = link["kind"], link["target_id"]
             if groups.get(key[0], {}).get(key[1], {}).get("active"):
-                if edge["owner_type"] == "area" or edge["role"] == "member":
-                    members[edge["owner_id"]].add(key)
+                members[link["owner_id"]].add(key)
         for pid, row in groups["project"].items():
             actions = [groups["task"][tid] for kind, tid in members[pid] if kind == "task"]
             row.update(total=len(actions), done=sum(t["status"] == "Done" for t in actions))
@@ -121,7 +129,6 @@ def snapshot(conn, lib, start, end):
                     related.update(members[pid])
             row.update(direct=len(members[aid]), total=len(related))
 
-    first = conn.scalar(select(func.min(events.c.library_day)).where(events.c.library_id == lid))
     history = (
         select(
             events.c.entity_type,
@@ -139,14 +146,15 @@ def snapshot(conn, lib, start, end):
         .order_by(events.c.effective_at, events.c.after_revision)
     )
     unavailable = 0
-    for kind, ident, action, day, on_time in conn.execute(history):
-        item = groups[kind].get(ident)
-        if not item:
-            unavailable += 1
-            continue
-        item.setdefault(action, []).append(str(day))
-        if action == "complete":
-            item["on_time"] = on_time
+    with conn.execute(history.execution_options(yield_per=256)) as rows:
+        for kind, ident, action, day, on_time in rows:
+            item = groups[kind].get(ident)
+            if not item:
+                unavailable += 1
+                continue
+            item.setdefault(action, []).append(str(day))
+            if action == "complete":
+                item["on_time"] = on_time
     return dict(
         start=str(start),
         end=str(end),
