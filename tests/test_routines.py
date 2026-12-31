@@ -476,3 +476,50 @@ def test_focus_targets_exclude_finished_tasks(client, clock):
     assert client.get(url, params={"target_id": task["id"]}).json()["data"] == []
     after = client.get(url, params={"q": "温习"}).json()["data"]
     assert [row["id"] for row in after] == [note["id"]]
+
+
+def test_focus_choices_preserve_ties_literal_search_and_same_id_across_kinds(client, db, clock, sql_calls):
+    from app.modules.projects.schema import projects
+    from app.modules.tasks.schema import tasks
+    from project_commands import send
+    from settings_commands import batch, preview
+
+    groups = {
+        "task": (tasks, post(client, "/api/v1/tasks", title="task")),
+        "note": (notes, post(client, "/api/v1/notes", title="note")),
+        "project": (projects, send(client, "create", title="project")),
+    }
+    keys = sorted(uid() for _ in range(62))
+    with db.engine.begin() as conn:
+        for kind, (table, seed) in groups.items():
+            item = conn.execute(select(table).where(table.c.id == seed["id"])).mappings().one()
+            conn.execute(table.insert(), [
+                dict(item, id=k, title=kind + ("蓝%/_" if i % 2 else "蓝A/B"))
+                for i, k in enumerate(keys)
+            ])
+
+    def target_queries():
+        return [q for q in sql_calls if any(f"FROM {t.name} " in q for t, _ in groups.values())]
+
+    def choices(**params):
+        sql_calls.clear()
+        res = client.get(F + "/targets", params=params)
+        assert res.status_code == 200
+        assert len(target_queries()) == 1
+        return [(v["kind"], v["id"]) for v in res.json()["data"]]
+
+    assert choices(q="蓝") == [(g, k) for g in groups for k in keys[:60]]
+    assert choices(q="%/_") == [(g, k) for g in groups for k in keys[1::2]]
+    assert choices(q="%/_", target_id=keys[0]) == []
+    assert choices(target_id=keys[-1]) == [(g, keys[-1]) for g in groups]
+    for kind, (table, _) in groups.items():
+        sql_calls.clear()
+        goal_id = post(client, F, action="start", kind=kind, target_id=keys[-1])["id"]
+        queries = target_queries()
+        assert len(queries) == 1 and f"FROM {table.name} " in queries[0] and "UNION" not in queries[0]
+        assert get(client, F)["active"]["target"] == dict(kind=kind, id=keys[-1], title=kind + "蓝%/_")
+        post(client, F, action="cancel", id=goal_id, revision=1)
+
+    batch(client, preview(client, {"projects_enabled": False}))
+    assert choices(target_id=keys[1]) == [("task", keys[1]), ("note", keys[1])]
+    post(client, F, 404, action="start", kind="project", target_id=keys[1])

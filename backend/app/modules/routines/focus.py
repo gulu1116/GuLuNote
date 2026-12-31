@@ -1,11 +1,12 @@
 """库头锁内串行控制计时。记录半开区间 [start, stop)，暂停时间永不入账。"""
 
 from datetime import datetime, timedelta
+from functools import lru_cache
 from itertools import pairwise
 from typing import Literal
 
 from pydantic import Field
-from sqlalchemy import case, select, update
+from sqlalchemy import bindparam, case, literal, select, union_all, update
 
 from app.core.errors import require
 from app.core.types import Command, iso, now, uid
@@ -33,23 +34,45 @@ class Timer(Command):
     remark: str = Field(default="", max_length=512)
 
 
-def choices(conn, lid, flags, search="", target_id=None):
-    sources = [
-        ("task", tasks, OPEN_TASK),
-        ("note", notes, active_in_tree(lid)),
-    ]
-    if flags["projects_enabled"]:
-        sources.append(("project", projects, projects.c.status.not_in(("Done", "Cancelled"))))
-    result = []
-    for kind, table, available in sources:
-        q = select(table.c.id, table.c.title).where(table.c.library_id == lid, available)
-        if target_id:
-            q = q.where(table.c.id == target_id)
+_LID = bindparam("focus_lid")
+_TARGETS = {
+    "task": (tasks.c, OPEN_TASK),
+    "note": (notes.c, active_in_tree(_LID)),
+    "project": (projects.c, projects.c.status.not_in(("Done", "Cancelled"))),
+}
+
+
+@lru_cache(maxsize=12)
+def _choice_query(kinds, by_id, search):
+    """Cache only SQL shapes. Keep the 60-row limit and ordering within each kind."""
+    pages = []
+    for pos, kind in enumerate(kinds):
+        c, live = _TARGETS[kind]
+        q = select(literal(pos).label("num"), c.id, c.title).where(c.library_id == _LID, live)
         if search:
-            q = q.where(table.c.title.contains(search, autoescape=True))
-        for key, title in conn.execute(q.order_by(table.c.updated_at.desc(), table.c.id).limit(60)):
-            result.append(dict(kind=kind, id=key, title=title))
-    return result
+            q = q.where(c.title.contains(bindparam("phrase"), escape="/"))
+        if by_id:
+            pages.append(q.where(c.id == bindparam("wanted")))
+        else:
+            pages.append(q.add_columns(c.updated_at).order_by(c.updated_at.desc(), c.id).limit(60))
+    if by_id:
+        # IDs are unique within a kind, not across tasks, notes and projects.
+        return pages[0] if len(pages) == 1 else union_all(*pages).order_by("num")
+    rows = union_all(*pages).subquery().c
+    return select(rows.num, rows.id, rows.title).order_by(rows.num, rows.updated_at.desc(), rows.id)
+
+
+def choices(conn, lid, flags, search="", target_id=None, *, only=None):
+    kinds = tuple(
+        k for k in _TARGETS
+        if (not only or only == k) and (k != "project" or flags["projects_enabled"])
+    )
+    if not kinds:
+        return []
+    query = _choice_query(kinds, bool(target_id), bool(search))
+    phrase = search.replace("/", "//").replace("%", "/%").replace("_", "/_")
+    rows = conn.execute(query, dict(focus_lid=lid, wanted=target_id, phrase=phrase))
+    return [dict(kind=kinds[i], id=key, title=title) for i, key, title in rows]
 
 
 def active(conn, lid):
@@ -109,9 +132,9 @@ def change(tx, cmd, flags):
         target = None
         if cmd.kind or cmd.target_id:
             require(cmd.kind and cmd.target_id, "INVALID_INPUT", "请选择绑定对象。", 422)
-            targets = choices(tx.conn, tx.lid, flags, target_id=cmd.target_id)
-            target = next((x for x in targets if x["kind"] == cmd.kind), None)
-            require(target, "NOT_FOUND", "绑定对象不可用，请重新选择。", 404)
+            targets = choices(tx.conn, tx.lid, flags, target_id=cmd.target_id, only=cmd.kind)
+            require(targets, "NOT_FOUND", "绑定对象不可用，请重新选择。", 404)
+            target = targets[0]
         key = uid()
         tx.conn.execute(
             f.insert().values(
