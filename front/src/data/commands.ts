@@ -75,8 +75,8 @@ export type Command =
     }
   | { type: "asset.delete"; id: string; note: Note };
 
-const aliases = new Map<string, string>();
-export const resolveCreated = (id: string) => aliases.get(id) || id;
+const aliases = new WeakMap<Note | Folder, string>();
+export const resolveCreated = (item: Note | Folder) => aliases.get(item) || item.id;
 
 const root = (section: string) =>
   sectionByCode(boot.sections, section)!.root_folder_id;
@@ -225,7 +225,7 @@ export function createOnce(note: Note) {
     creating.set(key, intent);
   }
   return intent.then(({ id, data }) => {
-    aliases.set(note.id, id);
+    aliases.set(note, id);
     return data;
   });
 }
@@ -284,7 +284,7 @@ async function applyServer(
       const parent = f.parentId || root(f.section);
       if (!old) {
         const r = await write("/folders", { parent_id: parent, name: f.name });
-        aliases.set(f.id, r.id);
+        aliases.set(f, r.id);
       } else {
         if (
           f.libraryEpoch !== boot.library_epoch ||
@@ -460,7 +460,6 @@ async function applyServer(
           : undefined,
       );
       if (loadServer.pending()) await loadServer();
-      if (c.type === "task.create") aliases.set(c.task.id, row.id);
       if (!sameScope(scope, boot))
         throw Error("知识库已变化，请先核对原库回执。");
       const mergeTasks = taskPatch([row], panel ?? "receipt");

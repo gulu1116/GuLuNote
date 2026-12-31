@@ -102,11 +102,9 @@ export function FolderTree({
     setMenu(null);
     setError("");
     try {
-      await run({
-        type: "note.create",
-        note: newNote(id, section, parentId, { at }),
-      });
-      navigate(`/notes/${resolveCreated(id)}`);
+      const note = newNote(id, section, parentId, { at });
+      await run({ type: "note.create", note });
+      navigate(`/notes/${resolveCreated(note)}`);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -230,13 +228,10 @@ export function FolderTree({
     if (!edit || busy) return;
     return submit(async () => {
       if (isNew) checkAccess(createAccess);
-      await run({
-        type: "folder.save",
-        create: isNew,
-        folder: { ...edit, name: edit.name.trim() },
-      });
+      const folder = { ...edit, name: edit.name.trim() };
+      await run({ type: "folder.save", create: isNew, folder });
       setClosed(closed.filter((id) => id !== edit.parentId));
-      open(resolveCreated(edit.id));
+      open(resolveCreated(folder));
       setEdit(null);
     });
   };

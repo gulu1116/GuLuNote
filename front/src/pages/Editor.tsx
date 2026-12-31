@@ -983,13 +983,10 @@ function NoteEditor({
   async function resolve(choice: "merge" | "remote" | "copy") {
     if (choice === "copy") {
       if (uploadsIn(comparison.body).length) throw Error("请先处理上传占位");
-      const id = uid();
-      await run({
-        type: "note.create",
-        recover: true,
-        note: { ...note, id, title: comparison.title, body: comparison.body },
-      });
-      navigate("/notes/" + resolveCreated(id));
+      const { title, body } = comparison;
+      const copy = { ...note, id: uid(), title, body };
+      await run({ type: "note.create", recover: true, note: copy });
+      navigate("/notes/" + resolveCreated(copy));
       return;
     }
     if (recoveredDraft && dirty.current) throw Error("请先处理正在编辑的内容");

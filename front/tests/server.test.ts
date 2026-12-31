@@ -2239,15 +2239,17 @@ it("deduplicates the same root creation across shell and library", async () => {
     body: "",
     title: "未命名笔记",
   };
+  const inputs = ["first", "second"].map((id) => Object.freeze({ ...blank, id }));
   await Promise.all(
-    ["first", "second"].map((id) =>
-      server.executeServer({ type: "note.create", note: { ...blank, id } }),
-    ),
+    inputs.map((note) => server.executeServer({ type: "note.create", note })),
   );
   expect(created).toHaveLength(1);
   expect(created[0].folder_id).toBe("root-a");
   expect(created[0]).not.toHaveProperty("favorite");
-  expect(server.resolveCreated("second")).toBe(note.id);
+  expect(server.resolveCreated(inputs[1])).toBe(note.id);
+  expect(server.resolveCreated(inputs[0])).toBe(note.id);
+  expect(server.resolveCreated({ ...inputs[1] })).toBe("second");
+  expect(server.resolveCreated(inputs[1])).toBe(note.id);
 });
 
 it("queries a lost flag receipt, retries only the original operation and leaves an old outbox isolated", async () => {
@@ -4083,16 +4085,15 @@ it.each(["committed", "unknown", "changed"])(
     vi.resetModules();
     server = await loadClient();
     await server.loadServer();
-    const retry = server.createOnce({ ...original, id: "again" });
+    const again = { ...original, id: "again" };
+    const duplicate = { ...original, id: "double" };
+    const retry = server.createOnce(again);
     if (state === "changed") {
       await expect(retry).rejects.toThrow("隔离");
       expect(requests).toHaveLength(1);
       return;
     }
-    await Promise.all([
-      retry,
-      server.createOnce({ ...original, id: "double" }),
-    ]);
+    await Promise.all([retry, server.createOnce(duplicate)]);
     expect(requests[1]).toBe(
       "/api/v1/operations/" +
         requests[0].operation_id +
@@ -4100,8 +4101,8 @@ it.each(["committed", "unknown", "changed"])(
     );
     expect(requests).toHaveLength(state === "committed" ? 2 : 3);
     if (state === "unknown") expect(requests[2]).toEqual(requests[0]);
-    expect(server.resolveCreated("again")).toBe(note.id);
-    expect(server.resolveCreated("double")).toBe(note.id);
+    expect(server.resolveCreated(again)).toBe(note.id);
+    expect(server.resolveCreated(duplicate)).toBe(note.id);
     await server.createOnce({ ...original, id: "new" });
     expect(requests.at(-1).operation_id).not.toBe(requests[0].operation_id);
   },
@@ -4911,8 +4912,9 @@ it("re-reads a created note without posting twice when sync commits during the r
     }
     return original(url, options);
   });
-  const data = await server.createOnce({ ...input, id: "placeholder" });
-  expect(server.resolveCreated("placeholder")).toBe("new-note");
+  const placeholder = { ...input, id: "placeholder" };
+  const data = await server.createOnce(placeholder);
+  expect(server.resolveCreated(placeholder)).toBe("new-note");
   expect(data.notes.find((n) => n.id === "new-note")?.origin).toMatchObject({
     edit_token: "new-proof",
   });
@@ -4998,13 +5000,11 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
       return base(url, options);
     });
     let repo = await import("../src/data/repository");
-    const click = async (id: string) => {
+    const initial = { ...input, id: "first" };
+    const click = async (note: typeof input) => {
       const execute = repo.demoMode ? server.executeServer : repo.execute;
-      const data = await execute({
-        type: "note.create",
-        note: { ...input, id },
-      });
-      navigation.push(server.resolveCreated(id));
+      const data = await execute({ type: "note.create", note });
+      navigation.push(server.resolveCreated(note));
       return data;
     };
     async function reload() {
@@ -5014,15 +5014,15 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
       await server.loadServer();
     }
     if (lose) {
-      await expect(click("lost")).rejects.toThrow();
+      await expect(click({ ...input, id: "lost" })).rejects.toThrow();
       offline = lose = false;
       await reload();
     }
-    const first = await click("first").then(
+    const first = await click(initial).then(
       () => "resolved",
       (error: Error) => error.message,
     );
-    const target = server.resolveCreated("first");
+    const target = server.resolveCreated(initial);
     const slot = slots.mock.calls.find(([key]) =>
       key.startsWith("gulunote.create."),
     )![0];
@@ -5039,8 +5039,8 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
     if (fault === "revoked") auth = "2";
     await reload();
     const attempts = await Promise.allSettled([
-      click("retry"),
-      click("double"),
+      click({ ...input, id: "retry" }),
+      click({ ...input, id: "double" }),
     ]);
     console.log(
       "creation",
@@ -5082,7 +5082,7 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
     expect(navigation).toEqual(["created-1", "created-1"]);
     expect(reads.at(-1)).toBe("created-1");
     expect(sessionStorage.getItem(slot)).toBeNull();
-    await click("another");
+    await click({ ...input, id: "another" });
     expect(posts).toHaveLength(2);
     expect(posts[0].operation_id).not.toBe(posts[1].operation_id);
     expect(navigation.at(-1)).toBe("created-2");

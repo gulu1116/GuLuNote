@@ -48,12 +48,9 @@ export function WritingMenu({
       checkAccess(access);
       const id = uid(),
         title = query.trim();
-      await run({
-        type: "note.create",
-        recover: true,
-        note: newNote(id, note.section, note.folderId, { title }),
-      });
-      apply(autoLink(resolveCreated(id), title));
+      const target = newNote(id, note.section, note.folderId, { title });
+      await run({ type: "note.create", recover: true, note: target });
+      apply(autoLink(resolveCreated(target), title));
     });
   }
   return (

@@ -306,12 +306,10 @@ export function AppShell() {
           return;
         }
       }
-      await run({
-        type: "note.create",
-        note: newNote(id, section, folderId),
-      });
+      const note = newNote(id, section, folderId);
+      await run({ type: "note.create", note });
       checkAccess(access);
-      navigate(`/notes/${resolveCreated(id)}`);
+      navigate(`/notes/${resolveCreated(note)}`);
     } catch {
     } finally {
       setCreating(false);
