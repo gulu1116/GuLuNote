@@ -11,7 +11,13 @@ import { plainText } from "../lib/domain";
 import { calendarLabel, dayQuery } from "./calendar";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnchoredMenu, CardIcon, Icon, Modal } from "../components/Primitives";
+import {
+  AnchoredMenu,
+  CardIcon,
+  Icon,
+  Modal,
+  iconButton,
+} from "../components/Primitives";
 import { ask as askConfirm, confirmDanger } from "../lib/confirm";
 import { useLibrary } from "../data/context";
 import { api, libraryScope, write } from "../data/session";
@@ -628,15 +634,10 @@ export function CapturePage() {
   return (
     <div className="capture-page" ref={pageRef}>
       <header className="capture-calendar">
-        <button
-          aria-label="前一天"
-          title="前一天"
-          className="icon-btn"
-          disabled={!previous}
-          onClick={() => pick(previous)}
-        >
-          <Icon name="chevron-left" />
-        </button>
+        {iconButton("chevron-left", "前一天", () => pick(previous), {
+          title: "前一天",
+          disabled: !previous,
+        })}
         <h1>
           <label className="capture-date">
             <span>{calendarLabel(day, current)}</span>
@@ -660,15 +661,10 @@ export function CapturePage() {
             />
           </label>
         </h1>
-        <button
-          aria-label="后一天"
-          title="后一天"
-          className="icon-btn"
-          disabled={!next || (!period && day >= current)}
-          onClick={() => pick(next)}
-        >
-          <Icon name="chevron-right" />
-        </button>
+        {iconButton("chevron-right", "后一天", () => pick(next), {
+          title: "后一天",
+          disabled: !next || (!period && day >= current),
+        })}
         <div className="capture-calendar-tools">
           {period && capture && (
             <button

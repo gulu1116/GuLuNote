@@ -9,7 +9,7 @@ import { useLibraryDay } from "../hooks/library-day";
 import { groupBy } from "../lib/group-by";
 import { reportBuckets } from "../lib/report-periods";
 import { planDate } from "../lib/plan-date";
-import { Icon, type Tone } from "../components/Primitives";
+import { Icon, type Tone, iconButton } from "../components/Primitives";
 import {
   BarInsight,
   Donut,
@@ -810,14 +810,9 @@ export default function Reports() {
         <h1>报表与复盘</h1>
         <div className="action-row">
           {capabilities()?.period_enabled && <PeriodButton day={end} />}
-          <button
-            className="icon-btn"
-            title="刷新报表"
-            aria-label="刷新报表"
-            onClick={() => retry((a) => a + 1)}
-          >
-            <Icon name="refresh" />
-          </button>
+          {iconButton("refresh", "刷新报表", () => retry((a) => a + 1), {
+            title: "刷新报表",
+          })}
         </div>
       </div>
       <nav aria-label="报表分类" className="report-tabs">

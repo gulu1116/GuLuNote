@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { checkNote } from "./WorkspaceRoute";
 import { MarkdownView } from "./MarkdownView";
-import { Icon } from "./Primitives";
+import { Icon, iconButton } from "./Primitives";
 
 export default function ReferencePane({
   id,
@@ -45,22 +45,10 @@ export default function ReferencePane({
           工具
         </button>
         <strong>参考笔记</strong>
-        <button
-          className="icon-btn"
-          aria-label="刷新参考笔记"
-          title="刷新参考笔记"
-          onClick={() => reload((x) => x + 1)}
-        >
-          <Icon name="refresh" />
-        </button>
-        <button
-          className="icon-btn"
-          aria-label="关闭参考笔记"
-          title="关闭"
-          onClick={close}
-        >
-          <Icon name="close" />
-        </button>
+        {iconButton("refresh", "刷新参考笔记", () => reload((x) => x + 1), {
+          title: "刷新参考笔记",
+        })}
+        {iconButton("close", "关闭参考笔记", close, { title: "关闭" })}
       </div>
       {!result ? (
         <p role="status">正在读取…</p>

@@ -27,7 +27,7 @@ import { useLibrary } from "../data/context";
 import { useAppearance } from "../hooks/appearance";
 import { findNote, newNote } from "../lib/domain";
 import { type Section, uid } from "../data/types";
-import { Icon, ErrorMessage, Modal } from "./Primitives";
+import { Icon, ErrorMessage, Modal, iconButton } from "./Primitives";
 import { ResizeHandle, usePanelWidth, useAvailableWidth } from "./ResizeHandle";
 const ReferencePane = lazy(() => import("./ReferencePane"));
 export function AppShell() {
@@ -344,24 +344,8 @@ export function AppShell() {
       {creating ? "正在新建" : "新建笔记"}
     </button>
   );
-  const searchButton = (
-    <button
-      className="icon-btn"
-      aria-label="搜索笔记"
-      onClick={() => navigate("/search")}
-    >
-      <Icon name="search" />
-    </button>
-  );
-  const settingsButton = (
-    <button
-      className="icon-btn"
-      aria-label="打开设置"
-      onClick={() => navigate("/settings")}
-    >
-      <Icon name="settings" />
-    </button>
-  );
+  const searchButton = iconButton("search", "搜索笔记", () => navigate("/search"));
+  const settingsButton = iconButton("settings", "打开设置", () => navigate("/settings"));
   const quick = capabilities()?.capture_enabled && (
     <CaptureButton
       sourceId={path.startsWith("/notes/") ? path.split("/")[2] : undefined}
@@ -494,14 +478,9 @@ export function AppShell() {
               {viewport >= 768 && searchButton}
               {viewport >= 768 && quick}
               {toggleTools}
-              <button
-                className="icon-btn"
-                aria-label="新建笔记"
-                disabled={!data || creating}
-                onClick={() => void create()}
-              >
-                <Icon name="plus" />
-              </button>{" "}
+              {iconButton("plus", "新建笔记", () => void create(), {
+                disabled: !data || creating,
+              })}{" "}
               {settingsButton}
             </div>
           </div>

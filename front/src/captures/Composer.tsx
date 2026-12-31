@@ -6,7 +6,7 @@ import { isComposing } from "../lib/keyboard";
 import { confirmDanger } from "../lib/confirm";
 import { asChecklist } from "./checklist";
 import { useEffect, useRef, useState } from "react";
-import { Icon, Modal } from "../components/Primitives";
+import { Icon, Modal, iconButton } from "../components/Primitives";
 import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import { libraryScope } from "../data/session";
@@ -324,14 +324,9 @@ function CaptureDraft({
             </svg>
           </button>
         )}
-        <button
-          className="icon-btn"
-          aria-label="记录偏好"
-          title="记录偏好"
-          onClick={() => showOptions(true)}
-        >
-          <Icon name="settings" />
-        </button>
+        {iconButton("settings", "记录偏好", () => showOptions(true), {
+          title: "记录偏好",
+        })}
         {alone && flags().period_enabled && <small>只存时间线</small>}
         {count > 18000 ? (
           <small className={tooLong ? "capture-alert" : ""}>

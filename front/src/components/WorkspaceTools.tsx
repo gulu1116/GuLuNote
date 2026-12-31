@@ -2,7 +2,7 @@ import { secondaryButton, textButton } from "./buttons";
 import { toggleOption } from "./options";
 import { findNote } from "../lib/domain";
 import { observeResult } from "../lib/observe";
-import { Icon } from "./Primitives";
+import { Icon, iconButton } from "./Primitives";
 import type { Workspace } from "../data/workspace";
 import "./tools.css";
 import { availableTools } from "../lib/tools";
@@ -95,14 +95,9 @@ function FavoriteNotes({
         <Icon name="book" />
         <span>{title}</span>
       </Link>
-      <button
-        className="icon-btn"
-        title="并排阅读"
-        aria-label={"并排阅读" + title}
-        onClick={() => reference(id)}
-      >
-        <Icon name="panel" />
-      </button>
+      {iconButton("panel", "并排阅读" + title, () => reference(id), {
+        title: "并排阅读",
+      })}
     </div>
   );
   return (
@@ -278,14 +273,7 @@ export function WorkspaceTools({
             {p}
           </button>
         ))}
-        <button
-          className="icon-btn"
-          aria-label="关闭工具"
-          title="关闭"
-          onClick={close}
-        >
-          <Icon name="close" />
-        </button>
+        {iconButton("close", "关闭工具", close, { title: "关闭" })}
       </div>
       <div hidden={page !== "动作"}>
         {group(

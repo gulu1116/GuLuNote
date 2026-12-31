@@ -19,7 +19,7 @@ import { isoWeek } from "../lib/report-periods";
 import { today } from "../data/types";
 
 import { NoteList } from "../components/NoteList";
-import { CardIcon, Icon, Modal } from "../components/Primitives";
+import { CardIcon, Icon, Modal, iconButton } from "../components/Primitives";
 
 const greetings: [number, string][] = [
   [5, "夜深了"],
@@ -434,22 +434,15 @@ export function HomeContent({
                 </label>
                 {checked.includes(id) && (
                   <>
-                    <button
-                      className="icon-btn"
-                      aria-label={"上移" + cards[id]}
-                      disabled={checked[0] === id}
-                      onClick={() => move(id, -1)}
-                    >
-                      <Icon name="up" />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      aria-label={"下移" + cards[id]}
-                      disabled={checked.at(-1) === id}
-                      onClick={() => move(id, 1)}
-                    >
-                      <Icon name="down" />
-                    </button>
+                    {iconButton("up", "上移" + cards[id], () => move(id, -1), {
+                      disabled: checked[0] === id,
+                    })}
+                    {iconButton(
+                      "down",
+                      "下移" + cards[id],
+                      () => move(id, 1),
+                      { disabled: checked.at(-1) === id },
+                    )}
                   </>
                 )}
               </div>

@@ -34,7 +34,13 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLibrary } from "../data/context";
 import { type LibraryData, type Preferences } from "../data/types";
 import { demoMode, restoreDemo } from "../data/repository";
-import { Icon, PageHead, ErrorMessage, Modal } from "../components/Primitives";
+import {
+  Icon,
+  PageHead,
+  ErrorMessage,
+  Modal,
+  iconButton,
+} from "../components/Primitives";
 import { DesktopTools } from "../components/DesktopTools";
 import { aiErrorMessage } from "../lib/ai-errors";
 import { aiPhase, providerEvent } from "../lib/providers";
@@ -751,14 +757,9 @@ export function Activity() {
         action={
           <div className="action-row">
             {capabilities()?.management && <Diagnostics />}
-            <button
-              className="icon-btn"
-              aria-label="刷新任务"
-              title="刷新任务"
-              onClick={() => void load()}
-            >
-              <Icon name="refresh" />
-            </button>
+            {iconButton("refresh", "刷新任务", () => void load(), {
+              title: "刷新任务",
+            })}
           </div>
         }
       />

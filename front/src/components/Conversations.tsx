@@ -9,7 +9,7 @@ import { api, write } from "../data/session";
 import { conversationGrouper, conversationPurposes } from "../lib/conversations";
 import { useLibrary } from "../data/context";
 import { type Provider } from "../lib/providers";
-import { ErrorMessage, Icon, Modal } from "./Primitives";
+import { ErrorMessage, Icon, Modal, iconButton } from "./Primitives";
 
 export type Conversation = {
   mode?: "basic" | "agent";
@@ -180,13 +180,9 @@ export function Conversations({
                     轮{generating.includes(c.id) && <strong> · 生成中</strong>}
                   </small>
                 </button>
-                <button
-                  className="icon-btn"
-                  aria-label={`重命名对话：${c.title}`}
-                  onClick={() => setEditing({ id: c.id, title: c.title })}
-                >
-                  <Icon name="edit" />
-                </button>
+                {iconButton("edit", `重命名对话：${c.title}`, () =>
+                  setEditing({ id: c.id, title: c.title }),
+                )}
               </div>
             ))}
           </section>

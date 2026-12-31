@@ -16,7 +16,7 @@ import { useLibrary } from "../data/context";
 import { readTask, taskCompletion } from "../data/tasks";
 import { expected } from "../data/operations";
 import { ask, askText, confirmDanger } from "../lib/confirm";
-import { Empty, Icon } from "../components/Primitives";
+import { Empty, Icon, iconButton } from "../components/Primitives";
 import {
   type Controls,
   type Filter,
@@ -281,14 +281,15 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
             {saved && (
               <>
                 <Star c={c} kind="view" id={saved.id} />
-                <button
-                  className="icon-btn"
-                  disabled={c.busy}
-                  aria-label="删除视图"
-                  title="删除视图"
-                  onClick={async () => {
+                {iconButton(
+                  "trash",
+                  "删除视图",
+                  async () => {
                     if (
-                      await confirmDanger("删除视图", "只删除这个保存的视图，其中的资料都会保留。")
+                      await confirmDanger(
+                        "删除视图",
+                        "只删除这个保存的视图，其中的资料都会保留。",
+                      )
                     )
                       void c
                         .save("views/" + id + "/delete", {
@@ -296,10 +297,9 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
                         })
                         .then(() => navigate("/resources/views?" + params))
                         .catch(() => {});
-                  }}
-                >
-                  <Icon name="trash" />
-                </button>
+                  },
+                  { title: "删除视图", disabled: c.busy },
+                )}
               </>
             )}
           </div>

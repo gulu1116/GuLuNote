@@ -41,7 +41,12 @@ import {
   providerReady,
   rememberProvider,
 } from "../lib/providers";
-import { Icon, Modal, ErrorMessage } from "../components/Primitives";
+import {
+  Icon,
+  Modal,
+  ErrorMessage,
+  iconButton,
+} from "../components/Primitives";
 import { PdfSources, TaskSourcesPicker } from "../components/QuestionSources";
 import { Conversations, type Conversation } from "../components/Conversations";
 import {
@@ -755,13 +760,9 @@ export function Assistant() {
         <aside className="assistant-history" aria-label="对话导航">
           <div className="conversation-heading">
             <strong>对话</strong>
-            <button
-              className="icon-btn"
-              aria-label="收起对话列表"
-              onClick={() => setHistoryOpen(false)}
-            >
-              <Icon name="chevron-left" />
-            </button>
+            {iconButton("chevron-left", "收起对话列表", () =>
+              setHistoryOpen(false),
+            )}
           </div>
           <Conversations
             current={sessionId}
@@ -784,25 +785,16 @@ export function Assistant() {
         <header className="assistant-head">
           <div className="assistant-heading">
             {!demoMode && !historyOpen && (
-              <button
-                className="icon-btn"
-                aria-label="展开对话列表"
-                title="展开对话列表"
-                onClick={() => setHistoryOpen(true)}
-              >
-                <Icon name="history" />
-              </button>
+              iconButton(
+                "history",
+                "展开对话列表",
+                () => setHistoryOpen(true),
+                { title: "展开对话列表" },
+              )
             )}
             <h1 title={sessionTitle}>{sessionTitle || "AI 问答"}</h1>
             {!demoMode && !historyOpen && enabled && (
-              <button
-                className="icon-btn"
-                aria-label="新对话"
-                title="新对话"
-                onClick={startNew}
-              >
-                <Icon name="plus" />
-              </button>
+              iconButton("plus", "新对话", startNew, { title: "新对话" })
             )}
           </div>
           {!demoMode && enabled && (
@@ -839,15 +831,10 @@ export function Assistant() {
             </p>
             {!demoMode &&
               textButton("选择资料", () => setMaterialOpen(true), locked)}
-            <button
-              className="icon-btn"
-              aria-label="问答设置"
-              title="问答设置"
-              disabled={locked}
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Icon name="sliders" />
-            </button>
+            {iconButton("sliders", "问答设置", () => setSettingsOpen(true), {
+              title: "问答设置",
+              disabled: locked,
+            })}
           </div>
         )}
         {!enabled ? (
@@ -900,13 +887,9 @@ export function Assistant() {
               },
               !!question || locked,
             )}
-            <button
-              className="icon-btn"
-              aria-label="忽略未确认的问题"
-              onClick={() => setUnconfirmed((old) => old.slice(1))}
-            >
-              <Icon name="close" />
-            </button>
+            {iconButton("close", "忽略未确认的问题", () =>
+              setUnconfirmed((old) => old.slice(1)),
+            )}
           </div>
         )}
         {enabled && sessionReadOnly && (

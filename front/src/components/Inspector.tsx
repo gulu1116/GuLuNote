@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Icon } from "./Primitives";
+import { iconButton } from "./Primitives";
 
 export function Inspector({
   title,
@@ -14,14 +14,7 @@ export function Inspector({
     <aside className="note-inspector" aria-label={title}>
       <header className="inspector-head">
         <h2>{title}</h2>
-        <button
-          className="icon-btn"
-          aria-label={`关闭${title}`}
-          title="返回笔记"
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </button>
+        {iconButton("close", `关闭${title}`, onClose, { title: "返回笔记" })}
       </header>
       <div className="inspector-body">{children}</div>
     </aside>

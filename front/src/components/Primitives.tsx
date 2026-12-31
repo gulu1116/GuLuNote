@@ -6,6 +6,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ButtonHTMLAttributes,
+  type MouseEventHandler,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -97,6 +99,20 @@ export function Icon({ name }: { name: string }) {
     </svg>
   );
 }
+
+export function iconButton(
+  name: string,
+  label: string,
+  onClick: MouseEventHandler<HTMLButtonElement>,
+  options?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, "title" | "disabled">,
+) {
+  return (
+    <button className="icon-btn" aria-label={label} onClick={onClick} {...options}>
+      <Icon name={name} />
+    </button>
+  );
+}
+
 export type Tone =
   | "accent"
   | "blue"
@@ -389,13 +405,7 @@ export function Modal({
       )}
       <div className="dialog-head">
         <h2 id={id}>{title}</h2>
-        <button
-          className="icon-btn"
-          onClick={() => closeRef.current()}
-          aria-label={`关闭${title}`}
-        >
-          <Icon name="close" />
-        </button>
+        {iconButton("close", `关闭${title}`, () => closeRef.current())}
       </div>
       <div className="detail-body">{children}</div>
       <div className="dialog-foot">
