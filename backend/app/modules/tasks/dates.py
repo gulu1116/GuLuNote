@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from functools import cached_property
+from functools import cached_property, lru_cache
 import re
 from zoneinfo import ZoneInfo
 
@@ -42,7 +42,13 @@ def day_range(start, end):
 
 
 def midnight(day, zone):
-    return datetime.combine(day, time(), ZoneInfo(zone)).astimezone(UTC).replace(tzinfo=None)
+    return _midnight(day, ZoneInfo(zone))
+
+
+# Date-only tasks often share a boundary. Bind it to the actual zone rules.
+@lru_cache(maxsize=128)
+def _midnight(day, zone):
+    return datetime.combine(day, time(), zone).astimezone(UTC).replace(tzinfo=None)
 
 
 def parse(value, zone):
@@ -201,6 +207,7 @@ def view_window(view, anchor, zone):
     return Window(start, stop, zone, view)
 
 
+@lru_cache(maxsize=128)
 def period(kind, start):
     try:
         return _period(kind, start)
