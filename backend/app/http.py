@@ -17,8 +17,10 @@ from app.operations import transact
 SESSION_COOKIE = "gulunote_session"
 
 
-def response(request, data, epoch=None, status=200, replayed=False):
-    return JSONResponse(
+def response(
+    request, data, epoch=None, status=200, replayed=False, *, response_class=JSONResponse,
+):
+    return response_class(
         {
             "data": data,
             "meta": {

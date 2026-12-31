@@ -504,3 +504,31 @@ def test_calendar_serializes_one_signed_task_across_all_days(client, actions, db
     assert all(days[f"2026-12-{d:02d}"]["items"][0] is first for d in range(1, 32))
     page = client.get("/api/v1/actions/plan?view=month&limit=50&day=2026-12-01").json()["data"]
     assert page == dict(data, days={"2026-12-01": days["2026-12-01"]})
+
+
+def test_calendar_wire_bytes_match_api_envelope_with_links_and_reminders(client, actions, db, monkeypatch):
+    from fastapi.responses import JSONResponse
+    from app.modules.tasks import planning
+
+    monkeypatch.setattr("app.modules.reminders.service.now", dates.now)
+    note = client.post(
+        "/api/v1/notes", json=dict(title="材料", operation_id=uid(), library_epoch=client.epoch)
+    ).json()["data"]
+    description = '第一行 👩‍💻\n\\"\t\u0001\u001a / e\u0301\u2028\u2029'
+    actions(
+        title="月底", description=description, note_ids=[note["id"]],
+        start_at="2026-12-23T14:30+08:00", reminders=[dict(anchor="start", minutes=-15)],
+    )
+    result = client.get("/api/v1/actions/plan?view=month")
+    with db.snapshot() as conn:
+        data = planning.plan(db, conn, "month", None, 10, None, None, "")
+    row = data["days"]["2026-12-23"]["items"][0]
+    assert row["description"] == description
+    assert row["note_ids"] == [note["id"]] and row["reminders"][0]["minutes"] == -15
+    assert all(type(k) is str for k in row)
+    expected = JSONResponse({"data": data, "meta": result.json()["meta"]})
+    assert result.content == expected.body
+    assert result.headers["content-type"] == expected.headers["content-type"]
+    assert result.headers["content-length"] == expected.headers["content-length"]
+    assert result.headers["cache-control"] == "no-store"
+    assert result.headers["x-operation-replayed"] == "false"

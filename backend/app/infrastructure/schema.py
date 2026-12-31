@@ -26,7 +26,8 @@ TEXT = LONGTEXT(charset="utf8mb4", collation="utf8mb4_0900_bin")
 
 def row_dicts(rows, *, encode=None):
     """Copy a SQL result into mutable records without rebuilding the column map for each row."""
-    keys = tuple(rows.keys())
+    # Normalize SQLAlchemy quoted_name keys once per result, before JSON encoding.
+    keys = tuple(map(str, rows.keys()))
     for row in rows:
         if encode is not None:
             row = map(encode, row)

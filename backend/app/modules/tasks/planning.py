@@ -5,6 +5,8 @@ from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter
 
 from app.core.errors import require
 from app.infrastructure import lan_scope
@@ -186,6 +188,12 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
     )
 
 
+class CalendarResponse(JSONResponse):
+    """Encode the calendar's scalar JSON fields directly as UTF-8, even for multi-day rows."""
+
+    render = TypeAdapter(object).dump_json
+
+
 def register(app):
     db = app.state.db
 
@@ -202,5 +210,6 @@ def register(app):
     ):
         with db.snapshot() as conn:
             return response(
-                request, plan(db, conn, view, anchor_date, limit, day, cursor, q, include_done)
+                request, plan(db, conn, view, anchor_date, limit, day, cursor, q, include_done),
+                response_class=CalendarResponse,
             )

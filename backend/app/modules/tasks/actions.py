@@ -12,6 +12,7 @@ from sqlalchemy import case, func, or_, select
 
 from app.core.errors import require
 from app.core.types import canonical, digest
+from app.infrastructure.db import library_rows
 from app.infrastructure.schema import stream_dicts
 from app.infrastructure import lan_scope
 from app.http import response
@@ -144,11 +145,7 @@ def collect(conn, lid, text, include_done, *, calendar=None, skip_unplanned=Fals
 def materialize(db, conn, lib, ids, clock):
     if not ids:
         return {}
-    rows = (
-        conn.execute(select(tasks).where(tasks.c.library_id == lib["id"], tasks.c.id.in_(ids)))
-        .mappings()
-        .all()
-    )
+    rows = library_rows(conn, lib["id"], tasks, tasks.c.id.in_(ids))
     signed = links.signed_rows(db, conn, lib, rows)
     for task, item in zip(rows, signed):
         for name, value in dates.facts(task, clock).items():
