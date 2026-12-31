@@ -229,6 +229,7 @@ export function FolderTree({
     return submit(async () => {
       await run({
         type: "folder.save",
+        create: isNew,
         folder: { ...edit, name: edit.name.trim() },
       });
       setClosed(closed.filter((id) => id !== edit.parentId));

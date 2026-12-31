@@ -227,6 +227,11 @@ export function noteTree(
   };
 }
 
+// A missing row can also mean that a peer deleted it while the dialog was open.
+export function checkFolderSave(exists: boolean, create = false) {
+  if (create ? exists : !exists) throw Error("目录已变化，请重新打开");
+}
+
 export function validateFolder(folders: Folder[], folder: Folder) {
   if (!folder.name.trim()) throw Error("请输入目录名称");
   if (folder.parentId) {

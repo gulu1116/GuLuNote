@@ -2659,6 +2659,36 @@ it("isolates foreign drafts, including legacy values without key and seq, from c
   expect(await server.listDrafts()).toHaveLength(1);
 });
 
+it("never recreates a missing folder from a stale rename or move", async () => {
+  const base = fetch;
+  let exists = true;
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+    const path = new URL(url, "http://localhost").pathname.replace("/api/v1", "");
+    if (path === "/folders/root-a/children") {
+      const dir = { id: "dir", name: "目录", parent_id: "root-a", revision: "2" };
+      return Response.json({ data: { items: exists ? [dir] : [] } });
+    }
+    if (path === "/folders" && options.method === "POST") {
+      writes.push(JSON.parse(String(options.body)).name);
+      return Response.json({ data: { id: "new-folder" } });
+    }
+    return base(url, options);
+  });
+  const [folder] = (await server.loadServer()).folders;
+  exists = false;
+  await server.loadServer();
+  await expect(server.executeServer({
+    type: "folder.save", folder: { ...folder, name: "旧编辑" },
+  })).rejects.toThrow("目录已变化");
+  expect(writes).toEqual([]);
+  await server.executeServer({
+    type: "folder.save", create: true,
+    folder: { id: "local", section: "inbox", parentId: null, name: "新建" },
+  });
+  expect(writes).toEqual(["新建"]);
+});
+
 it("previews actual note and folder counts, aborts on cancel and submits only the reviewed token", async () => {
   const base = fetch;
   const log: string[] = [];

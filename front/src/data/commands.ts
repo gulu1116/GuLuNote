@@ -1,3 +1,4 @@
+import { checkFolderSave } from "../lib/domain";
 import { tagChanges } from "../lib/tags";
 import { idSet } from "../lib/group-by";
 import { ask, cancelled } from "../lib/confirm";
@@ -55,7 +56,7 @@ export type Command =
   | { type: "note.meta"; original?: Note; id: string; patch: NotePatch }
   | { type: "note.rename"; original?: Note; id: string; title: string }
   | { type: "note.delete"; id: string }
-  | { type: "folder.save"; folder: Folder }
+  | { type: "folder.save"; folder: Folder; create?: boolean }
   | { type: "folder.delete"; id: string }
   | TaskCommand
   | { type: "task.page"; cursor: string }
@@ -274,6 +275,7 @@ async function applyServer(
     case "folder.save": {
       const f = c.folder;
       const old = folderHeads.get(f.id);
+      checkFolderSave(!!old, c.create);
       const parent = f.parentId || root(f.section);
       if (!old) {
         const r = await write("/folders", { parent_id: parent, name: f.name });

@@ -162,6 +162,16 @@ describe("目录和笔记不变量", () => {
       }),
     ).not.toThrow();
   });
+  it("另一页已删除的演示目录不因过期操作而重建", () => {
+    const data = seed();
+    const folder = { ...data.folders[0], name: "延迟改名" };
+    const after = applyCommand(data, { type: "folder.delete", id: folder.id });
+    expect(() => applyCommand(after, { type: "folder.save", folder })).toThrow("目录已变化");
+    expect(after.folders.some((f) => f.id === folder.id)).toBe(false);
+    const create = { type: "folder.save", create: true, folder } as const;
+    expect(() => applyCommand(data, create)).toThrow("目录已变化");
+    expect(applyCommand(after, create).folders).toContainEqual(folder);
+  });
   it("跨分区移动目录保留身份并连带移动子树与笔记", () => {
     const d = seed();
     const n = applyCommand(d, {

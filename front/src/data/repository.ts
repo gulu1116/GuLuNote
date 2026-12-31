@@ -16,6 +16,7 @@ import {
 import {
   descendants,
   validateFolder,
+  checkFolderSave,
   folderPath,
   searchNotes,
   notesInScope,
@@ -104,6 +105,7 @@ export function applyCommand(data: LibraryData, c: Command): LibraryData {
       const { folder } = c;
       validateFolder(data.folders, folder);
       const existing = data.folders.find((f) => f.id === folder.id);
+      checkFolderSave(!!existing, c.create);
       if (!existing) {
         d.folders = [...data.folders, folder];
         break;
