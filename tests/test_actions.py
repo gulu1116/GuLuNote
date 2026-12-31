@@ -228,11 +228,18 @@ def test_dateless_tasks_stay_in_review_and_skip_calendar_scans(actions, client, 
         return bounds(task, zone)
 
     monkeypatch.setattr(dates, "bounds", inspect)
+    for path in ("actions/today", "dashboard/summary"):
+        for states, count in (("Todo,Done", 1), ("Doing", 0), ("", 0)):
+            result = read(path, states=states)
+            assert (result["incomplete_tasks"], result["unplanned"]) == (3, count)
+    assert read("actions/today", q="  ", states="Todo")["unplanned"] == 1
     week = read("actions/plan", view="week", include_done=True)
     assert (week["visible"], week["reschedule"]) == (1, 1)
     assert read("tasks", view="week")["total"] == 1
     assert current["id"] in seen
     assert not seen.intersection({pending["id"], finished["id"]})
+    filtered = read("actions/today", q="安排")
+    assert (filtered["incomplete_tasks"], filtered["unplanned"]) == (1, 1)
 
 
 def test_today_groups_and_paging(actions, client, monkeypatch):

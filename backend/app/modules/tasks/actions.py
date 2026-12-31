@@ -9,14 +9,14 @@ from typing import Literal
 
 from fastapi import Request
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select, or_
+from sqlalchemy import case, func, or_, select
 
 from app.core.errors import require
 from app.core.types import canonical, digest
 from app.infrastructure import lan_scope
 from app.http import response
 from . import dates, links, listing
-from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, scan
+from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, UNPLANNED, scan
 from .schema import tasks
 
 EPOCH = datetime(1970, 1, 1)
@@ -107,7 +107,7 @@ def sort_key(t, group, times):
     ]
 
 
-def collect(conn, lid, text, include_done, *, calendar=None):
+def collect(conn, lid, text, include_done, *, calendar=None, skip_unplanned=False):
     query = select(
         tasks.c.id, tasks.c.status, tasks.c.created_at, *CALENDAR_FIELDS,
     ).where(tasks.c.library_id == lid, AVAILABLE_TASK if include_done else OPEN_TASK)
@@ -115,6 +115,8 @@ def collect(conn, lid, text, include_done, *, calendar=None):
         query = query.add_columns(tasks.c.completed_at, tasks.c.previous_status)
     if calendar is not None:
         query = query.add_columns(tasks.c.task_type).where(calendar)
+    if skip_unplanned:
+        query = query.where(~UNPLANNED)
     if text:
         query = query.where(
             or_(
@@ -157,7 +159,20 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
     lib = db.identity(conn)
     current = dates.Clock.read(conn, lib)
     lid = lib["id"]
-    revision = listing.revision(conn, lid)
+    text = q.strip()
+    skip_unplanned = not text and group != "unplanned"
+    incomplete = unplanned = 0
+    if skip_unplanned:
+        # Only unfinished totals are visible outside the unplanned page.
+        pending = OPEN_TASK & UNPLANNED
+        counts = listing.revision_query(lid).add_columns(
+            func.count(case((pending, 1))),
+            func.count(case((pending & tasks.c.status.in_(states), 1))),
+        )
+        version, incomplete, unplanned = conn.execute(counts).one()
+        revision = str(version or 0)
+    else:
+        revision = listing.revision(conn, lid)
     secret = lan_scope.session_key(db.config.root)
     binding = [
         "actions/v1",
@@ -174,8 +189,10 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
     requested = [group] if group else MAIN
     size = 5 if summary else limit
     groups = {n: Page(size if n in requested else 0, last) for n in MAIN + REVIEW}
-    incomplete = 0
-    for t, completed, status in collect(conn, lid, q.strip(), include_done="Done" in states):
+    groups["unplanned"].total = unplanned
+    for t, completed, status in collect(
+        conn, lid, text, "Done" in states, skip_unplanned=skip_unplanned
+    ):
         incomplete += int(not completed)
         if status not in states:
             continue

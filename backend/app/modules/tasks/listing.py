@@ -18,9 +18,13 @@ from .read import (
 from .schema import task_links, tasks
 
 
-def revision(conn, lid):
+def revision_query(lid):
     # Tasks are retained. Every insertion or effective change advances this sum.
-    return str(conn.scalar(select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)) or 0)
+    return select(func.sum(tasks.c.revision)).where(tasks.c.library_id == lid)
+
+
+def revision(conn, lid):
+    return str(conn.scalar(revision_query(lid)) or 0)
 
 
 def signature(key, raw):
