@@ -84,6 +84,12 @@ def local(conn, library, *keys):
     return values
 
 
+def require_local(conn, library, feature, message, *fields):
+    values = local(conn, library, feature, *fields)
+    require(values[feature], "FEATURE_DISABLED", message, 403)
+    return values
+
+
 def _verified(conn, library):
     # 升级只认同世代、同一配置修订最近成功的基础验证。绝不在此探测服务。
     c = providers.c

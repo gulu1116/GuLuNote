@@ -523,3 +523,20 @@ def test_focus_choices_preserve_ties_literal_search_and_same_id_across_kinds(cli
     batch(client, preview(client, {"projects_enabled": False}))
     assert choices(target_id=keys[1]) == [("task", keys[1]), ("note", keys[1])]
     post(client, F, 404, action="start", kind="project", target_id=keys[1])
+
+
+def test_calendar_dates_are_checked_before_disabled_tool_access(client, clock, sql_calls):
+    from settings_commands import batch, preview
+
+    batch(client, preview(client, {"focus_enabled": False, "habits_enabled": False}))
+    for path in (F + "?day=1000-12-31", H + "?week=9999-01-01", H + "?month=1000-12-01"):
+        sql_calls.clear()
+        response = client.get(path)
+        assert response.status_code == 422 and not sql_calls
+        assert response.json()["error"]["code"] == "INVALID_DATE"
+    for path in (F + "/targets", F + "?day=1001-01-01", H + "?month=9998-12-01"):
+        response = client.get(path)
+        assert response.status_code == 403
+        error = response.json()["error"]
+        assert error["code"] == "FEATURE_DISABLED"
+        assert error["message"] == "请先在功能设置中开启该工具。"

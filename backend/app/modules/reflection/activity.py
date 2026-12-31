@@ -13,11 +13,10 @@ from app.modules.tasks.dates import local
 
 
 def stats(conn, lib, start, end):
-    flags = features.local(
-        conn, lib,
-        "timezone", "reports_enabled", "focus_enabled", "habits_enabled", "occasions_enabled", *features.RECORDING,
+    flags = features.require_local(
+        conn, lib, "reports_enabled", "报表已停用",
+        "timezone", "focus_enabled", "habits_enabled", "occasions_enabled", *features.RECORDING,
     )
-    require(flags["reports_enabled"], "FEATURE_DISABLED", "报表已停用", 403)
     stamp = now()
     today = local(stamp, lib["timezone"]).date()
     require(

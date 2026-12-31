@@ -15,12 +15,8 @@ from app.modules.projects.schema import projects, areas, project_links
 from app.modules.resources.schema import clips
 
 
-def report_context(conn, lib):
-    flags = features.local(
-        conn, lib,
-        "reports_enabled", "timezone", "projects_enabled", "clips_enabled",
-    )
-    require(flags["reports_enabled"], "FEATURE_DISABLED", "报表已停用", 403)
+def report_context(conn, lib, *fields):
+    flags = features.require_local(conn, lib, "reports_enabled", "报表已停用", "timezone", *fields)
     return flags, Clock(flags["timezone"], now())
 
 
@@ -58,7 +54,7 @@ def week(conn, lib):
 
 
 def snapshot(conn, lib, start, end):
-    flags, clock = report_context(conn, lib)
+    flags, clock = report_context(conn, lib, "projects_enabled", "clips_enabled")
     end = end or clock.today
     start = start or end - timedelta(days=6)
     require(

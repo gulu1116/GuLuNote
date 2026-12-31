@@ -49,10 +49,8 @@ def info(cmd):
     )
 
 
-def permit(conn, lib):
-    options = features.local(conn, lib, "occasions_enabled", "reminders_enabled", "timezone")
-    require(options["occasions_enabled"], "FEATURE_DISABLED", "Dates disabled", 403)
-    return options
+def permit(conn, lib, *fields):
+    return features.require_local(conn, lib, "occasions_enabled", "Dates disabled", *fields)
 
 
 def signed(sign, row):
@@ -71,8 +69,8 @@ def signed(sign, row):
     )
 
 
-def original(tx, id, cmd):
-    options = permit(tx.conn, tx.library)
+def original(tx, id, cmd, *fields):
+    options = permit(tx.conn, tx.library, *fields)
     old = tx.require_row(o, id, "Occasion unavailable")
     check(cmd, signed(tx.sign, old), cmd.expected_revision)
     return old, options
@@ -103,7 +101,7 @@ def can_move(task, day, today):
 
 
 def edit(tx, id, cmd):
-    old, options = original(tx, id, cmd)
+    old, options = original(tx, id, cmd, "timezone")
     values = info(cmd)
     if cmd.sync:
         today = dates.Clock(options["timezone"]).today
@@ -142,7 +140,7 @@ def rules(cmd, clock):
 
 
 def schedule(tx, id, cmd):
-    old, options = original(tx, id, cmd)
+    old, options = original(tx, id, cmd, "timezone", "reminders_enabled")
     clock = dates.Clock(options["timezone"])
     day = occurrence(old["target_date"], old["recurrence"], clock.today)
     require(old["state"] == "active" and day == cmd.day, "REVISION_CONFLICT", "Review occurrence")
@@ -172,7 +170,7 @@ def register(app):
     @app.get("/api/v1/occasions")
     def listing(request: Request):
         with db.read_library(snapshot=True) as (c, lib):
-            options = permit(c, lib)
+            options = permit(c, lib, "timezone", "reminders_enabled")
             clock = dates.Clock(options["timezone"])
             items = c.execute(select(o).where(o.c.library_id == lib["id"])).mappings().all()
             ids = {tid for row in items for tid in row["bindings"].values()}
