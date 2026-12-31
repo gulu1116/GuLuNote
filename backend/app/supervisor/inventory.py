@@ -8,7 +8,7 @@ from sqlalchemy import Date, DateTime, select
 from app.core.types import canonical, digest
 from app.platform.files import FileFingerprint, stream_fingerprint
 from app.modules.assets.originals import original_key, original_path
-from app.infrastructure.schema import CHAR, alembic_version, metadata, row_dicts
+from app.infrastructure.schema import CHAR, alembic_version, metadata, stream_dicts
 from app.modules.transfer.archive import sha, unpack, verify
 from .backup_compat import upgrade_snapshot, REVISIONS, ACTION_FIELDS, ACTION_TABLES, PROJECT_TABLES, WORKSPACE_TABLES, TOOLS_TABLES
 from .validation import valid, validate_history, validate_relationships, validate_tree
@@ -106,8 +106,7 @@ def checked_columns(conn):
 
 def snapshot_rows(conn, query):
     """Keep a single typed copy of each table or checkpoint batch."""
-    with conn.execute(query.execution_options(yield_per=128)) as rows:
-        return list(row_dicts(rows, encode=encode))
+    return list(stream_dicts(conn, query, encode=encode))
 
 
 def capture_active(conn, db, *, retain_files=True):

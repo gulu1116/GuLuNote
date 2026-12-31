@@ -42,14 +42,6 @@ def calendar_candidates(window, view=None):
     return candidates
 
 
-def scan(conn, query, size):
-    """Make one short-lived dict per row for repeated scheduling lookups."""
-    with conn.execute(query.execution_options(yield_per=size)) as stream:
-        keys = tuple(stream.keys())
-        for row in stream:
-            yield dict(zip(keys, row, strict=True))
-
-
 def linked_note_ids(task_id):
     return select(task_links.c.note_id).where(
         task_links.c.task_id == task_id, task_links.c.is_broken.is_(False)

@@ -10,10 +10,11 @@ from sqlalchemy import and_, func, or_, select, true
 
 from app.core.errors import Problem, require
 from app.core.types import canonical, digest
+from app.infrastructure.schema import stream_dicts
 from . import dates
 from .links import signed_rows
 from .read import (
-    AVAILABLE_TASK, CALENDAR_FIELDS, CURRENT_TASK, UNPLANNED, calendar_candidates, scan,
+    AVAILABLE_TASK, CALENDAR_FIELDS, CURRENT_TASK, UNPLANNED, calendar_candidates,
 )
 from .schema import task_links, tasks
 
@@ -68,7 +69,7 @@ def filtered_page(conn, ordered, q, window, zone, boundary, limit):
         candidates = candidates.where(keyword_candidate(text, needle))
         fields.append(text.label("content"))
     total, ids = 0, []
-    for task in scan(conn, candidates.with_only_columns(*fields), 32):
+    for task in stream_dicts(conn, candidates.with_only_columns(*fields), 32):
         if window and not window.matches(task, dates.bounds(task, zone)):
             continue
         if q and needle not in task["content"].casefold():

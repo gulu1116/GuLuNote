@@ -13,10 +13,11 @@ from sqlalchemy import case, func, or_, select
 
 from app.core.errors import require
 from app.core.types import canonical, digest
+from app.infrastructure.schema import stream_dicts
 from app.infrastructure import lan_scope
 from app.http import response
 from . import dates, links, listing
-from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, UNPLANNED, scan
+from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, UNPLANNED
 from .schema import tasks
 
 EPOCH = datetime(1970, 1, 1)
@@ -124,7 +125,7 @@ def collect(conn, lid, text, include_done, *, calendar=None, skip_unplanned=Fals
                 tasks.c.description.contains(text, autoescape=True),
             )
         )
-    for task in scan(conn, query, 128):
+    for task in stream_dicts(conn, query):
         # Group and order as before completion. Filter and count by actual state.
         status = task["status"]
         completed = task.pop("completed_at", None)

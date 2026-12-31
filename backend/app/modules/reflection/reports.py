@@ -5,7 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select, func
 from app.core.errors import require
 from app.core.types import iso, now
-from app.infrastructure.schema import events, heads
+from app.infrastructure.schema import events, heads, stream_dicts
 from app.modules import features
 from app.modules.notes.schema import notes
 from app.modules.tasks.schema import tasks
@@ -72,7 +72,7 @@ def snapshot(conn, lib, start, end):
         groups["clip"] = {}
 
     def rows(table, *columns, where=True):
-        return conn.execute(select(*columns).where(table.c.library_id == lid, where)).mappings()
+        return stream_dicts(conn, select(*columns).where(table.c.library_id == lid, where))
 
     def add(kind, row, state, active=True, **fields):
         groups[kind][row["id"]] = dict(

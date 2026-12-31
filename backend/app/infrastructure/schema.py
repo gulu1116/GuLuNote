@@ -33,6 +33,12 @@ def row_dicts(rows, *, encode=None):
         yield dict(zip(keys, row, strict=True))
 
 
+def stream_dicts(conn, query, size=128, *, encode=None):
+    """Read mutable rows in bounded batches. Finish the stream before using conn again."""
+    with conn.execute(query.execution_options(yield_per=size)) as rows:
+        yield from row_dicts(rows, encode=encode)
+
+
 def id_key(value):
     """Match returned CHAR(36) IDs to caller keys using ascii_bin's PAD SPACE rule."""
     return value.rstrip(" ") if isinstance(value, str) else value
