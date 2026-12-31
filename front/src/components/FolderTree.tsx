@@ -3,6 +3,7 @@ import { menuItem, primaryButton, textButton, formTextButton } from "./buttons";
 import { folderRoute, sectionRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { workspace, remember } from "../data/workspace";
+import { checkAccess, recoveryScope } from "../data/session";
 import { openBranch } from "../data/listing";
 import { DirectoryTransfer } from "./DirectoryTransfer";
 import { useNoteMenu } from "./NoteMenu";
@@ -60,8 +61,9 @@ export function FolderTree({
     mode: "import" | "export";
   } | null>(null);
   const [edit, setEdit] = useState<Folder | null>(null),
-    [isNew, setNew] = useState(false),
+    [createAccess, setCreateAccess] = useState<string>(),
     [menu, setMenu] = useState<string | null>(null);
+  const isNew = createAccess !== undefined;
   const [moving, setMoving] = useState<Folder | null>(null),
     [target, setTarget] = useState<{ s: Section; f: string | null }>({
       s: section,
@@ -159,7 +161,7 @@ export function FolderTree({
   const begin = (parentId: string | null) => {
     setQuery("");
     setEdit({ id: uid(), name: "", section, parentId });
-    setNew(true);
+    setCreateAccess(recoveryScope());
     setMenu(null);
     setError("");
     if (parentId) setClosed((old) => old.filter((id) => id !== parentId));
@@ -227,6 +229,7 @@ export function FolderTree({
   const save = () => {
     if (!edit || busy) return;
     return submit(async () => {
+      if (isNew) checkAccess(createAccess);
       await run({
         type: "folder.save",
         create: isNew,
@@ -239,7 +242,7 @@ export function FolderTree({
   };
   function renameFolder(folder: Folder) {
     setEdit({ ...folder });
-    setNew(false);
+    setCreateAccess(undefined);
     setMenu(null);
     setError("");
   }

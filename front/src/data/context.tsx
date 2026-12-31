@@ -4,6 +4,7 @@ import type { TaskCommand } from "./tasks";
 import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
 import { discard, isCancelled } from "../lib/confirm";
+import { checkAccess, recoveryScope } from "./session";
 import { savePendingEditor, savePendingEditors } from "./pending-editor";
 import { synchronize } from "./server";
 import { pending } from "./outbox";
@@ -68,15 +69,16 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     }
   }, [toast]);
   const mutate = useCallback(async (c: Command) => {
-    if (
+    const saveOne =
       (c.type === "note.meta" &&
         !("pinned" in c.patch || "favorite" in c.patch)) ||
       c.type === "note.delete" ||
-      c.type === "note.rename"
-    )
-      await savePendingEditor(c.id);
-    if (c.type === "folder.delete" || (c.type === "note.create" && !c.recover))
-      await savePendingEditors();
+      c.type === "note.rename";
+    const saveAll = c.type === "folder.delete" || (c.type === "note.create" && !c.recover);
+    const access = saveOne || saveAll ? recoveryScope() : undefined;
+    if (saveOne) await savePendingEditor(c.id);
+    if (saveAll) await savePendingEditors();
+    if (access !== undefined) checkAccess(access);
     const version = ++generation.current;
     mutations.current++;
     try {

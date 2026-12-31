@@ -8,7 +8,7 @@ import { CaptureButton, useCaptureSync } from "../captures";
 import { WorkspaceTools, ToolSlot, ReferenceContext } from "./WorkspaceTools";
 import { ConflictNotice } from "./WorkspaceRoute";
 import { workspace, shortcut, type WorkspacePosition } from "../data/workspace";
-import { api, capabilities, recoveryScope } from "../data/session";
+import { api, capabilities, checkAccess, recoveryScope } from "../data/session";
 import { prepareLeave } from "../data/pending-editor";
 import { routeLabel } from "../lib/routes";
 import { resolveCreated } from "../data/commands";
@@ -266,6 +266,7 @@ export function AppShell() {
   });
   const create = async () => {
     if (creating) return;
+    const access = recoveryScope();
     setCreating(true);
     const bits = path.split("/");
     const currentNote =
@@ -285,6 +286,7 @@ export function AppShell() {
         (await prepareLeave("create")).some((r) => r.status === "needs-action")
       )
         return;
+      checkAccess(access);
       if (
         folderId &&
         bits[1] === "sections" &&
@@ -294,9 +296,11 @@ export function AppShell() {
         const { nearest } = await api(
           "/templates?binding_only=true&folder_id=" + folder,
         ).catch(() => {
+          checkAccess(access);
           notify("未能读取目录模板，将使用空白笔记。");
           return { nearest: null };
         });
+        checkAccess(access);
         if (nearest) {
           navigate("/templates?folder=" + folder);
           return;
@@ -306,6 +310,7 @@ export function AppShell() {
         type: "note.create",
         note: newNote(id, section, folderId),
       });
+      checkAccess(access);
       navigate(`/notes/${resolveCreated(id)}`);
     } catch {
     } finally {

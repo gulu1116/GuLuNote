@@ -2,6 +2,7 @@ import { useSubmission } from "../hooks/submission";
 import { useState } from "react";
 import { useLibrary } from "../data/context";
 import { resolveCreated } from "../data/commands";
+import { checkAccess, recoveryScope } from "../data/session";
 import { prepareLeave } from "../data/pending-editor";
 import { type Note, uid } from "../data/types";
 import { folderPath, newNote } from "../lib/domain";
@@ -18,6 +19,7 @@ export function WritingMenu({
   onClose: () => void;
 }) {
   const { data, run } = useLibrary();
+  const [access] = useState(recoveryScope);
   const [query, setQuery] = useState("");
   const { busy, error, setError, submit } = useSubmission({ clearOnStart: false });
   const needle = query.trim().toLocaleLowerCase();
@@ -31,6 +33,7 @@ export function WritingMenu({
   }
   function apply(text: string) {
     try {
+      checkAccess(access);
       command.apply(text);
       onClose();
     } catch (e) {
@@ -42,6 +45,7 @@ export function WritingMenu({
     return submit(async () => {
       if ((await prepareLeave("mode")).some((r) => r.status === "needs-action"))
         throw Error("请先保存本机修改");
+      checkAccess(access);
       const id = uid(),
         title = query.trim();
       await run({

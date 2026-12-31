@@ -3648,6 +3648,68 @@ it("atomically commits B when a late A+B sync races an equal or newer A and surv
   });
 });
 
+it.each(["new", "trash"])(
+  "does not dispatch a command under an epoch adopted during editor flush (%s)",
+  async (kind) => {
+    const data = await server.loadServer();
+    const execute = vi.fn(async () => data);
+    const loadLibrary = vi.fn(async () => data);
+    const fresh = { ...data, notes: [] };
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    let reloading!: Promise<void>;
+    vi.doMock("../src/data/repository", async (load) => ({
+      ...(await load<typeof import("../src/data/repository")>()),
+      demoMode: true, loadLibrary, execute,
+    }));
+    const React = await import("react");
+    const { LibraryProvider, useLibrary } = await import("../src/data/context");
+    const { registerPendingEditor } = await import("../src/data/pending-editor");
+    const { componentHost } = await import("./react-host");
+    const { root } = componentHost();
+    let latest!: ReturnType<typeof useLibrary>;
+    function Observe() {
+      latest = useLibrary();
+      return null;
+    }
+    const remove = registerPendingEditor(note.id, async () => {
+      epoch = "epoch-b";
+      await server.connect();
+      reloading = latest.reload();
+    });
+    try {
+      root.render(React.createElement(LibraryProvider, {
+        children: React.createElement(Observe),
+      }));
+      await vi.waitFor(() => expect(latest.data).toBe(data));
+      loadLibrary.mockImplementationOnce(async () => {
+        await pending;
+        return fresh;
+      });
+      const command = kind === "new"
+        ? { type: "note.create" as const, note: { ...data.notes[0], id: "local" } }
+        : { type: "note.delete" as const, id: note.id };
+      await expect(latest.run(command)).rejects.toThrow("权限已变化");
+      expect(execute).not.toHaveBeenCalled();
+      finish();
+      await reloading;
+      await vi.waitFor(() => expect(latest.data).toBe(fresh));
+      expect(latest.loading).toBe(false);
+      remove();
+      epoch = "epoch-a";
+      await server.connect();
+      await latest.reload();
+      await latest.run(command);
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      remove();
+      root.unmount();
+      vi.doUnmock("../src/data/repository");
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it.each(["same", "late", "advanced"])(
   "mounts the LibraryProvider focus callback for competing refreshes (%s)",
   async (mode) => {
