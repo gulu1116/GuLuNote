@@ -1,5 +1,11 @@
 import { primaryButton } from "../components/buttons";
-import { formSubmit, bindValue, entryOption, titleOption } from "../components/options";
+import {
+  formInput,
+  formSubmit,
+  bindValue,
+  entryOption,
+  titleOption,
+} from "../components/options";
 import { useEffect, useMemo, useState } from "react";
 import { ensureGroup, findById } from "../lib/group-by";
 import { Link, useNavigate } from "react-router-dom";
@@ -86,10 +92,7 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
       {creating && (
         <Modal title="提交成果" onClose={() => set(false)} confirmDiscard>
           <form className="resource-form" onSubmit={submit}>
-            <label>
-              名称
-              <input required name="title" />
-            </label>
+            {formInput("名称", "title", { required: true })}
             <label>
               项目
               <select name="project_id">
@@ -137,19 +140,12 @@ export function Deliveries({ c, id }: { c: Controls; id?: string }) {
                 {(kind === "file" ? d.files : d.notes).map(titleOption)}
               </select>
             )}
-            <label>
-              交付日期
-              <input
-                type="date"
-                required
-                name="delivered"
-                defaultValue={new Date().toLocaleDateString("sv-SE")}
-              />
-            </label>
-            <label>
-              版本说明
-              <input name="version_note" />
-            </label>
+            {formInput("交付日期", "delivered", {
+              type: "date",
+              required: true,
+              defaultValue: new Date().toLocaleDateString("sv-SE"),
+            })}
+            {formInput("版本说明", "version_note")}
             <label className="checkline">
               <input type="checkbox" name="is_primary" />
               设为主交付

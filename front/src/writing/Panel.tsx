@@ -1,5 +1,11 @@
 import { secondaryButton, textButton } from "../components/buttons";
-import { formSubmit, bindValue, selectOption, textOption } from "../components/options";
+import {
+  formInput,
+  formSubmit,
+  bindValue,
+  selectOption,
+  textOption,
+} from "../components/options";
 import type { Frame } from "../lib/body-history";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -473,27 +479,19 @@ export function WritingPanel({
                   });
                 })}
               >
-                <label>
-                  正文目标
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    max={100000000}
-                    className="form-input"
-                    name="target"
-                    defaultValue={goal?.target || 2000}
-                  />
-                </label>
-                <label>
-                  截稿日（选填）
-                  <input
-                    type="date"
-                    className="form-input"
-                    name="deadline"
-                    defaultValue={goal?.deadline || ""}
-                  />
-                </label>
+                {formInput("正文目标", "target", {
+                  required: true,
+                  type: "number",
+                  min: 1,
+                  max: 100000000,
+                  className: "form-input",
+                  defaultValue: goal?.target || 2000,
+                })}
+                {formInput("截稿日（选填）", "deadline", {
+                  type: "date",
+                  className: "form-input",
+                  defaultValue: goal?.deadline || "",
+                })}
                 <button className="secondary" disabled={busy || !data}>
                   设置本篇目标
                 </button>
@@ -536,30 +534,22 @@ export function WritingPanel({
                   })}
                 >
                   <div className="writing-pair">
-                    <label>
-                      新增字数
-                      <input
-                        name="target"
-                        required
-                        type="number"
-                        className="form-input"
-                        min={1}
-                        defaultValue={500}
-                      />
-                    </label>
-                    <label>
-                      分钟
-                      <input
-                        name="minutes"
-                        required
-                        type="number"
-                        className="form-input"
-                        min={1}
-                        max={1440}
-                        defaultValue={30}
-                        list="writing-times"
-                      />
-                    </label>
+                    {formInput("新增字数", "target", {
+                      required: true,
+                      type: "number",
+                      className: "form-input",
+                      min: 1,
+                      defaultValue: 500,
+                    })}
+                    {formInput("分钟", "minutes", {
+                      required: true,
+                      type: "number",
+                      className: "form-input",
+                      min: 1,
+                      max: 1440,
+                      defaultValue: 30,
+                      list: "writing-times",
+                    })}
                   </div>
                   <datalist id="writing-times">
                     {[30, 60, 120].map(textOption)}

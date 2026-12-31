@@ -1,4 +1,9 @@
-import { formSubmit, titleOption, identifiedOption } from "../components/options";
+import {
+  formInput,
+  formSubmit,
+  titleOption,
+  identifiedOption,
+} from "../components/options";
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Link,
@@ -345,23 +350,17 @@ function Workspace({ path }: { path: string }) {
               );
             })}
           >
-            <label>
-              名称
-              <input
-                autoFocus
-                required
-                maxLength={512}
-                name="title"
-                placeholder={
-                  current
-                    ? undefined
-                    : editingArea
-                      ? "为领域命名"
-                      : "为项目命名，回车创建"
-                }
-                defaultValue={current?.title}
-              />
-            </label>
+            {formInput("名称", "title", {
+              autoFocus: true,
+              required: true,
+              maxLength: 512,
+              placeholder: current
+                ? undefined
+                : editingArea
+                  ? "为领域命名"
+                  : "为项目命名，回车创建",
+              defaultValue: current?.title,
+            })}
             <label>
               {editingArea ? "长期关注方向" : "期望成果"}
               <textarea
@@ -370,33 +369,21 @@ function Workspace({ path }: { path: string }) {
                 defaultValue={current?.description}
               />
             </label>
-            <label>
-              下一步
-              <input
-                name="next_step"
-                maxLength={512}
-                defaultValue={current?.next_step}
-              />
-            </label>
+            {formInput("下一步", "next_step", {
+              maxLength: 512,
+              defaultValue: current?.next_step,
+            })}
             <div className="pj-row">
               {!editingArea && (
-                <label>
-                  开始日期
-                  <input
-                    type="date"
-                    name="start_date"
-                    defaultValue={current?.start_date}
-                  />
-                </label>
+                formInput("开始日期", "start_date", {
+                  type: "date",
+                  defaultValue: current?.start_date,
+                })
               )}
-              <label>
-                {editingArea ? "复核日期" : "目标日期"}
-                <input
-                  type="date"
-                  name="end_date"
-                  defaultValue={current?.end_date}
-                />
-              </label>
+              {formInput(editingArea ? "复核日期" : "目标日期", "end_date", {
+                type: "date",
+                defaultValue: current?.end_date,
+              })}
             </div>
             {!editingArea && (parents.length > 0 || canBindCard) && (
               <details open={!!current?.parent_id}>

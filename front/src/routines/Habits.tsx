@@ -3,7 +3,12 @@ import {
   secondaryButton,
   plainButton,
 } from "../components/buttons";
-import { formSubmit, fixedSelect, textOption } from "../components/options";
+import {
+  formInput,
+  formSubmit,
+  fixedSelect,
+  textOption,
+} from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
 import { Icon, Modal } from "../components/Primitives";
@@ -522,37 +527,25 @@ export default function Habits() {
               }
             })}
           >
-            <label>
-              目标名称
-              <input
-                name="title"
-                required
-                maxLength={128}
-                autoFocus
-                defaultValue={editing?.title}
-                placeholder="如 阅读 20 分钟"
-              />
-            </label>
+            {formInput("目标名称", "title", {
+              required: true,
+              maxLength: 128,
+              autoFocus: true,
+              defaultValue: editing?.title,
+              placeholder: "如 阅读 20 分钟",
+            })}
             <div className="rt-row">
-              <label>
-                开始日
-                <input
-                  name="start"
-                  required
-                  type="date"
-                  readOnly={!!editing}
-                  min="1900-01-01"
-                  defaultValue={editing?.start_day || today}
-                />
-              </label>
-              <label>
-                结束日（选填）
-                <input
-                  type="date"
-                  name="end"
-                  defaultValue={editing?.end_day || ""}
-                />
-              </label>
+              {formInput("开始日", "start", {
+                required: true,
+                type: "date",
+                readOnly: !!editing,
+                min: "1900-01-01",
+                defaultValue: editing?.start_day || today,
+              })}
+              {formInput("结束日（选填）", "end", {
+                type: "date",
+                defaultValue: editing?.end_day || "",
+              })}
             </div>
             <fieldset>
               <legend>每周计划日</legend>
@@ -573,30 +566,21 @@ export default function Habits() {
               </div>
             </fieldset>
             {editing && (
-              <label>
-                调整频率从此日生效
-                <input
-                  type="date"
-                  name="from"
-                  min={moveDay(today, 1)}
-                  defaultValue={
-                    editing.rule.from > today
-                      ? editing.rule.from
-                      : moveDay(today, 1)
-                  }
-                />
-              </label>
+              formInput("调整频率从此日生效", "from", {
+                type: "date",
+                min: moveDay(today, 1),
+                defaultValue:
+                  editing.rule.from > today
+                    ? editing.rule.from
+                    : moveDay(today, 1),
+              })
             )}
             <div className="rt-row">
-              <label>
-                图标
-                <input
-                  name="icon"
-                  maxLength={12}
-                  placeholder="如 🌱"
-                  defaultValue={editing?.icon}
-                />
-              </label>
+              {formInput("图标", "icon", {
+                maxLength: 12,
+                placeholder: "如 🌱",
+                defaultValue: editing?.icon,
+              })}
               {data.areas && (
                 <label>
                   领域
@@ -615,14 +599,10 @@ export default function Habits() {
                 </label>
               )}
             </div>
-            <label>
-              目标备注
-              <input
-                name="remark"
-                maxLength={512}
-                defaultValue={editing?.remark}
-              />
-            </label>
+            {formInput("目标备注", "remark", {
+              maxLength: 512,
+              defaultValue: editing?.remark,
+            })}
             {issue && <span role="alert">{issue}</span>}
             {error && <span role="alert">{error}</span>}
             <button className="primary" disabled={busy}>

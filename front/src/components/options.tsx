@@ -1,4 +1,10 @@
-import type { ChangeEvent, FormEvent, ReactNode, SelectHTMLAttributes } from "react";
+import type {
+  ChangeEvent,
+  FormEvent,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from "react";
 
 type ValueField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
@@ -8,6 +14,20 @@ export function formSubmit<T>(submit: (event: FormEvent<HTMLFormElement>) => T) 
     event.preventDefault();
     return submit(event);
   };
+}
+
+// Native fields are read by name from FormData. Keep controlled fields separate.
+export function formInput(
+  label: string,
+  name: string,
+  options?: Omit<InputHTMLAttributes<HTMLInputElement>, "name" | "value" | "onChange">,
+) {
+  return (
+    <label>
+      {label}
+      <input name={name} {...options} />
+    </label>
+  );
 }
 
 // Plain string bindings only. Fields with validation or custom event handling stay explicit.

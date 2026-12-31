@@ -1,4 +1,4 @@
-import { formSubmit } from "../components/options";
+import { formInput, formSubmit } from "../components/options";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getLibraryId, libraryScope } from "../data/session";
@@ -758,50 +758,34 @@ export default function TimeReport(period: Period & { data: TimeData }) {
               });
             })}
           >
-            <label>
-              出生日期
-              <input
-                required
-                name="birth"
-                type="date"
-                min="1000-01-01"
-                max={today}
-                defaultValue={profile?.birth}
-              />
-            </label>
-            <label>
-              目标年限
-              <input
-                required
-                name="years"
-                type="number"
-                min="1"
-                max="999"
-                defaultValue={profile?.years ?? 90}
-              />
-            </label>
-            <label>
-              每日睡眠（小时）
-              <input
-                required
-                name="sleep"
-                type="number"
-                min="0"
-                max="23.99"
-                step=".01"
-                defaultValue={profile?.sleep ?? 8}
-              />
-            </label>
-            <label>
-              退休年龄（选填）
-              <input
-                name="retire"
-                type="number"
-                min="1"
-                max="999"
-                defaultValue={profile?.retire}
-              />
-            </label>
+            {formInput("出生日期", "birth", {
+              required: true,
+              type: "date",
+              min: "1000-01-01",
+              max: today,
+              defaultValue: profile?.birth,
+            })}
+            {formInput("目标年限", "years", {
+              required: true,
+              type: "number",
+              min: "1",
+              max: "999",
+              defaultValue: profile?.years ?? 90,
+            })}
+            {formInput("每日睡眠（小时）", "sleep", {
+              required: true,
+              type: "number",
+              min: "0",
+              max: "23.99",
+              step: ".01",
+              defaultValue: profile?.sleep ?? 8,
+            })}
+            {formInput("退休年龄（选填）", "retire", {
+              type: "number",
+              min: "1",
+              max: "999",
+              defaultValue: profile?.retire,
+            })}
             {error && <p role="alert">{error}</p>}
             <div className="action-row">
               <button className="primary">保存到本机</button>

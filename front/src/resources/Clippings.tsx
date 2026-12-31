@@ -1,6 +1,7 @@
 import { textButton } from "../components/buttons";
 import { findById } from "../lib/group-by";
 import {
+  formInput,
   formSubmit,
   bindValue,
   fixedSelect,
@@ -100,16 +101,12 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
           ))}
         </div>
         {method === "链接" ? (
-          <label>
-            原文地址
-            <input
-              autoFocus
-              type="url"
-              name="url"
-              required
-              placeholder="https://"
-            />
-          </label>
+          formInput("原文地址", "url", {
+            autoFocus: true,
+            type: "url",
+            required: true,
+            placeholder: "https://",
+          })
         ) : method === "文件" || method === "笔记" ? (
           <label>
             选择{method}
@@ -125,10 +122,10 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
             </select>
           </label>
         ) : null}
-        <label>
-          标题
-          <input name="title" placeholder="留空时从来源提取" maxLength={512} />
-        </label>
+        {formInput("标题", "title", {
+          placeholder: "留空时从来源提取",
+          maxLength: 512,
+        })}
         <label>
           载体
           <select
@@ -149,18 +146,9 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
         </label>
         <details>
           <summary>出处、标签与归属</summary>
-          <label>
-            作者
-            <input name="author" />
-          </label>
-          <label>
-            发布日期
-            <input type="date" name="published" />
-          </label>
-          <label>
-            标签
-            <input name="tags" placeholder="用逗号或空格分隔" />
-          </label>
+          {formInput("作者", "author")}
+          {formInput("发布日期", "published", { type: "date" })}
+          {formInput("标签", "tags", { placeholder: "用逗号或空格分隔" })}
           {c.data.enabled.projects && (
             <>
               <label>
@@ -315,10 +303,10 @@ function Reader({ r, c, close }: { r: Clip; c: Controls; close: () => void }) {
           <details className="clip-edit">
             <summary>编辑与提炼</summary>
             <form className="resource-form" onSubmit={submit}>
-              <label>
-                标题
-                <input name="title" defaultValue={r.title} required />
-              </label>
+              {formInput("标题", "title", {
+                defaultValue: r.title,
+                required: true,
+              })}
               <label>
                 摘录
                 <textarea

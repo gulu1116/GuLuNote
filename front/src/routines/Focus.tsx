@@ -4,7 +4,12 @@ import {
   secondaryButton,
   plainButton,
 } from "../components/buttons";
-import { formSubmit, bindValue, checkbox } from "../components/options";
+import {
+  formInput,
+  formSubmit,
+  bindValue,
+  checkbox,
+} from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, libraryScope } from "../data/session";
@@ -677,28 +682,20 @@ export default function Focus() {
             })}
           >
             <small>按 {timezone} 更正起止，保留原暂停区间。</small>
-            <label>
-              开始
-              <input
-                type="datetime-local"
-                name="start"
-                required
-                defaultValue={inZone(edit.start, timezone).slice(0, 16)}
-              />
-            </label>
-            <label>
-              结束
-              <input
-                type="datetime-local"
-                name="end"
-                required
-                defaultValue={inZone(edit.end, timezone).slice(0, 16)}
-              />
-            </label>
-            <label>
-              备注
-              <input name="remark" maxLength={512} defaultValue={edit.remark} />
-            </label>
+            {formInput("开始", "start", {
+              type: "datetime-local",
+              required: true,
+              defaultValue: inZone(edit.start, timezone).slice(0, 16),
+            })}
+            {formInput("结束", "end", {
+              type: "datetime-local",
+              required: true,
+              defaultValue: inZone(edit.end, timezone).slice(0, 16),
+            })}
+            {formInput("备注", "remark", {
+              maxLength: 512,
+              defaultValue: edit.remark,
+            })}
             {issue && <span role="alert">{issue}</span>}
             {error && <span role="alert">{error}</span>}
             <button className="primary" disabled={busy}>
