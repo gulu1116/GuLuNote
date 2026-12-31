@@ -52,6 +52,19 @@ def placement(view, task, facts, days, times):
             yield day, "month" if view == "year" else "interval"
 
 
+def sort_key(task, facts, view, moment):
+    first = facts["start_day"] or facts["day_a"] or facts["end_day"] or task["plan_start"]
+    return [
+        str(first) if view == "year" else "",
+        task["task_type"] != "schedule",
+        moment is None,
+        str(moment or ""),
+        task["status"] != "Doing",
+        str(task["created_at"]),
+        task["id"],
+    ]
+
+
 def overlaps(intervals):
     """按开始时刻扫描。相邻区间不冲突，单点与同刻开始算冲突。"""
     previous = None
@@ -92,7 +105,8 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         include_done,
     ]
     clock, last = actions.resume(cursor, secret, current, [*key, page])
-    names = [str(day) for day in days]
+    day_names = {day: str(day) for day in days}
+    names = list(day_names.values())
     if view != "schedule":
         names.append("goals")
     cells = {n: actions.Page(limit if not page or n == page else 0, last) for n in names}
@@ -132,20 +146,16 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         if moment and not completed:
             end = task["end_utc"] or moment
             interval = (moment, max(end, moment + timedelta(microseconds=1)), tid)
-        first = facts["start_day"] or facts["day_a"] or facts["end_day"] or task["plan_start"]
-        order = [
-            str(first) if view == "year" else "",
-            task["task_type"] != "schedule",
-            moment is None,
-            str(moment or ""),
-            task["status"] != "Doing",
-            str(task["created_at"]),
-            tid,
-        ]
+        order = None
         for day, kind in positions:
             if interval:
                 timed[day].append(interval)
-            cells[str(day)].add(order, completed, kind)
+            name = day_names[day]
+            if page and name != page:
+                continue
+            if order is None:
+                order = sort_key(task, facts, view, moment)
+            cells[name].add(order, completed, kind)
     for ranges in timed.values():
         conflicts.update(overlaps(ranges))
     pages, ids = actions.pages(cells, [page] if page else names, secret, key, clock)
