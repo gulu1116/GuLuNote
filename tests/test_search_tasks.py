@@ -172,3 +172,13 @@ def test_task_date_pages_count_before_cursor_and_filter_before_limit(client, db)
         assert [r["id"] for r in page["items"]] == expected[start:start + 2]
         assert page["has_more"] == bool(page["next_cursor"]) == (start + 2 < len(expected))
         params["cursor"] = page["next_cursor"]
+
+
+def test_search_keeps_literal_escape_characters_in_titles_and_body(client):
+    term = "路径/!%_/"
+    title = post(client, "/notes", title=term).json()["data"]["id"]
+    body = post(client, "/notes", title="在正文", markdown="示例 " + term).json()["data"]["id"]
+    post(client, "/notes", title="路径/!xx/", markdown="路径/!%X/")
+    for title_only, expected in [(True, {title}), (False, {title, body})]:
+        data = client.get("/api/v1/search", params=dict(q=term, title_only=title_only)).json()["data"]
+        assert {r["id"] for r in data["items"]} == expected

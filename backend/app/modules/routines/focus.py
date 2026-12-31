@@ -17,6 +17,7 @@ from app.modules.tasks.dates import day_range, local, midnight
 from app.modules.tasks.read import OPEN_TASK
 from app.modules.tasks.schema import tasks
 from app.infrastructure.db import library_row
+from app.infrastructure.schema import contains_pattern
 from .schema import focus_sessions as f
 
 DAY = timedelta(days=1)
@@ -50,7 +51,7 @@ def _choice_query(kinds, by_id, search):
         c, live = _TARGETS[kind]
         q = select(literal(pos).label("num"), c.id, c.title).where(c.library_id == _LID, live)
         if search:
-            q = q.where(c.title.contains(bindparam("phrase"), escape="/"))
+            q = q.where(c.title.like(bindparam("phrase"), escape="/"))
         if by_id:
             pages.append(q.where(c.id == bindparam("wanted")))
         else:
@@ -70,7 +71,7 @@ def choices(conn, lid, flags, search="", target_id=None, *, only=None):
     if not kinds:
         return []
     query = _choice_query(kinds, bool(target_id), bool(search))
-    phrase = search.replace("/", "//").replace("%", "/%").replace("_", "/_")
+    phrase = contains_pattern(search)
     rows = conn.execute(query, dict(focus_lid=lid, wanted=target_id, phrase=phrase))
     return [dict(kind=kinds[i], id=key, title=title) for i, key, title in rows]
 

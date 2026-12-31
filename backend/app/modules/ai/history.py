@@ -1,6 +1,7 @@
 """历史映射只供读取，执行命令仍须核对当前世代。"""
 
 from collections import defaultdict
+from functools import lru_cache
 from operator import itemgetter
 
 from sqlalchemy import and_, bindparam, case, func, select
@@ -8,15 +9,15 @@ from app.infrastructure.pagination import offset_page
 from app.infrastructure.uow import ReadContext
 from app.core.errors import Problem, require
 from app.core.types import canonical, iso
-from app.infrastructure.schema import id_key, jobs, readable_epoch, row_dicts
+from app.infrastructure.schema import contains_pattern, id_key, jobs, readable_epoch, row_dicts
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as note_table
 from app.modules.notes.scope import validate_scope
 from . import ACTIVE_REQUESTS, global_extras, sources, task_history
 from .commands import BATCH_LIMIT
-from .request_jobs import ACTIVE_PAIR, foreign_session, job_metadata, owns_request
+from .request_jobs import ACTIVE_PAIR, SESSION_JOIN, foreign_session, job_metadata, owns_request
 from .schema import (
-    analyses, batches, citations, knowledge_cards, operations, organization_drafts, providers, requests,
+    analyses, batches, citations, knowledge_cards, operations, organization_drafts, providers, requests, sessions,
 )
 
 
@@ -198,7 +199,7 @@ _SNAPSHOTS = _with_snapshots(
 )
 
 
-def page_requests(page, *fields):
+def _page_requests(page, *fields):
     """Resolve IDs already selected by readable_requests in the same statement."""
     return (
         select(*fields).select_from(page)
@@ -208,7 +209,7 @@ def page_requests(page, *fields):
 
 
 def _page_snapshots(page, *fields):
-    return _with_snapshots(page_requests(page, *fields))
+    return _with_snapshots(_page_requests(page, *fields))
 
 
 def _history_queries():
@@ -356,6 +357,76 @@ def analysis_state(conn, library, note_id, *, latest_only=False):
         if row["role"]:
             roles[row["role"]] = item
     return roles
+
+
+@lru_cache(maxsize=8)
+def _session_query(by_workflow, by_provider, search):
+    # Rank IDs before loading the last turn of each conversation. A long conversation
+    # must not hide older ones or copy every answer and frozen review into the sort.
+    purpose = func.coalesce(jobs.c.payload_json["workflow"].as_string(), "general")
+    order = requests.c.created_at.desc(), requests.c.id.desc()
+    # Share one sort. Counting a full frame keeps the total even on the first row.
+    window = dict(partition_by=requests.c.session_id, order_by=order)
+    ranked = (
+        readable_requests(
+            _SCOPE, requests.c.id, requests.c.created_at,
+            func.row_number().over(**window).label("position"),
+            func.count().over(**window, rows=(None, None)).label("turn_count"),
+        )
+        .where(
+            requests.c.kind == "question",
+            purpose.in_(["general", "compare", "decisions", "weekly"]),
+            *([purpose == bindparam("workflow")] if by_workflow else []),
+            *([requests.c.provider_id == bindparam("provider")] if by_provider else []),
+        )
+        .subquery()
+    )
+    title = func.coalesce(sessions.c.title, requests.c.question)
+    # readable_requests excludes any session owned by another library or epoch.
+    page = select(ranked.c.id, ranked.c.turn_count).where(ranked.c.position == 1)
+    if search:
+        page = (page.join(requests, requests.c.id == ranked.c.id)
+                .outerjoin(sessions, SESSION_JOIN).where(title.like(bindparam("phrase"), escape="/")))
+    page = (page.order_by(ranked.c.created_at.desc(), ranked.c.id.desc())
+            .offset(bindparam("skip")).limit(bindparam("take")).subquery())
+    return (
+        _page_requests(
+            page, requests.c.session_id, requests.c.epoch, requests.c.created_at,
+            requests.c.provider_id, requests.c.provider_revision, requests.c.scope_json,
+            page.c.turn_count, func.left(title, 128).label("session_title"), job_summary,
+        )
+        .outerjoin(sessions, SESSION_JOIN)
+        .order_by(*order)
+    )
+
+
+def session_page(conn, lib, term, workflow, provider_id, offset, limit):
+    query = _session_query(bool(workflow), bool(provider_id), bool(term))
+    params = dict(lid=lib["id"], epoch=lib["epoch"], skip=offset, take=limit + 1,
+                  workflow=workflow, provider=provider_id, phrase=contains_pattern(term))
+    rows = conn.execute(query, params).mappings().all()
+    items = []
+    for r in rows[:limit]:
+        payload = r["payload_json"]
+        snapshot = payload.get("provider_snapshot", {})
+        items.append(
+            {
+                "id": r["session_id"],
+                "title": r["session_title"],
+                "scope": r["scope_json"],
+                "context_summary": payload.get("context_summary"),
+                "origin_epoch": r["epoch"],
+                "workflow": payload.get("workflow", "general"),
+                "mode": "agent" if snapshot.get("agent_mode") else "basic",
+                "provider_id": r["provider_id"],
+                "provider_revision": str(r["provider_revision"]),
+                "provider_name": snapshot.get("display_name", "之前的服务"),
+                "model": snapshot.get("model", ""),
+                "updated_at": iso(r["created_at"]),
+                "count": r["turn_count"],
+            }
+        )
+    return {"items": items, "next_offset": offset + limit if len(rows) > limit else None}
 
 
 def recent_page(conn, lib, timestamp, offset, limit, *filters, fields=()):

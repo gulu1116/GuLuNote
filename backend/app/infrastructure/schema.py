@@ -40,6 +40,11 @@ def stream_dicts(conn, query, size=128, *, encode=None):
         yield from row_dicts(rows, encode=encode)
 
 
+def contains_pattern(text):
+    """Literal substring for a LIKE argument bound at execution with ESCAPE '/'."""
+    return "%" + text.replace("/", "//").replace("%", "/%").replace("_", "/_") + "%"
+
+
 def id_key(value):
     """Match returned CHAR(36) IDs to caller keys using ascii_bin's PAD SPACE rule."""
     return value.rstrip(" ") if isinstance(value, str) else value

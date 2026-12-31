@@ -207,3 +207,33 @@ def test_rename_reads_one_owned_turn_and_optional_title_together(client, db, sql
     assert titles == {sid: "改名 🌟", foreign: "外库", stale: "未知世代"}
     assert client.get("/api/v1/ai/sessions?q=越界").json()["data"]["items"] == []
     assert [r["id"] for r in client.get("/api/v1/ai/sessions").json()["data"]["items"]] == [sid]
+
+
+def test_session_page_binds_each_filter_and_page_after_reusing_query(client, db):
+    from app.infrastructure.schema import jobs
+    from test_job_pages import seed_jobs
+
+    _, turns = seed_jobs(db, ["ai_question"] * 4)
+    providers = [uid(), uid()]
+    with db.engine.begin() as conn:
+        for i, r in enumerate(turns):
+            prompt = ("话题!%_/甲", "话题!%_/乙", "话题!%_/甲", "话题!xyz/甲")[i]
+            conn.execute(requests.update().where(requests.c.id == r["id"]).values(
+                question=prompt, provider_id=providers[i % 2],
+            ))
+            conn.execute(jobs.update().where(jobs.c.id == r["job_id"]).values(
+                payload_json=dict(request_id=r["id"], workflow="general" if i % 2 else "compare"),
+            ))
+
+    def page(index, term, **fields):
+        params = dict(q=term, provider_id=providers[index],
+                      workflow="general" if index else "compare", **fields)
+        data = client.get("/api/v1/ai/sessions", params=params).json()["data"]
+        return [r["id"] for r in data["items"]], data["next_offset"]
+
+    first, offset = page(0, " !%_/甲 ", limit=1)
+    assert offset == 1
+    assert page(1, "!%_/乙", limit=2) == ([turns[1]["session_id"]], None)
+    assert page(1, "!%_/甲", limit=2) == ([], None)
+    last, offset = page(0, "!%_/甲", limit=1, offset=offset)
+    assert offset is None and sorted(first + last) == sorted(r["session_id"] for r in turns[::2])

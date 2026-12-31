@@ -2,6 +2,7 @@ import shlex
 import re
 from sqlalchemy import select, or_, func, case, and_
 from app.core.errors import require
+from app.infrastructure.schema import contains_pattern
 from app.modules.notes import read as notes
 from app.modules.notes.schema import notes as nt
 from app.modules.notes.scope import scope_query
@@ -64,13 +65,13 @@ def search(
         )
     titles, texts, filenames = [], [], []
     for word in words:
-        escaped = "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-        titles.append(title.like(escaped, escape="!"))
+        escaped = contains_pattern(word)
+        titles.append(title.like(escaped, escape="/"))
         if title_only:
             q = q.where(titles[-1])
             continue
-        texts.append(documents.c.body_search.like(escaped, escape="!"))
-        filenames.append(func.lower(assets.c.original_name).like(escaped, escape="!"))
+        texts.append(documents.c.body_search.like(escaped, escape="/"))
+        filenames.append(func.lower(assets.c.original_name).like(escaped, escape="/"))
         q = q.where(or_(titles[-1], texts[-1], linked.where(
             assets.c.owner_note_id == nt.c.id, filenames[-1]).exists()))
     rank = None

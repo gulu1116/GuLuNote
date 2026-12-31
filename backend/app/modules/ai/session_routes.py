@@ -2,14 +2,13 @@
 
 from pydantic import Field
 from fastapi import Request, Query
-from sqlalchemy import select, update, func
-from app.core.types import Command, now, iso
+from sqlalchemy import update
+from app.core.types import Command, now
 from app.core.errors import require
-from app.http import response, write_command
-from .history import job_summary, page_requests, readable_requests
+from app.http import read_response, write_command
+from .history import readable_requests, session_page
 from .request_jobs import SESSION_JOIN
 from .schema import requests, sessions
-from app.infrastructure.schema import jobs
 
 
 class Rename(Command):
@@ -17,8 +16,6 @@ class Rename(Command):
 
 
 def register(app):
-    db = app.state.db
-
     @app.get("/api/v1/ai/sessions")
     def listing(
         request: Request,
@@ -28,68 +25,9 @@ def register(app):
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=100),
     ):
-        with db.read_library() as (conn, lib):
-            # Rank IDs before loading the last turn of each conversation. A long conversation
-            # must not hide older ones or copy every answer and frozen review into the sort.
-            purpose = func.coalesce(jobs.c.payload_json["workflow"].as_string(), "general")
-            order = requests.c.created_at.desc(), requests.c.id.desc()
-            # Share one sort. Counting a full frame keeps the total even on the first row.
-            window = dict(partition_by=requests.c.session_id, order_by=order)
-            ranked = (
-                readable_requests(
-                    lib, requests.c.id, requests.c.created_at,
-                    func.row_number().over(**window).label("position"),
-                    func.count().over(**window, rows=(None, None)).label("turn_count"),
-                )
-                .where(
-                    requests.c.kind == "question",
-                    purpose.in_(["general", "compare", "decisions", "weekly"]),
-                    *([purpose == workflow] if workflow else []),
-                    *([requests.c.provider_id == provider_id] if provider_id else []),
-                )
-                .subquery()
-            )
-            title = func.coalesce(sessions.c.title, requests.c.question)
-            # readable_requests excludes any session owned by another library or epoch.
-            page = select(ranked.c.id, ranked.c.turn_count).where(ranked.c.position == 1)
-            if term := q.strip():
-                page = (page.join(requests, requests.c.id == ranked.c.id)
-                        .outerjoin(sessions, SESSION_JOIN).where(title.contains(term, autoescape=True)))
-            page = (page.order_by(ranked.c.created_at.desc(), ranked.c.id.desc())
-                    .offset(offset).limit(limit + 1).subquery())
-            query = (
-                page_requests(
-                    page, requests.c.session_id, requests.c.epoch, requests.c.created_at,
-                    requests.c.provider_id, requests.c.provider_revision, requests.c.scope_json,
-                    page.c.turn_count, func.left(title, 128).label("session_title"), job_summary,
-                )
-                .outerjoin(sessions, SESSION_JOIN)
-                .order_by(*order)
-            )
-            rows = conn.execute(query).mappings().all()
-        items = []
-        for r in rows[:limit]:
-            snapshot = r["payload_json"].get("provider_snapshot", {})
-            items.append(
-                {
-                    "id": r["session_id"],
-                    "title": r["session_title"],
-                    "scope": r["scope_json"],
-                    "context_summary": r["payload_json"].get("context_summary"),
-                    "origin_epoch": r["epoch"],
-                    "workflow": r["payload_json"].get("workflow", "general"),
-                    "mode": "agent" if snapshot.get("agent_mode") else "basic",
-                    "provider_id": r["provider_id"],
-                    "provider_revision": str(r["provider_revision"]),
-                    "provider_name": snapshot.get("display_name", "之前的服务"),
-                    "model": snapshot.get("model", ""),
-                    "updated_at": iso(r["created_at"]),
-                    "count": r["turn_count"],
-                }
-            )
-        return response(
-            request, {"items": items, "next_offset": offset + limit if len(rows) > limit else None}
-        )
+        return read_response(request, lambda conn, lib: session_page(
+            conn, lib, q.strip(), workflow, provider_id, offset, limit,
+        ))
 
     @app.put("/api/v1/ai/sessions/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):
