@@ -194,6 +194,9 @@ def test_calendar_after_zone_change_across_a_skipped_day(actions, client, monkey
         return {t["title"] for t in response.json()["data"]["items"]}
 
     assert listing("Pacific/Apia", "2011-12-31") == {"跳日零点", "当天截止", "边界点", "跨日", "跨年"}
+    days = client.get("/api/v1/actions/plan?view=month").json()["data"]["days"]
+    for day, placed in (("2011-12-30", False), ("2011-12-31", True)):
+        assert any(item["title"] == "跳日零点" for item in days[day]["items"]) is placed
     schedule = client.get("/api/v1/actions/plan?view=schedule").json()["data"]
     assert schedule["visible"] == 0 and schedule["reschedule"] == 1
     assert not listing("UTC", "0001-01-01")

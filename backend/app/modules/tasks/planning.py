@@ -47,9 +47,20 @@ def placement(view, task, facts, days, times):
         return
     if view != "year" and not (facts["start_day"] or facts["end_day"]):
         return
+    kind = "month" if view == "year" else "interval"
+    start, end = times
+    if task["plan_kind"] == "none" and (not start or not end or start == end):
+        # An unplanned point can match just one cell. Confirm its UTC bounds:
+        # a skipped civil date can place local midnight in a different cell.
+        day = facts["start_day"] or facts["end_day"]
+        if day and view == "year":
+            day = day.replace(day=1)
+        if day in days and days[day].matches(task, times):
+            yield day, kind
+            return
     for day, cell in days.items():
         if cell.matches(task, times):
-            yield day, "month" if view == "year" else "interval"
+            yield day, kind
 
 
 def sort_key(task, facts, view, moment):
