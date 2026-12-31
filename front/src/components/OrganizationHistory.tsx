@@ -1,9 +1,10 @@
 import { watchRefresh } from "../lib/observe";
 import { secondaryButton } from "./buttons";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSubmission } from "../hooks/submission";
-import { api, write } from "../data/session";
+import { recoveryScope, write } from "../data/session";
+import { useItemPoll } from "../hooks/item-poll";
 import { useLibrary } from "../data/context";
 import { ErrorMessage } from "./Primitives";
 
@@ -25,19 +26,37 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
   const { reload } = useLibrary();
   const [items, setItems] = useState<Change[]>([]);
   const { busy, error, setError, submit } = useSubmission();
-  const load = async () =>
-    setItems(
-      (
-        await api<{ items: Change[] }>(
-          "/ai/organization/operations" + (noteId ? `?note_id=${noteId}` : ""),
-        )
-      ).items,
-    );
+  const { access, current, refresh } = useItemPoll<Change>(
+    "/ai/organization/operations" + (noteId ? `?note_id=${noteId}` : ""),
+    (items, message) => {
+      if (items) setItems(items);
+      else setError(message);
+    },
+  );
+  useLayoutEffect(() => {
+    setItems((old) => old.length ? [] : old);
+    setError("");
+  }, [current]);
   useEffect(() => {
-    const update = () => void load().catch((e) => setError(e.message));
-    update();
-    return watchRefresh(update, ["gulunote:organization"]);
-  }, [noteId]);
+    void refresh();
+    return watchRefresh(refresh, ["gulunote:organization"]);
+  }, [current]);
+
+  function undo(id: string) {
+    if (!current()) return;
+    return submit(async () => {
+      try {
+        await write(`/ai/organization/operations/${id}/undo`);
+        if (access !== recoveryScope()) return;
+        await reload();
+        if ((await refresh()) !== false && access === recoveryScope())
+          window.dispatchEvent(new Event("gulunote:organization"));
+      } catch (e) {
+        if (current()) throw e;
+      }
+    });
+  }
+
   return (
     <section className="organization-history">
       <h3>整理记录</h3>
@@ -63,13 +82,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
           {item.can_undo &&
             secondaryButton(
               "撤销本次整理",
-              () =>
-                submit(async () => {
-                  await write(`/ai/organization/operations/${item.id}/undo`);
-                  await reload();
-                  await load();
-                  window.dispatchEvent(new Event("gulunote:organization"));
-                }),
+              () => undo(item.id),
               busy,
             )}
         </article>

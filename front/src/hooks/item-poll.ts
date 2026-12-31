@@ -24,6 +24,8 @@ export function useItemPoll<T>(
     if (!current() || (active && !active()) || request <= view.shown) return;
     view.shown = request;
     apply(items, message);
+    // An ignored response has no result. Only a failed read returns false.
+    return !!items;
   }
   function poll(repeat = true) {
     let active = true;

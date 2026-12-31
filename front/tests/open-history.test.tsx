@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { pageRoot, walk } from "./react-host";
 import { registerConfirm } from "../src/lib/confirm";
+import { OrganizationHistory } from "../src/components/OrganizationHistory";
+import { ErrorMessage } from "../src/components/Primitives";
 import { ProviderChoice } from "../src/components/ProviderChoice";
 import { ScopePicker } from "../src/components/ScopePicker";
 import { Assistant } from "../src/pages/Assistant";
@@ -184,6 +186,63 @@ it.each(["library", "epoch"] as const)(
     expect(page.api).not.toHaveBeenCalled();
   },
 );
+
+function Operations({ noteId }: { noteId?: string }) {
+  nodes = walk(OrganizationHistory({ noteId }));
+  return null;
+}
+
+const applied = (title: string) => ({
+  items: [{
+    id: title, note_id: "n", created_at: "2026-01-01", can_undo: true,
+    payload_json: { title, added_tag_ids: [], before: {}, after: {} },
+  }],
+});
+
+it.each(["success", "failure"])(
+  "keeps a later organization refresh when an older %s arrives last",
+  async (outcome) => {
+    setup();
+    let finish!: () => void;
+    page.api.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => outcome === "success" ? resolve(applied("stale")) : reject(Error("stale"));
+    })).mockResolvedValue(applied("current"));
+    await act(async () => root.render(<Operations noteId="n" />));
+    await act(async () => { window.dispatchEvent(new Event("gulunote:organization")); });
+    expect(nodes).toContain("current");
+    await act(async () => finish());
+    expect(nodes).toContain("current");
+    expect(nodes).not.toContain("stale");
+    expect(slot(ErrorMessage).message).toBe("");
+  },
+);
+
+it("retires organization titles and undo callbacks when the note or access changes", async () => {
+  setup();
+  page.write.mockReset();
+  const render = (noteId: string) => act(async () => root.render(<Operations noteId={noteId} />));
+  page.api.mockResolvedValueOnce(applied("first"));
+  await render("n");
+  expect(nodes).toContain("first");
+  const undo = slot("button").onClick;
+  let finish!: (data: unknown) => void;
+  page.api.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  await render("different");
+  expect(nodes).not.toContain("first");
+  page.api.mockResolvedValueOnce(applied("second"));
+  await act(async () => {
+    page.scope = "lib.new.1";
+    page.listeners.forEach((notify) => notify());
+  });
+  await act(async () => finish(applied("late")));
+  expect(nodes).toContain("second");
+  expect(nodes).not.toContain("late");
+  await act(async () => undo());
+  expect(page.write).not.toHaveBeenCalled();
+  expect(page.api.mock.calls.map(([path]) => path)).toEqual(
+    ["n", "different", "different"].map((id) => "/ai/organization/operations?note_id=" + id),
+  );
+});
 
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
