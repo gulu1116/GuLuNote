@@ -38,7 +38,7 @@ const page = vi.hoisted(() => ({
   },
 }));
 vi.mock("../src/data/context", () => ({
-  useLibrary: () => ({ data: page.data }),
+  useLibrary: () => ({ data: page.data, reload: async () => {} }),
 }));
 vi.mock("../src/data/session", () => ({
   api: page.api,
@@ -243,6 +243,33 @@ it("retires organization titles and undo callbacks when the note or access chang
     ["n", "different", "different"].map((id) => "/ai/organization/operations?note_id=" + id),
   );
 });
+
+it.each([true, false])(
+  "reads each organization history once after undo and preserves local read failure (%s)",
+  async (success) => {
+    setup();
+    page.write.mockReset().mockResolvedValue({});
+    page.api.mockResolvedValue(applied("original"));
+    const buttons: (() => Promise<void>)[] = [];
+    const errors: string[] = [];
+    function History({ id }: { id: number }) {
+      nodes = walk(OrganizationHistory({ noteId: id ? "n" : undefined }));
+      buttons[id] = slot("button")?.onClick;
+      errors[id] = slot(ErrorMessage).message;
+      return null;
+    }
+    await act(async () => root.render(<><History id={0} /><History id={1} /></>));
+    page.api.mockClear();
+    if (!success) page.api.mockRejectedValueOnce(Error("read failed"));
+    await act(async () => buttons[1]());
+    expect(page.write).toHaveBeenCalledWith("/ai/organization/operations/original/undo");
+    expect(page.api.mock.calls.map(([url]) => url)).toEqual([
+      "/ai/organization/operations?note_id=n",
+      ...(success ? ["/ai/organization/operations"] : []),
+    ]);
+    expect(errors).toEqual(["", success ? "" : "read failed"]);
+  },
+);
 
 afterEach(async () => {
   if (root) await act(async () => root.unmount());

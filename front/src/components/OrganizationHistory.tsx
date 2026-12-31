@@ -1,6 +1,6 @@
 import { watchRefresh } from "../lib/observe";
 import { secondaryButton } from "./buttons";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSubmission } from "../hooks/submission";
 import { recoveryScope, write } from "../data/session";
@@ -37,10 +37,15 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
     setItems((old) => old.length ? [] : old);
     setError("");
   }, [current]);
+  // Undo waits for this view's read before notifying other views.
+  const notice = useMemo(() => new Event("gulunote:organization"), [current]);
   useEffect(() => {
     void refresh();
-    return watchRefresh(refresh, ["gulunote:organization"]);
-  }, [current]);
+    const update = (event?: Event) => {
+      if (event !== notice) void refresh();
+    };
+    return watchRefresh(update, ["gulunote:organization"]);
+  }, [notice]);
 
   function undo(id: string) {
     if (!current()) return;
@@ -50,7 +55,7 @@ export function OrganizationHistory({ noteId }: { noteId?: string }) {
         if (access !== recoveryScope()) return;
         await reload();
         if ((await refresh()) !== false && access === recoveryScope())
-          window.dispatchEvent(new Event("gulunote:organization"));
+          window.dispatchEvent(notice);
       } catch (e) {
         if (current()) throw e;
       }
