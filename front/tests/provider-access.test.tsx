@@ -100,3 +100,46 @@ it("does not continue a configuration write into another access or create it twi
   ]);
   expect(field()).toBeUndefined();
 });
+
+it.each(["configuration", "credentials"])(
+  "keeps edits made while saving the earlier %s",
+  async (stage) => {
+    let finish!: () => void;
+    const reply = { id: "service", revision: "1" };
+    session.write.mockImplementation(async (path: string) => {
+      if ((stage === "configuration") === (path === "/providers"))
+        await new Promise<void>((resolve) => { finish = resolve; });
+      return reply;
+    });
+    await submit();
+    await act(async () => field().onChange({ target: { value: "new-placeholder" } }));
+    await act(async () => finish());
+    expect(session.write).toHaveBeenCalledTimes(2);
+    expect(field()?.value).toBe("new-placeholder");
+    expect(session.dirty).toHaveBeenLastCalledWith(true);
+    session.write.mockResolvedValue(reply);
+    await submit();
+    expect(session.write.mock.calls.map(([url]) => url)).toEqual([
+      "/providers", "/providers/service/credentials", "/providers/service", "/providers/service/credentials",
+    ]);
+    expect(field()).toBeUndefined();
+  },
+);
+
+it("retains a renamed draft without replaying an acknowledged credential", async () => {
+  let finish!: () => void;
+  const reply = { id: "service", revision: "1" };
+  session.write.mockResolvedValue(reply).mockImplementationOnce(() =>
+    new Promise((resolve) => { finish = () => resolve(reply); }),
+  );
+  const name = () => nodes.find((n) => n.props?.["aria-label"] === "服务名称")?.props;
+  await submit();
+  await act(async () => name().onChange({ target: { value: "next" } }));
+  await act(async () => finish());
+  expect(name()?.value).toBe("next");
+  expect(field()?.value).toBe("");
+  await submit();
+  expect(session.write.mock.calls.map(([url]) => url)).toEqual([
+    "/providers", "/providers/service/credentials", "/providers/service",
+  ]);
+});

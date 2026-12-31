@@ -45,10 +45,18 @@ export function ProviderSettings(props: ProviderProps) {
   // Keep unfinished entries only in memory, for the lifetime of this settings tab.
   const [drafts, setDrafts] = useState(() => new Map<string, typeof empty>());
   const [pending] = useState(() => new Map<string, Promise<void>>());
-  function setForm(value?: typeof empty) {
+  function setForm(value?: typeof empty, submitted?: typeof empty) {
     setDrafts((previous) => {
       const next = new Map(previous);
-      if (value) next.set(access, value);
+      const editing = previous.get(access);
+      if (submitted && editing && editing !== submitted) {
+        // Acknowledge the saved ID and key without discarding more recent input.
+        next.set(access, {
+          ...editing,
+          id: value?.id ?? submitted.id,
+          key: !value && editing.key === submitted.key ? "" : editing.key,
+        });
+      } else if (value) next.set(access, value);
       else next.delete(access);
       return next;
     });
@@ -73,7 +81,7 @@ function ProviderPanel({
   current: () => boolean;
   pending: Map<string, Promise<void>>;
   draft?: typeof empty;
-  setForm: (value?: typeof empty) => void;
+  setForm: (value?: typeof empty, submitted?: typeof empty) => void;
 }) {
   const [items, setItems] = useState<Provider[]>([]),
     [local, setLocal] = useState(false),
@@ -554,8 +562,9 @@ function ProviderPanel({
                   },
                   original ? "PUT" : "POST",
                 );
+                const saved = { ...form, id: p.id };
                 if (secret) {
-                  setForm({ ...form, id: p.id });
+                  setForm(saved, form);
                   if (!current()) return;
                   await write(`/providers/${p.id}/credentials`, {
                     expected_revision: p.revision,
@@ -563,7 +572,7 @@ function ProviderPanel({
                     secret,
                   });
                 }
-                setForm();
+                setForm(undefined, secret ? saved : form);
                 if (!current()) return;
                 rememberProvider(p.id);
                 setSelected(p.id);
