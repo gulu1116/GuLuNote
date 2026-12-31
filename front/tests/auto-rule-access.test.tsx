@@ -20,7 +20,7 @@ vi.mock("../src/data/context", () => ({
 vi.mock("../src/data/session", () => ({
   api: (path: string) => session.read(path),
   write: session.write,
-  connect: vi.fn(),
+  connect: async () => ({ sections: [{ code: "inbox", root_folder_id: "inbox" }] }),
   libraryScope: () => session.library,
   recoveryScope: () => session.library + ".1",
   subscribeSession: (update: () => void) => {

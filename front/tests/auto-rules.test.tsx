@@ -10,6 +10,7 @@ const rules = {
   automation: false,
   verified: ["p"],
 };
+const sectionsRequest = vi.fn();
 const firstId = vi.fn(() => "a");
 const folders = [
   {
@@ -30,11 +31,11 @@ vi.mock("../src/data/context", () => ({
 vi.mock("../src/data/session", () => ({
   api: async (path: string) =>
     path === "/sections"
-      ? { items: roots }
+      ? sectionsRequest()
       : path === "/providers"
         ? { items: [{ id: "u" }, { id: "p" }] }
         : { ...rules },
-  connect: vi.fn(),
+  connect: async () => ({ sections: roots }),
   libraryScope: () => "lib.a",
   subscribeSession: () => () => {},
   recoveryScope: () => "lib.a.1",
@@ -46,6 +47,7 @@ afterEach(() => {
 
 it("keeps rule choices current on refresh and excludes the source and pending folders", async () => {
   rules.ai = rules.automation = false;
+  sectionsRequest.mockReturnValue({ items: roots });
   const root = testRoot();
   const onEnable = vi.fn();
   let nodes: any[] = [];
@@ -102,5 +104,6 @@ it("keeps rule choices current on refresh and excludes the source and pending fo
   );
   await act(() => name.props.onChange({ target: { value: "新规则" } }));
   expect(firstId).not.toHaveBeenCalled();
+  expect(sectionsRequest).not.toHaveBeenCalled();
   await act(() => root.unmount());
 });

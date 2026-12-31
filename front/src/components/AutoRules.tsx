@@ -8,7 +8,7 @@ import { api, write, connect, recoveryScope, libraryScope } from "../data/sessio
 import { scopeKey } from "../data/operations";
 import { useAccessView } from "../hooks/access-view";
 import { useLibrary } from "../data/context";
-import { readSections, rootFolderId, type SectionRoot } from "../data/sections";
+import { rootFolderId, type SectionRoot } from "../data/sections";
 import { sectionNames } from "../data/types";
 import { folderPath } from "../lib/domain";
 import { type Provider, watchProviders } from "../lib/providers";
@@ -73,9 +73,12 @@ export function AutoRules({
   saving: boolean;
 }) {
   const { data } = useLibrary();
-  const [rules, setRules] = useState<Listing>(),
-    [providers, setProviders] = useState<Provider[]>([]),
-    [roots, setRoots] = useState<SectionRoot[]>([]);
+  const [catalog, setCatalog] = useState<{
+    rules: Listing;
+    providers: Provider[];
+    roots: SectionRoot[];
+  }>();
+  const { rules, providers = [], roots = [] } = catalog ?? {};
   const { current } = useAccessView(endpoint);
   const library = libraryScope();
   const [drafts, setDrafts] = useState(() => new Map<string, typeof empty>());
@@ -83,7 +86,7 @@ export function AutoRules({
   function setForm(next?: typeof empty) {
     setDrafts((old) => {
       // A late save may retire only the draft that was actually submitted.
-      if (!next && old.get(library) !== form) return old;
+      if (!next && (!form || old.get(library) !== form)) return old;
       const changes = new Map(old);
       if (next) changes.set(library, next);
       else changes.delete(library);
@@ -95,9 +98,7 @@ export function AutoRules({
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
-    setRules(undefined);
-    setProviders([]);
-    setRoots([]);
+    setCatalog(undefined);
     setPreview(undefined);
     setError("");
     setMessage("");
@@ -120,16 +121,13 @@ export function AutoRules({
       if (!valid()) return;
     }
     try {
-      const [r, p, s] = await Promise.all([
+      const [rules, services, session] = await Promise.all([
         api<Listing>(endpoint),
         api<{ items: Provider[] }>("/providers"),
-        readSections(),
         connect(),
       ]);
       if (!valid()) return;
-      setRules(r);
-      setProviders(p.items);
-      setRoots(s.items);
+      setCatalog({ rules, providers: services.items, roots: session.sections });
     } catch (e) {
       if (valid()) throw e;
     }
