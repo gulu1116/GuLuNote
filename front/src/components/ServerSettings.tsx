@@ -125,6 +125,7 @@ function ProviderPanel({
     });
     setLocal(b.capabilities.management);
     setLoaded(true);
+    return r.items;
   };
   useEffect(() => {
     // On a quick return, wait for the earlier account change before allowing a retry.
@@ -547,20 +548,26 @@ function ProviderPanel({
                 const secret = form.key.trim();
                 if (form.key && !/^[!-~]+$/.test(secret))
                   throw Error("请仅粘贴 API Key，不要包含空格、前缀或换行。");
+                // An acknowledged creation is still an edit if the follow-up list failed.
+                const target = form.id && !original
+                  ? (await load())?.find((p) => p.id === form.id)
+                  : original;
+                if (!current()) return;
+                if (form.id && !target) throw Error("请先选择模型配置");
                 const p = await write(
-                  original ? `/providers/${original.id}` : "/providers",
+                  target ? `/providers/${target.id}` : "/providers",
                   {
                     display_name: form.name.trim() || "API 服务",
                     kind: form.kind,
                     endpoint: form.kind === "codex" ? "" : form.endpoint.trim(),
                     model: form.model.trim(),
                     parameters: {
-                      ...original?.parameters_json,
+                      ...target?.parameters_json,
                       agent_mode: form.agent,
                     },
-                    ...(original ? { expected_revision: original.revision } : {}),
+                    ...(target ? { expected_revision: target.revision } : {}),
                   },
-                  original ? "PUT" : "POST",
+                  target ? "PUT" : "POST",
                 );
                 const saved = { ...form, id: p.id };
                 if (secret) {

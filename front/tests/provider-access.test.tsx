@@ -8,11 +8,12 @@ const session = vi.hoisted(() => ({
   access: "one.a.1",
   updates: new Set<() => void>(),
   write: vi.fn(),
+  lookup: vi.fn(),
   dirty: vi.fn(),
 }));
 vi.mock("../src/data/session", () => ({
   connect: async () => ({ capabilities: { management: true } }),
-  api: async () => ({
+  api: async () => session.lookup() ?? ({
     items: [{
       id: "service", display_name: session.access, kind: "mock",
       revision: "1", parameters_json: {}, key_configured: true,
@@ -57,6 +58,7 @@ const submit = () =>
 beforeEach(async () => {
   session.access = "one.a.1";
   session.write.mockReset();
+  session.lookup.mockReset();
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   root = testRoot();
   await act(async () => root.render(<Settings />));
@@ -142,4 +144,25 @@ it("retains a renamed draft without replaying an acknowledged credential", async
   expect(session.write.mock.calls.map(([url]) => url)).toEqual([
     "/providers", "/providers/service/credentials", "/providers/service",
   ]);
+});
+
+it.each([true, false])("never recreates a service after its refresh fails (available %s)", async (available) => {
+  const created = { id: "created", revision: "1" };
+  session.write.mockResolvedValue(created)
+    .mockResolvedValueOnce(created)
+    .mockRejectedValueOnce(Error("credential write failed"));
+  session.lookup.mockRejectedValueOnce(Error("refresh failed")).mockResolvedValue({
+    items: available ? [{
+      ...created, kind: "mock", display_name: "created", parameters_json: {},
+    }] : [],
+  });
+  await submit();
+  expect(field().value).toBe("synthetic");
+  await submit();
+  expect(session.write.mock.calls.map(([path]) => path)).toEqual([
+    "/providers", "/providers/created/credentials",
+    ...(available ? ["/providers/created", "/providers/created/credentials"] : []),
+  ]);
+  if (available) expect(field()).toBeUndefined();
+  else expect(field().value).toBe("synthetic");
 });
