@@ -1,5 +1,4 @@
 import type { Authorization, LibraryScope } from "./operations";
-import { sha256 } from "./sha256";
 import { uid } from "./types";
 
 export function describeFile(file: File) {
@@ -94,13 +93,4 @@ export function replaceAnchor(
   const { from, to, label } = prepareAnchor(source, slot, noteId, epoch);
   const link = assetId ? `${label}(asset:${assetId})` : "";
   return source.slice(0, from) + link + source.slice(to);
-}
-export async function checksum(file: Blob) {
-  const bytes = await file.arrayBuffer();
-  const digest = crypto.subtle
-    ? await crypto.subtle.digest("SHA-256", bytes)
-    : sha256(bytes);
-  return [...new Uint8Array(digest)]
-    .map((n) => n.toString(16).padStart(2, "0"))
-    .join("");
 }

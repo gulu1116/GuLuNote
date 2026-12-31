@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import { sha256 } from "../src/data/sha256";
-import { checksum } from "../src/data/upload-anchor";
+import { checksum, sha256 } from "../src/data/sha256";
 
 it.each([
   ["", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
@@ -11,6 +10,7 @@ it.each([
     expected,
   );
   expect(await checksum(blob)).toBe(expected);
+  expect(await checksum(await blob.arrayBuffer())).toBe(expected);
 });
 
 it("matches WebCrypto for unchanged Blob bytes and SHA-256 padding boundaries", async () => {
@@ -27,5 +27,6 @@ it("matches WebCrypto for unchanged Blob bytes and SHA-256 padding boundaries", 
     const expected = await crypto.subtle.digest("SHA-256", bytes);
     expect(new Uint8Array(sha256(bytes))).toEqual(new Uint8Array(expected));
     expect(await checksum(sample)).toBe(Buffer.from(expected).toString("hex"));
+    expect(await checksum(bytes)).toBe(Buffer.from(expected).toString("hex"));
   }
 });

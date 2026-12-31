@@ -3,7 +3,7 @@ import { sameAuthorization, sameScope, type Authorization, type LibraryScope } f
 import { noteLookup } from "../lib/domain";
 import { idSet, groupBy, indexById } from "../lib/group-by";
 import { openDB, type IDBPObjectStore } from "idb";
-import { checksum } from "./upload-anchor";
+import { checksum } from "./sha256";
 import { uid, type LibraryData, type Note } from "./types";
 export const local = openDB("gulunote-server-v1", 3, {
   upgrade(db) {
@@ -383,14 +383,19 @@ async function validContent(body: Note) {
   // The server's v1 content hash frames each UTF-8 field with its byte
   // length (backend/app/core/types.py). Opaque non-v1 hashes are compared above.
   if (body.contentHash && /^[0-9a-f]{64}$/.test(body.contentHash)) {
-    const fields: BlobPart[] = [new Uint8Array([1])];
-    for (const text of [body.title, body.body]) {
-      const bytes = new TextEncoder().encode(text);
-      const size = new DataView(new ArrayBuffer(8));
-      size.setBigUint64(0, BigInt(bytes.byteLength));
-      fields.push(size.buffer, bytes);
+    const encoder = new TextEncoder();
+    const title = encoder.encode(body.title);
+    const markdown = encoder.encode(body.body);
+    const bytes = new Uint8Array(1 + 8 + title.length + 8 + markdown.length);
+    bytes[0] = 1;
+    const sizes = new DataView(bytes.buffer);
+    let offset = 1;
+    for (const field of [title, markdown]) {
+      sizes.setBigUint64(offset, BigInt(field.length));
+      bytes.set(field, offset + 8);
+      offset += 8 + field.length;
     }
-    return (await checksum(new Blob(fields))) === body.contentHash;
+    return (await checksum(bytes.buffer)) === body.contentHash;
   }
   return true;
 }

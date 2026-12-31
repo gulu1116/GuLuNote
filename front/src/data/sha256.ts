@@ -74,3 +74,13 @@ export function sha256(input: ArrayBuffer) {
   state.forEach((word, i) => digest.setUint32(i * 4, word));
   return digest.buffer;
 }
+
+export async function checksum(source: Blob | ArrayBuffer) {
+  const bytes = source instanceof ArrayBuffer ? source : await source.arrayBuffer();
+  const digest = crypto.subtle
+    ? await crypto.subtle.digest("SHA-256", bytes)
+    : sha256(bytes);
+  return [...new Uint8Array(digest)]
+    .map((n) => n.toString(16).padStart(2, "0"))
+    .join("");
+}

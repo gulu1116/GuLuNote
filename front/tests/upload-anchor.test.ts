@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
+import { checksum } from "../src/data/sha256";
 import {
   anchor,
   prepareAnchor,
   marker,
   placeholders,
   replaceAnchor,
-  checksum,
   describeFile,
   uploadStatusPath,
 } from "../src/data/upload-anchor";

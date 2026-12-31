@@ -4093,7 +4093,8 @@ it.each(["late", "empty", "reverse", "single", "local"])(
 it.each(["created", "received", "finalized"])(
   "cancels unfinished ordinary uploads but keeps linked attachments (%s)",
   async (state) => {
-    const { anchor, checksum } = await import("../src/data/upload-anchor");
+    const { anchor } = await import("../src/data/upload-anchor");
+    const { checksum } = await import("../src/data/sha256");
     const { local } = await import("../src/data/note-cache");
     const db = await local;
     const editor = openEditor((await server.loadServer()).notes[0]);
@@ -4625,7 +4626,7 @@ it.each(["pin", "metadata", "undo", "restore", "content"])(
 
 it("keeps the uploaded asset ID when a sync races the final read", async () => {
   const file = new File(["image"], "test.png", { type: "image/png" });
-  const { checksum } = await import("../src/data/upload-anchor");
+  const { checksum } = await import("../src/data/sha256");
   const hash = await checksum(file);
   let uploads = 0;
   const verify = raceReadBack((url) => {
@@ -4856,6 +4857,11 @@ it.each(["offline", "receipt", "503", "wrong id", "empty", "epoch", "revoked"])(
     const slot = slots.mock.calls.find(([key]) =>
       key.startsWith("gulunote.create."),
     )![0];
+    const legacy = new Blob([
+      JSON.stringify([input.section, input.folderId || null, input.title, input.body]),
+    ]);
+    const digest = await crypto.subtle.digest("SHA-256", await legacy.arrayBuffer());
+    expect(slot).toBe("gulunote.create." + Buffer.from(digest).toString("hex"));
     const saved = sessionStorage.getItem(slot);
     const early = [...navigation];
     committed = false;

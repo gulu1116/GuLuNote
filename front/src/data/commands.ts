@@ -35,7 +35,7 @@ import {
   type Task,
   uid,
 } from "./types";
-import { checksum } from "./upload-anchor";
+import { checksum } from "./sha256";
 
 // A dialog may still hold the original revision while its visible row refreshes.
 export function patchNote(note: Note, patch: NotePatch, original = note) {
@@ -171,18 +171,15 @@ export function createOnce(note: Note) {
     intent = (async () => {
       // The local placeholder ID changes on another click. Only persist the
       // scope, operation number and committed ID, never the title or body.
+      const identity = JSON.stringify([
+        note.section,
+        note.folderId || null,
+        params.title,
+        params.markdown,
+      ]);
       const slot =
         "gulunote.create." +
-        (await checksum(
-          new Blob([
-            JSON.stringify([
-              note.section,
-              note.folderId || null,
-              params.title,
-              params.markdown,
-            ]),
-          ]),
-        ));
+        (await checksum(new TextEncoder().encode(identity).buffer));
       const saved = sessionStorage.getItem(slot);
       const proof = saved
         ? JSON.parse(saved)

@@ -3,7 +3,8 @@ import { atomicWrite, startWrite } from "./idb";
 import { receiptPath, sameScope, type Authorization } from "./operations";
 import { activeAuthorization, api, connect, write } from "./session";
 import { today, uid } from "./types";
-import { checksum, describeFile, uploadStatusPath } from "./upload-anchor";
+import { describeFile, uploadStatusPath } from "./upload-anchor";
+import { checksum } from "./sha256";
 
 export const updated = () =>
   window.dispatchEvent(new Event("gulunote:captures"));
