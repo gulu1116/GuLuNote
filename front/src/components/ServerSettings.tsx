@@ -40,7 +40,7 @@ type ProviderProps = {
   onDirtyChange: (dirty: boolean) => void;
 };
 
-export function ProviderSettings(props: ProviderProps) {
+function useProviderDraft() {
   const { access, current } = useAccessView("providers");
   // Keep unfinished entries only in memory, for the lifetime of this settings tab.
   const [drafts, setDrafts] = useState(() => new Map<string, typeof empty>());
@@ -61,28 +61,17 @@ export function ProviderSettings(props: ProviderProps) {
       return next;
     });
   }
-  return (
-    <ProviderPanel
-      key={access}
-      {...props}
-      access={access}
-      current={current}
-      pending={pending}
-      draft={drafts.get(access)}
-      setForm={setForm}
-    />
-  );
+  return { access, current, pending, draft: drafts.get(access), setForm };
+}
+
+export function ProviderSettings(props: ProviderProps) {
+  const draft = useProviderDraft();
+  return <ProviderPanel key={draft.access} {...props} {...draft} />;
 }
 
 function ProviderPanel({
   enabled, saving, onEnable, onDirtyChange, access, current, pending, draft, setForm,
-}: ProviderProps & {
-  access: string;
-  current: () => boolean;
-  pending: Map<string, Promise<void>>;
-  draft?: typeof empty;
-  setForm: (value?: typeof empty, submitted?: typeof empty) => void;
-}) {
+}: ProviderProps & ReturnType<typeof useProviderDraft>) {
   const [items, setItems] = useState<Provider[]>([]),
     [local, setLocal] = useState(false),
     [busy, setBusy] = useState(false),
@@ -91,6 +80,8 @@ function ProviderPanel({
     [job, setJob] = useState("");
   const form = draft ?? empty;
   const showForm = !!draft && local;
+  const field = (key: "name" | "endpoint" | "key" | "model") =>
+    bindValue(form[key], (value) => setForm({ ...form, [key]: value }));
   const [selected, setSelected] = useState("");
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -277,6 +268,27 @@ function ProviderPanel({
     setMessage("");
     setError("");
   };
+  function addService(label: string, start: () => void) {
+    return (
+      <button className="secondary" disabled={busy} onClick={start}>
+        <Icon name="plus" />
+        {label}
+      </button>
+    );
+  }
+  function removal(label: string, message: string, run: () => Promise<void>, title = label) {
+    return (
+      <button
+        role="menuitem"
+        className="danger"
+        onClick={async () => {
+          if (await confirmDanger(title, message, label)) void act(run);
+        }}
+      >
+        {label}
+      </button>
+    );
+  }
   const more = p && local && (
     <>
       <button
@@ -308,51 +320,26 @@ function ProviderPanel({
                 )}
             </>
           )}
-          {p.key_configured && (
-            <button
-              role="menuitem"
-              className="danger"
-              onClick={async () => {
-                if (
-                  await confirmDanger(
-                    "清除密钥",
-                    "清除「" +
-                      p.display_name +
-                      "」的 API Key？之后需要重新填写。",
-                  )
-                )
-                  void act(async () => {
-                    await write(`/providers/${p.id}/credentials`, {
-                      expected_revision: p.revision,
-                      action: "clear",
-                    });
-                  });
-              }}
-            >
-              清除密钥
-            </button>
-          )}
-          <button
-            role="menuitem"
-            className="danger"
-            onClick={async () => {
-              if (
-                await confirmDanger(
-                  "删除服务配置",
-                  "删除「" + p.display_name + "」？相关请求会停止。",
-                  "删除配置",
-                )
-              )
-                void act(async () => {
-                  await write(`/providers/${p.id}/delete`, {
-                    expected_revision: p.revision,
-                  });
-                  if (current() && savedProvider() === p.id) rememberProvider();
+          {p.key_configured &&
+            removal(
+              "清除密钥",
+              "清除「" + p.display_name + "」的 API Key？之后需要重新填写。",
+              async () => {
+                await write(`/providers/${p.id}/credentials`, {
+                  expected_revision: p.revision,
+                  action: "clear",
                 });
-            }}
-          >
-            删除配置
-          </button>
+              },
+            )}
+          {removal(
+            "删除配置",
+            "删除「" + p.display_name + "」？相关请求会停止。",
+            async () => {
+              await write(`/providers/${p.id}/delete`, { expected_revision: p.revision });
+              if (current() && savedProvider() === p.id) rememberProvider();
+            },
+            "删除服务配置",
+          )}
         </AnchoredMenu>
       )}
     </>
@@ -491,27 +478,11 @@ function ProviderPanel({
           )}
           {local && enabled && (
             <div className="service-additions">
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => {
-                  setForm(empty);
-                  setError("");
-                }}
-              >
-                <Icon name="plus" />
-                添加 API 服务
-              </button>
-              {p && (!codex || !!p.model) && (
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => choose("")}
-                >
-                  <Icon name="plus" />
-                  添加 Codex 账号
-                </button>
-              )}
+              {addService("添加 API 服务", () => {
+                setForm(empty);
+                setError("");
+              })}
+              {p && (!codex || !!p.model) && addService("添加 Codex 账号", () => choose(""))}
             </div>
           )}
         </>
@@ -594,8 +565,7 @@ function ProviderPanel({
               <input
                 className="form-input"
                 aria-label="服务名称"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                {...field("name")}
               />
             </label>
             {form.kind !== "codex" && (
@@ -609,10 +579,7 @@ function ProviderPanel({
                     type="url"
                     placeholder="例如 https://api.openai.com/v1"
                     required
-                    value={form.endpoint}
-                    onChange={(e) =>
-                      setForm({ ...form, endpoint: e.target.value })
-                    }
+                    {...field("endpoint")}
                   />
                 </label>
                 <p className="inline-note">
@@ -632,8 +599,7 @@ function ProviderPanel({
                         ? "留空保留已有密钥；更换地址需重填"
                         : "填写服务商提供的密钥"
                     }
-                    value={form.key}
-                    onChange={(e) => setForm({ ...form, key: e.target.value })}
+                    {...field("key")}
                   />
                 </label>
               </>
@@ -644,8 +610,7 @@ function ProviderPanel({
                 className="form-input"
                 aria-label="模型"
                 placeholder="可稍后从列表选择"
-                value={form.model}
-                onChange={(e) => setForm({ ...form, model: e.target.value })}
+                {...field("model")}
               />
             </label>
             <label className="checkline">
