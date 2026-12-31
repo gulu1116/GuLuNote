@@ -43,6 +43,8 @@ import {
   sharedCursor,
   invalidateCursor,
   groupBodies,
+  keptNotes,
+  patchDetails,
   pinBundle,
   offlineBody,
   cacheMatches,
@@ -509,6 +511,8 @@ export async function refreshNotes(
     window?.tree ||
     removed.length > 0 ||
     patch.notes.some((n) => visible.get(n.id)?.revision !== n.revision);
+  const next = keptNotes(state.notes, selected);
+  for (const n of patch.notes) next.push({ ...n, cached });
   // No uncommitted window may become the module's visible state.
   publish({
     ...(window?.mergeTasks?.(state) ?? state),
@@ -516,18 +520,9 @@ export async function refreshNotes(
       state.listingGeneration && listingChanged
         ? ++listingGeneration
         : state.listingGeneration,
-    notes: [
-      ...state.notes.filter((n) => !selected.has(n.id)),
-      ...patch.notes.map((n) => ({ ...n, cached })),
-    ],
-    versions: [
-      ...state.versions.filter((v) => !selected.has(v.noteId)),
-      ...patch.versions,
-    ],
-    assets: [
-      ...state.assets.filter((a) => !selected.has(a.noteId)),
-      ...patch.assets,
-    ],
+    notes: next,
+    versions: patchDetails(state.versions, selected, patch.versions),
+    assets: patchDetails(state.assets, selected, patch.assets),
   });
   if (window) applied = { library, epoch, cursor: window.cursor };
   return state;
@@ -595,17 +590,15 @@ export async function ensureServerNote(
       state.notes.find((n) => n.id === id) !== note
     )
       throw Error("当前版本的正文尚未缓存，请联网后打开；没有写入空白内容。");
+    const selected = new Set([id]);
     return publish({
       ...state,
       notes: state.notes.map((n) =>
         n.id === id ? { ...saved.note, bodyLoaded: true, cached: true } : n,
       ),
-      versions: [
-        ...state.versions.filter((v) => v.noteId !== id),
-        ...saved.versions,
-      ],
+      versions: patchDetails(state.versions, selected, saved.versions),
       assets: saved.assets.length
-        ? [...state.assets.filter((a) => a.noteId !== id), ...saved.assets]
+        ? patchDetails(state.assets, selected, saved.assets)
         : state.assets,
     });
   }

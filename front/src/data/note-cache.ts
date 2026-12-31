@@ -101,6 +101,23 @@ export const cacheMatches = (
 type CacheData = Pick<LibraryData, "notes" | "versions" | "assets">;
 type BodyBundle = Pick<CacheData, "versions" | "assets"> & { note: Note };
 
+// A partial read replaces every row owned by a touched note. Preserve order on
+// both sides, even with duplicate IDs, and publish a fresh array on empty patches.
+export function keptNotes(rows: Note[], touched: ReadonlySet<string>) {
+  return touched.size ? rows.filter((row) => !touched.has(row.id)) : rows.slice();
+}
+
+export function patchDetails<T extends { noteId: string }>(
+  rows: T[],
+  touched: ReadonlySet<string>,
+  added: T[],
+) {
+  if (!touched.size) return rows.concat(added);
+  const next = rows.filter((row) => !touched.has(row.noteId));
+  for (const row of added) next.push(row);
+  return next;
+}
+
 export function groupBodies(data: Pick<CacheData, "versions" | "assets">) {
   const versions = groupBy(data.versions, (row) => row.noteId);
   const assets = groupBy(data.assets, (row) => row.noteId);
@@ -318,7 +335,7 @@ export async function rememberBodies(
       if (keep) for (const n of incoming.notes) touched.add(n.id);
       const base = previous || patch || undefined;
       const notes = keep
-        ? (base?.notes || []).filter((n) => !touched.has(n.id))
+        ? keptNotes(base?.notes || [], touched)
         : [];
       for (const n of incoming.notes) {
         const existing = priorNotes.get(n.id);
@@ -342,10 +359,7 @@ export async function rememberBodies(
         notes,
         versions: [],
         assets: keep
-          ? [
-              ...(base?.assets || []).filter((a) => !touched.has(a.noteId)),
-              ...incoming.assets,
-            ]
+          ? patchDetails(base?.assets || [], touched, incoming.assets)
           : incoming.assets,
       };
       await store.put(
