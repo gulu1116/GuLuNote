@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  ToolDraft, useField, useToolLink, useToolOperation, useToolScope,
+  ToolDraft, useField, useToolForm, useToolLink, useToolOperation, useToolScope,
 } from "../src/hooks/tool-draft";
 import { useRoutine } from "../src/routines/shared";
 import { testRoot } from "./react-host";
@@ -143,4 +143,25 @@ it("keeps unsent fields and a pending receipt only in their original tool and ac
   expect(title).toBe("");
   await open("first.b");
   expect(title).toBe("");
+});
+
+
+it("only closes the form that was open at submission, even for the same item", async () => {
+  root = testRoot();
+  let form!: ReturnType<typeof useToolForm>;
+  function Owner() {
+    form = useToolForm();
+    return null;
+  }
+  await act(async () => root.render(<Owner />));
+  const background = form.atSubmit();
+  form.ref({} as HTMLFormElement);
+  const original = form.atSubmit();
+  await act(async () => root.render(<Owner />));
+  expect(background()).toBe(false);
+  expect(original()).toBe(true);
+  form.ref(null);
+  form.ref({} as HTMLFormElement);
+  expect(original()).toBe(false);
+  expect(form.atSubmit()()).toBe(true);
 });

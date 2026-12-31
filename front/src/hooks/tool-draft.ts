@@ -51,7 +51,9 @@ export function useToolOperation() {
 // Normal submit, cancel and date selection still use the form's own defaults.
 export function useToolForm() {
   const draft = useContext(ToolDraft)?.fields;
-  return useCallback((form: HTMLFormElement | null) => {
+  const owner = useRef<HTMLFormElement | null>(null);
+  const ref = useCallback((form: HTMLFormElement | null) => {
+    owner.current = form;
     if (!form || !draft) return;
     const saved = draft.get("form") as FormData | undefined;
     if (saved) {
@@ -66,7 +68,14 @@ export function useToolForm() {
     }
     const access = recoveryScope();
     return () => {
+      owner.current = null;
       if (access !== recoveryScope()) draft.set("form", new FormData(form));
     };
   }, [draft]);
+  function atSubmit() {
+    // Escape and reopen can mount another form for the very same record.
+    const source = owner.current;
+    return () => source === owner.current;
+  }
+  return { ref, atSubmit };
 }

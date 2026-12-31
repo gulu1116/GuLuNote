@@ -675,9 +675,10 @@ export default function Focus() {
       {edit && (
         <Modal title="更正记录" onClose={() => setEdit(undefined)}>
           <form
-            ref={form}
+            ref={form.ref}
             className="rt rt-form"
             onSubmit={formSubmit(async (e) => {
+              const sameForm = form.atSubmit();
               const fields = new FormData(e.currentTarget),
                 start = shiftTime(
                   String(fields.get("start")),
@@ -686,17 +687,15 @@ export default function Focus() {
                 ),
                 end = shiftTime(String(fields.get("end")), edit.end, timezone);
               if (!start || !end) return setIssue("请输入库时区内的有效时间。");
-              if (
-                await submit({
-                  action: "correct",
-                  id: edit.id,
-                  revision: edit.revision,
-                  start,
-                  end,
-                  remark: fields.get("remark"),
-                })
-              )
-                setEdit(undefined);
+              const result = await submit({
+                action: "correct",
+                id: edit.id,
+                revision: edit.revision,
+                start,
+                end,
+                remark: fields.get("remark"),
+              });
+              if (result && sameForm()) setEdit(undefined);
             })}
           >
             <small>按 {timezone} 更正起止，保留原暂停区间。</small>

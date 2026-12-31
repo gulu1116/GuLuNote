@@ -1,4 +1,4 @@
-import { useField, useToolLink, useToolOperation } from "../hooks/tool-draft";
+import { useField, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
 import { secondaryButton, textButton } from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox, toggleOption } from "../components/options";
 import { moveDay } from "../lib/plan-date";
@@ -89,6 +89,7 @@ export default function Dates() {
   const { reload, notify } = useLibrary();
   const { current } = useAccessView("dates");
   const operation = useToolOperation();
+  const form = useToolForm();
   const item = useToolLink(params)?.get("item");
   async function refresh() {
     try {
@@ -112,6 +113,7 @@ export default function Dates() {
   }
   async function save(path: string, body: object, method = "POST") {
     if (busy || !current()) return;
+    const sameForm = form.atSubmit();
     const operation_id = operation.id([path, method, body]);
     lock(true);
     fail("");
@@ -123,7 +125,7 @@ export default function Dates() {
       );
       if (!current()) return;
       operation.clear();
-      close();
+      if (sameForm()) close();
       if (result.task_id) {
         notify(
           "已加入日程" + (result.skipped?.length ? "，已跳过过期提醒" : ""),
@@ -314,6 +316,7 @@ export default function Dates() {
           onClose={close}
         >
           <form
+            ref={form.ref}
             className="occasion-tool oc-form"
             onSubmit={formSubmit(() => {
               void (editing
@@ -412,6 +415,7 @@ export default function Dates() {
       {schedule && (
         <Modal title="加入日程" onClose={close}>
           <form
+            ref={form.ref}
             className="occasion-tool oc-form"
             onSubmit={formSubmit(() => {
               void save("/" + schedule.id + "/schedule", {

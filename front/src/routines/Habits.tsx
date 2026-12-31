@@ -125,6 +125,7 @@ export default function Habits() {
     } else setRetry({ day, create });
   }
   async function check(row: Habit, day: string, hit: boolean, remark = "") {
+    const sameForm = form.atSubmit();
     const result = await submit({
       action: "check",
       ...identity(row),
@@ -133,7 +134,7 @@ export default function Habits() {
       remark,
     });
     if (!result) return;
-    setRecord(undefined);
+    if (sameForm()) setRecord(undefined);
     setSelected(row.id);
     setMessage(day + " · " + row.title + (hit ? " 已打卡" : " 已撤销"));
     if (result.diary === "ask") setAsk(day);
@@ -502,7 +503,7 @@ export default function Habits() {
           onClose={() => { operation.clear(); setEditing(undefined); }}
         >
           <form
-            ref={form}
+            ref={form.ref}
             className="rt rt-form"
             onSubmit={formSubmit(async (e) => {
               const fields = new FormData(e.currentTarget);
@@ -523,10 +524,11 @@ export default function Habits() {
                 day: fields.get("from") || null,
                 weekdays: days,
               };
+              const sameForm = form.atSubmit();
               const result = await submit({ ...values, operation_id: operation.id(values) });
               if (result) {
                 operation.clear();
-                setEditing(undefined);
+                if (sameForm()) setEditing(undefined);
                 if (result.id) {
                   setWeek("");
                   setSelected(result.id);
@@ -624,7 +626,7 @@ export default function Habits() {
           onClose={() => setRecord(undefined)}
         >
           <form
-            ref={form}
+            ref={form.ref}
             className="rt rt-form"
             onSubmit={formSubmit((e) => {
               void check(
