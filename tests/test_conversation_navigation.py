@@ -168,3 +168,42 @@ def test_question_submission_fences_the_visible_configuration(client):
         ).status_code
         == 202
     )
+
+
+def test_rename_reads_one_owned_turn_and_optional_title_together(client, db, sql_calls):
+    from app.infrastructure.schema import jobs
+    from test_job_pages import seed_jobs
+
+    _, turns = seed_jobs(db, ["ai_question"] * 4)
+    sid, foreign, stale, unrelated = [r["session_id"] for r in turns]
+    row = turns[0]
+    current = dict(library_id=row["library_id"], epoch=row["epoch"])
+    with db.engine.begin() as conn:
+        conn.execute(sessions.insert(), [
+            dict(current, id=foreign, library_id=uid(), title="外库", updated_at=row["created_at"]),
+            dict(current, id=stale, epoch=uid(), title="未知世代", updated_at=row["created_at"]),
+        ])
+        conn.execute(jobs.update().where(jobs.c.id == turns[-1]["job_id"]).values(
+            payload_json={"request_id": uid()}
+        ))
+
+    def rename(id, title):
+        sql_calls.clear()
+        result = client.put(f"/api/v1/ai/sessions/{id}/title", json={
+            "title": title, "library_epoch": client.epoch, "operation_id": uid(),
+        })
+        reads = [q for q in sql_calls if q.startswith("SELECT") and "ai_session_metadata" in q]
+        assert len(reads) == 1 and "ai_requests" in reads[0]
+        return result
+
+    for title in ("  初次  ", " 改名 🌟 "):
+        saved = rename(sid, title)
+        assert saved.status_code == 200 and saved.json()["data"] == {"id": sid, "title": title.strip()}
+    for id in (foreign, stale, unrelated, uid()):
+        blocked = rename(id, "越界")
+        assert blocked.status_code == 404 and blocked.json()["error"]["code"] == "NOT_FOUND"
+    with db.snapshot() as conn:
+        titles = dict(conn.execute(select(sessions.c.id, sessions.c.title)).all())
+    assert titles == {sid: "改名 🌟", foreign: "外库", stale: "未知世代"}
+    assert client.get("/api/v1/ai/sessions?q=越界").json()["data"]["items"] == []
+    assert [r["id"] for r in client.get("/api/v1/ai/sessions").json()["data"]["items"]] == [sid]

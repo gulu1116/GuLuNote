@@ -198,12 +198,17 @@ _SNAPSHOTS = _with_snapshots(
 )
 
 
-def _page_snapshots(page, *fields):
-    return _with_snapshots(
+def page_requests(page, *fields):
+    """Resolve IDs already selected by readable_requests in the same statement."""
+    return (
         select(*fields).select_from(page)
         .join(requests, requests.c.id == page.c.id)
         .join(jobs, jobs.c.id == requests.c.job_id)
     )
+
+
+def _page_snapshots(page, *fields):
+    return _with_snapshots(page_requests(page, *fields))
 
 
 def _history_queries():

@@ -6,7 +6,8 @@ from sqlalchemy import select, update, func
 from app.core.types import Command, now, iso
 from app.core.errors import require
 from app.http import response, write_command
-from .history import job_summary, readable, readable_requests
+from .history import job_summary, page_requests, readable_requests
+from .request_jobs import SESSION_JOIN
 from .schema import requests, sessions
 from app.infrastructure.schema import jobs
 
@@ -49,23 +50,20 @@ def register(app):
                 .subquery()
             )
             title = func.coalesce(sessions.c.title, requests.c.question)
-            owner = (sessions.c.id == requests.c.session_id) & readable(sessions, lib)
+            # readable_requests excludes any session owned by another library or epoch.
             page = select(ranked.c.id, ranked.c.turn_count).where(ranked.c.position == 1)
             if term := q.strip():
                 page = (page.join(requests, requests.c.id == ranked.c.id)
-                        .outerjoin(sessions, owner).where(title.contains(term, autoescape=True)))
+                        .outerjoin(sessions, SESSION_JOIN).where(title.contains(term, autoescape=True)))
             page = (page.order_by(ranked.c.created_at.desc(), ranked.c.id.desc())
                     .offset(offset).limit(limit + 1).subquery())
             query = (
-                select(
-                    requests.c.session_id, requests.c.epoch, requests.c.created_at,
+                page_requests(
+                    page, requests.c.session_id, requests.c.epoch, requests.c.created_at,
                     requests.c.provider_id, requests.c.provider_revision, requests.c.scope_json,
                     page.c.turn_count, func.left(title, 128).label("session_title"), job_summary,
                 )
-                .select_from(page)
-                .join(requests, requests.c.id == page.c.id)
-                .join(jobs, jobs.c.id == requests.c.job_id)
-                .outerjoin(sessions, owner)
+                .outerjoin(sessions, SESSION_JOIN)
                 .order_by(*order)
             )
             rows = conn.execute(query).mappings().all()
@@ -96,35 +94,22 @@ def register(app):
     @app.put("/api/v1/ai/sessions/{id}/title")
     def rename(id: str, cmd: Rename, request: Request):
         def action(tx):
-            require(bool(cmd.title.strip()), "INVALID_INPUT", "对话名称不能为空", 422)
-            require(
-                tx.conn.scalar(
-                    select(requests.c.id)
-                    .where(
-                        readable(requests, tx.library),
-                        requests.c.kind == "question",
-                        requests.c.session_id == id,
-                    )
-                    .limit(1)
-                ),
-                "NOT_FOUND",
-                "对话不存在",
-                404,
-            )
-            row = (
-                tx.conn.execute(
-                    select(sessions).where(sessions.c.id == id, readable(sessions, tx.library))
-                )
-                .mappings()
-                .first()
-            )
-            values = {"title": cmd.title.strip(), "updated_at": now()}
-            if row:
+            title = cmd.title.strip()
+            require(bool(title), "INVALID_INPUT", "对话名称不能为空", 422)
+            row = tx.conn.execute(
+                readable_requests(tx.library, sessions.c.id)
+                .outerjoin(sessions, SESSION_JOIN)
+                .where(requests.c.kind == "question", requests.c.session_id == id)
+                .limit(1)
+            ).first()
+            require(row is not None, "NOT_FOUND", "对话不存在", 404)
+            values = {"title": title, "updated_at": now()}
+            if row.id is not None:
                 tx.conn.execute(update(sessions).where(sessions.c.id == id).values(**values))
             else:
                 tx.conn.execute(
                     sessions.insert().values(id=id, library_id=tx.lid, epoch=tx.epoch, **values)
                 )
-            return {"id": id, "title": values["title"]}
+            return {"id": id, "title": title}
 
         return write_command(request, cmd, action)

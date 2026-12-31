@@ -9,6 +9,7 @@ from .schema import requests, sessions
 
 
 ACTIVE_PAIR = requests.c.state.in_(ACTIVE_REQUESTS) & jobs.c.state.in_(ACTIVE_JOBS)
+SESSION_JOIN = sessions.c.id == requests.c.session_id
 
 
 def job_metadata(*exclude):
@@ -20,7 +21,7 @@ def job_metadata(*exclude):
 
 def foreign_session(library):
     return select(sessions.c.id).where(
-        sessions.c.id == requests.c.session_id, ~readable_epoch(sessions, library)
+        SESSION_JOIN, ~readable_epoch(sessions, library)
     ).correlate(requests).exists()
 
 
