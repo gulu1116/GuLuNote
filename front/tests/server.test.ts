@@ -2689,6 +2689,83 @@ it("never recreates a missing folder from a stale rename or move", async () => {
   expect(writes).toEqual(["新建"]);
 });
 
+it.each(["epoch", "authorization", "management", "same"])(
+  "keeps a queued folder creation in its original access during a refresh (%s)",
+  async (change) => {
+    await server.loadServer();
+    const base = fetch;
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith("/folders") && options.method === "POST") {
+        sent.push(JSON.parse(String(options.body)).library_epoch);
+        return Response.json({ data: { id: "assigned" } });
+      }
+      const res = await base(url, options);
+      if (!url.endsWith("/bootstrap")) return res;
+      const body = await res.json();
+      if (change === "authorization") body.data.authorization_version = "2";
+      if (change === "management") body.data.capabilities.management = false;
+      return Response.json(body);
+    });
+    if (change === "epoch") epoch = "epoch-b";
+    const refresh = server.loadServer();
+    const command = server.executeServer({
+      type: "folder.save", create: true,
+      folder: { id: "local", parentId: null, name: "原目录", section: "inbox" },
+    });
+    const result = await Promise.allSettled([refresh, command]);
+    expect(result[0].status).toBe("fulfilled");
+    expect(sent).toEqual(change === "same" ? ["epoch-a"] : []);
+    if (change === "same") await expect(command).resolves.toBeDefined();
+    else await expect(command).rejects.toThrow("权限已变化");
+  },
+);
+
+it.each(["recycle", "move"])(
+  "does not apply an old confirmation in a new session (%s)",
+  async (kind) => {
+    const base = fetch;
+    const writes: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+      const path = new URL(url, "http://localhost").pathname.replace("/api/v1", "");
+      if (path === "/folders/root-a/children")
+        return Response.json({ data: { items: [
+          { id: "dir", name: "目录", parent_id: "root-a", revision: "2" },
+        ] } });
+      if (path.endsWith("/impact") || path === "/recycle-previews")
+        return Response.json({ data: {
+          tree_revision: "1", expected_revision: "2", preview_token: "seen",
+          folders: 1, notes: 1, tasks: 1, descendants: 0,
+        } });
+      if (path.endsWith("/move") || path.endsWith("/trash")) {
+        writes.push(path);
+        return Response.json({ data: {} });
+      }
+      return base(url, options);
+    });
+    const [folder] = (await server.loadServer()).folders;
+    const { registerConfirm } = await import("../src/lib/confirm");
+    const confirming = vi.fn(async () => {
+      epoch = "epoch-b";
+      await server.connect();
+      return true;
+    });
+    const dispose = registerConfirm(confirming);
+    try {
+      const action = server.executeServer(kind === "move"
+        ? { type: "folder.save", folder: {
+            ...folder, parentId: "other", libraryEpoch: epoch, revision: "2", treeRevision: "1",
+          } }
+        : { type: "folder.delete", id: folder.id });
+      await expect(action).rejects.toThrow("权限已变化");
+      expect(confirming).toHaveBeenCalledTimes(1);
+      expect(writes).toEqual([]);
+    } finally {
+      dispose();
+    }
+  },
+);
+
 it("previews actual note and folder counts, aborts on cancel and submits only the reviewed token", async () => {
   const base = fetch;
   const log: string[] = [];

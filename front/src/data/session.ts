@@ -101,6 +101,10 @@ export const recoveryScope = () =>
     boot?.capabilities?.management,
   ]);
 
+export function checkAccess(access: string) {
+  if (access !== recoveryScope()) throw Error("权限已变化，请重新确认");
+}
+
 const sessionListeners = new Set<() => void>();
 export function subscribeSession(update: () => void) {
   sessionListeners.add(update);

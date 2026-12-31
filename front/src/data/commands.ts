@@ -18,7 +18,7 @@ import {
   readBackNote,
   settings,
 } from "./server";
-import { api, boot, connect, connection, write } from "./session";
+import { api, boot, checkAccess, connect, connection, recoveryScope, write } from "./session";
 import {
   CancelledSettings,
   saveSettings,
@@ -256,15 +256,20 @@ export function executeServer(c: Command): Promise<LibraryData> {
     return saveContent(c.session, { title: c.title, body: c.body }, c.manual)
       .then((id) => readBackNote(id, "edit"));
   }
-  const operation = commands.catch(() => {}).then(() => applyServer(c));
+  const access = boot ? recoveryScope() : undefined;
+  const operation = commands.catch(() => {}).then(() => applyServer(c, access));
   commands = operation;
   return operation;
 }
 async function applyServer(
   c: Exclude<Command, { type: "note.create" | "note.content" }>,
+  access?: string,
 ) {
   if (loadServer.pending()) await loadServer();
   if (!boot) await connect();
+  // A queued command must not inherit a later refresh's library or permissions.
+  if (access === undefined) access = recoveryScope();
+  else checkAccess(access);
   const id = "id" in c ? c.id : "";
 
   switch (c.type) {
@@ -294,6 +299,7 @@ async function applyServer(
             { name: f.name, expected_revision: rev },
             "PUT",
           );
+          checkAccess(access);
           rev = r.revision;
           tree = r.tree_revision;
         }
@@ -308,16 +314,17 @@ async function applyServer(
           ]
             .filter(([n]) => Number(n) > 0)
             .map(([n, unit]) => n + " " + unit);
-          if (
-            contents.length &&
-            !(await ask({
+          if (contents.length) {
+            checkAccess(access);
+            const confirmed = await ask({
               title: "移动文件夹",
               message: `将「${f.name}」连同其中内容一起移动。`,
               detail: ["包含 " + contents.join("、")],
               confirm: "移动",
-            }))
-          )
-            throw cancelled("已取消移动");
+            });
+            if (!confirmed) throw cancelled("已取消移动");
+          }
+          checkAccess(access);
           await write(`/folders/${f.id}/move`, {
             library_epoch: f.libraryEpoch,
             expected_revision: rev,
@@ -368,9 +375,9 @@ async function applyServer(
       ];
       const name = kind === "notes" ? current.title : current.name;
       // 只涉及笔记本身时直接移入回收站，可在回收站恢复，不再逐项确认。
-      if (
-        (kind === "folders" || related.length) &&
-        !(await ask({
+      if (kind === "folders" || related.length) {
+        checkAccess(access);
+        const confirmed = await ask({
           title: kind === "notes" ? "移入回收站" : "删除文件夹",
           message: `将「${name || "未命名"}」移入回收站，之后可在回收站恢复。`,
           detail: [
@@ -382,9 +389,10 @@ async function applyServer(
           ],
           confirm: "移入回收站",
           danger: true,
-        }))
-      )
-        throw cancelled("已取消回收");
+        });
+        if (!confirmed) throw cancelled("已取消回收");
+      }
+      checkAccess(access);
       await write("/" + kind + "/" + id + "/trash", {
         ...scope,
         expected_revision: preview.expected_revision,
