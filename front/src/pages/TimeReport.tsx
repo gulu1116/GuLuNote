@@ -1,3 +1,4 @@
+import { formTextButton } from "../components/buttons";
 import { formInput, formSubmit } from "../components/options";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -790,13 +791,7 @@ export default function TimeReport(period: Period & { data: TimeData }) {
             <div className="action-row">
               <button className="primary">保存到本机</button>
               {profile && (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => store()}
-                >
-                  清空个人设置
-                </button>
+                formTextButton("清空个人设置", () => store())
               )}
             </div>
           </form>

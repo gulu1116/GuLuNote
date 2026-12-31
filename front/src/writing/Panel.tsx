@@ -1,4 +1,8 @@
-import { secondaryButton, textButton } from "../components/buttons";
+import {
+  secondaryButton,
+  textButton,
+  formSecondaryButton,
+} from "../components/buttons";
 import {
   formInput,
   formSubmit,
@@ -315,35 +319,23 @@ export function WritingPanel({
                   {editing ? "保存修改" : "保存草稿"}
                 </button>
                 {editing ? (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => {
-                      edit(undefined);
-                      title("");
-                      type("");
-                    }}
-                  >
-                    取消
-                  </button>
+                  formSecondaryButton("取消", () => {
+                    edit(undefined);
+                    title("");
+                    type("");
+                  })
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => collect("copy")}
-                    >
-                      复制选段
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => collect("cut")}
-                    >
-                      移入草稿
-                    </button>
+                    {formSecondaryButton(
+                      "复制选段",
+                      () => collect("copy"),
+                      busy,
+                    )}
+                    {formSecondaryButton(
+                      "移入草稿",
+                      () => collect("cut"),
+                      busy,
+                    )}
                   </>
                 )}
               </div>

@@ -1,4 +1,8 @@
-import { secondaryButton, textButton } from "../components/buttons";
+import {
+  secondaryButton,
+  textButton,
+  formTextButton,
+} from "../components/buttons";
 import { findById, groupBy } from "../lib/group-by";
 import { matchNotes } from "../data/collections";
 import { observeResult } from "../lib/observe";
@@ -368,14 +372,7 @@ export function Views({ c, id }: { c: Controls; id?: string }) {
           >
             保存
           </button>
-          <button
-            type="button"
-            className="text-button"
-            disabled={c.busy}
-            onClick={() => setName(undefined)}
-          >
-            取消
-          </button>
+          {formTextButton("取消", () => setName(undefined), c.busy)}
         </form>
       )}
       <div className="resource-controls view-controls">

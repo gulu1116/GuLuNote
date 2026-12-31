@@ -1,4 +1,4 @@
-import { textButton } from "../components/buttons";
+import { textButton, formSecondaryButton } from "../components/buttons";
 import { findById } from "../lib/group-by";
 import {
   formInput,
@@ -174,16 +174,10 @@ export function Collect({ c, close }: { c: Controls; close: () => void }) {
           <>
             <b>已经收录过「{duplicate.title}」</b>
             <div className="resource-tools">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  close();
-                  navigate("/resources/clips/" + duplicate.id);
-                }}
-              >
-                打开已有
-              </button>
+              {formSecondaryButton("打开已有", () => {
+                close();
+                navigate("/resources/clips/" + duplicate.id);
+              })}
               <button className="secondary" value="append" disabled={c.busy}>
                 仅追加摘录
               </button>

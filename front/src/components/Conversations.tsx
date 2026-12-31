@@ -1,6 +1,6 @@
 import { useRefreshOn } from "../hooks/refresh";
 import { formSubmit, bindValue } from "./options";
-import { secondaryButton } from "./buttons";
+import { secondaryButton, formSecondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { groupBy, withoutExisting } from "../lib/group-by";
 import { today } from "../data/types";
@@ -244,14 +244,11 @@ export function Conversations({
               <button className="primary" disabled={saving || !title}>
                 保存名称
               </button>
-              <button
-                type="button"
-                className="secondary"
-                disabled={saving}
-                onClick={() => setEditing(undefined)}
-              >
-                取消
-              </button>
+              {formSecondaryButton(
+                "取消",
+                () => setEditing(undefined),
+                saving,
+              )}
             </div>
           </form>
         </Modal>

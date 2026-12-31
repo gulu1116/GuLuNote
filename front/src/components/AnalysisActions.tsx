@@ -1,5 +1,5 @@
 import { formSubmit, bindValue } from "./options";
-import { secondaryButton } from "./buttons";
+import { secondaryButton, formSecondaryButton } from "./buttons";
 import { observeResult } from "../lib/observe";
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
@@ -209,14 +209,7 @@ export function AnalysisActions({
           }}
           footer={
             <>
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => setOpen(false)}
-              >
-                取消
-              </button>
+              {formSecondaryButton("取消", () => setOpen(false), busy)}
               <button
                 className="primary"
                 form={formId}

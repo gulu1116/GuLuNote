@@ -1,4 +1,4 @@
-import { primaryButton, textButton } from "./buttons";
+import { primaryButton, textButton, formTextButton } from "./buttons";
 import { observeResult, watchRefresh } from "../lib/observe";
 import { editGrant, sameScope, type EditGrant } from "../data/operations";
 import { useEffect, useState } from "react";
@@ -62,19 +62,15 @@ export function ReminderEditor({
     <div className="reminder-editor">
       <div className="reminder-tools">
         <strong>{rules.length ? "提醒" : "本次不提醒"}</strong>
-        <button
-          type="button"
-          className="text-button"
-          disabled={rules.length >= 12}
-          onClick={() =>
+        {formTextButton(
+          "＋ 添加提醒",
+          () =>
             change([
               ...rules,
               add(target.startAt ? "start" : target.endAt ? "end" : "fixed"),
-            ])
-          }
-        >
-          ＋ 添加提醒
-        </button>
+            ]),
+          rules.length >= 12,
+        )}
       </div>
       {rules.map((rule, index) => {
         const set = (next: ReminderRule) =>
@@ -109,13 +105,9 @@ export function ReminderEditor({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => change(rules.filter((_, i) => i !== index))}
-              >
-                移除提醒
-              </button>
+              {formTextButton("移除提醒", () =>
+                change(rules.filter((_, i) => i !== index)),
+              )}
             </div>
             {rule.anchor === "fixed" ? (
               <>

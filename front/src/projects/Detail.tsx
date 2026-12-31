@@ -3,6 +3,7 @@ import {
   primaryButton,
   secondaryButton,
   textButton,
+  formTextButton,
 } from "../components/buttons";
 import { formSubmit, bindValue, checkbox, identifiedOption } from "../components/options";
 import { preventComposingEnter } from "../lib/keyboard";
@@ -132,29 +133,23 @@ const Attributes = memo(function Attributes({
               </label>
               <button className="secondary">保存</button>
               {f.type === "text" && (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={async () => {
-                    if (
-                      await askConfirm({
-                        title: "改为数字",
-                        message:
-                          "将该字段的所有值转换为数字？无法转换时会保留原值。",
-                        confirm: "改为数字",
-                      })
-                    )
-                      run({
-                        action: "field",
-                        kind,
-                        id: f.id,
-                        field_type: "number",
-                        title: f.title,
-                      });
-                  }}
-                >
-                  改为数字
-                </button>
+                formTextButton("改为数字", async () => {
+                  if (
+                    await askConfirm({
+                      title: "改为数字",
+                      message:
+                        "将该字段的所有值转换为数字？无法转换时会保留原值。",
+                      confirm: "改为数字",
+                    })
+                  )
+                    run({
+                      action: "field",
+                      kind,
+                      id: f.id,
+                      field_type: "number",
+                      title: f.title,
+                    });
+                })
               )}
             </form>
           );

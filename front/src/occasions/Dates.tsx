@@ -1,5 +1,9 @@
 import { useField, useToolEdit, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
-import { secondaryButton, textButton } from "../components/buttons";
+import {
+  secondaryButton,
+  textButton,
+  refreshAlert,
+} from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox, toggleOption } from "../components/options";
 import { moveDay } from "../lib/plan-date";
 import { confirmDanger } from "../lib/confirm";
@@ -169,18 +173,7 @@ export default function Dates() {
       "PATCH",
     );
   }
-  const alert = error && (
-    <p role="alert">
-      {error}{" "}
-      <button
-        type="button"
-        className="text-button"
-        onClick={() => void refresh()}
-      >
-        刷新
-      </button>
-    </p>
-  );
+  const alert = refreshAlert(error, refresh);
   if (!b) return alert || <p>正在读取纪念日…</p>;
   const selected = b.items
     .filter((x) => x.state === filter)

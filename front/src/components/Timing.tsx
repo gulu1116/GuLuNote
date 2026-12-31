@@ -1,4 +1,4 @@
-import { primaryButton, textButton } from "./buttons";
+import { primaryButton, textButton, formTextButton } from "./buttons";
 import { bindValue, fixedSelect } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { ReminderEditor, previewReminders } from "./Reminders";
@@ -95,13 +95,9 @@ function Boundary({
         />
       </label>
       {(!day || clock) && (
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => update(day || today(zone), "")}
-        >
-          {day ? "仅日期" : "设为今天"}
-        </button>
+        formTextButton(day ? "仅日期" : "设为今天", () =>
+          update(day || today(zone), ""),
+        )
       )}
       {value && (
         <button

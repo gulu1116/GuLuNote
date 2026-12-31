@@ -1,5 +1,5 @@
 import { formSubmit, bindValue } from "./options";
-import { primaryButton } from "./buttons";
+import { primaryButton, formTextButton } from "./buttons";
 import { useLatest } from "../hooks/latest";
 import type { ChainedCommands } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
@@ -29,16 +29,10 @@ function RawBlock({ node, updateAttributes }: NodeViewProps) {
     <NodeViewWrapper className="rich-preserved" contentEditable={false}>
       <div className="rich-preserved-head">
         <small>特殊内容</small>
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => {
-            setSource(node.attrs.source);
-            setEditing(true);
-          }}
-        >
-          编辑源码
-        </button>
+        {formTextButton("编辑源码", () => {
+          setSource(node.attrs.source);
+          setEditing(true);
+        })}
       </div>
       <MarkdownView body={node.attrs.source} />
       {editing && (

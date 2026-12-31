@@ -1,5 +1,5 @@
 import { formSubmit, bindValue } from "./options";
-import { menuItem, primaryButton, textButton } from "./buttons";
+import { menuItem, primaryButton, textButton, formTextButton } from "./buttons";
 import { folderRoute, sectionRoute } from "../lib/routes";
 import { useSubmission } from "../hooks/submission";
 import { workspace, remember } from "../data/workspace";
@@ -266,14 +266,7 @@ export function FolderTree({
           }
         }}
       />
-      <button
-        className="text-button"
-        type="button"
-        disabled={busy}
-        onClick={cancelFolderEdit}
-      >
-        取消
-      </button>
+      {formTextButton("取消", cancelFolderEdit, busy)}
     </form>
   );
   const moveTreeFocus = (current: HTMLElement, delta: number) => {

@@ -1,3 +1,4 @@
+import { refreshAlert, formSecondaryButton } from "../components/buttons";
 import {
   formInput,
   formSubmit,
@@ -104,14 +105,7 @@ function Workspace({ path }: { path: string }) {
       lock(false);
     }
   };
-  const alert = error && (
-    <p role="alert">
-      {error}{" "}
-      <button type="button" className="text-button" onClick={() => void load()}>
-        刷新
-      </button>
-    </p>
-  );
+  const alert = refreshAlert(error, load);
   if (!board)
     return (
       <section className="content-panel pj">{alert || "正在读取…"}</section>
@@ -307,14 +301,7 @@ function Workspace({ path }: { path: string }) {
           }}
           footer={
             <>
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => edit("")}
-              >
-                取消
-              </button>
+              {formSecondaryButton("取消", () => edit(""), busy)}
               <button
                 type="submit"
                 form="project-editor"

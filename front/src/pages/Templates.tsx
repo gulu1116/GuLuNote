@@ -1,4 +1,9 @@
-import { secondaryButton, textButton } from "../components/buttons";
+import {
+  secondaryButton,
+  textButton,
+  formTextButton,
+  formSecondaryButton,
+} from "../components/buttons";
 import { formSubmit, bindValue, fixedSelect, titleOption, identifiedOption } from "../components/options";
 import { confirmDanger } from "../lib/confirm";
 import { useEffect, useState, useRef } from "react";
@@ -528,15 +533,9 @@ export default function Templates() {
                       onChange={(e) => step(i, { day: e.target.value })}
                     />
                   )}
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() =>
-                      update({ steps: t.steps.filter((_, j) => j !== i) })
-                    }
-                  >
-                    移除
-                  </button>
+                  {formTextButton("移除", () =>
+                    update({ steps: t.steps.filter((_, j) => j !== i) }),
+                  )}
                 </div>
               ))}
               <button
@@ -553,15 +552,9 @@ export default function Templates() {
           )}
           <div className="pj-row">
             {folder && !edit && t.kind === "note" && !target && (
-              <button
-                type="button"
-                className="secondary"
-                onClick={() =>
-                  update({ id: undefined, body: "", title: "未命名笔记" })
-                }
-              >
-                改为空白笔记
-              </button>
+              formSecondaryButton("改为空白笔记", () =>
+                update({ id: undefined, body: "", title: "未命名笔记" }),
+              )
             )}
             <button className="primary" disabled={busy || (!!target && !note)}>
               {edit ? "保存模板" : note ? "确认套用" : "创建" + kinds[t.kind]}

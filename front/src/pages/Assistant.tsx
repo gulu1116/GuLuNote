@@ -1,4 +1,9 @@
-import { primaryButton, textButton, plainButton } from "../components/buttons";
+import {
+  primaryButton,
+  textButton,
+  plainButton,
+  formSecondaryButton,
+} from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox } from "../components/options";
 import {
   listCollections,
@@ -1197,31 +1202,27 @@ export function Assistant() {
               }
             />
             {pending || waiting ? (
-              <button
-                type="button"
-                className="secondary"
-                onClick={(event) => {
-                  // Aborting can turn this same button back into a submitter before the click ends.
-                  event.preventDefault();
-                  if (!sameSession()) return;
-                  if (pending) pending.controller.abort();
-                  else if (unanswered)
-                    void write(`/ai/requests/${unanswered.id}/cancel`)
-                      .then(() => {
-                        if (!sameSession()) return;
-                        setEntries((old) =>
-                          old.map((e) =>
-                            e.id === unanswered.id ? { ...e, status: "cancelled" } : e,
-                          ),
-                        );
-                      })
-                      .catch((e) => {
-                        if (sameSession()) setError(e.message);
-                      });
-                }}
-              >
-                停止回答
-              </button>
+              formSecondaryButton("停止回答", (event) => {
+                // Aborting can turn this same button back into a submitter before the click ends.
+                event.preventDefault();
+                if (!sameSession()) return;
+                if (pending) pending.controller.abort();
+                else if (unanswered)
+                  void write(`/ai/requests/${unanswered.id}/cancel`)
+                    .then(() => {
+                      if (!sameSession()) return;
+                      setEntries((old) =>
+                        old.map((e) =>
+                          e.id === unanswered.id
+                            ? { ...e, status: "cancelled" }
+                            : e,
+                        ),
+                      );
+                    })
+                    .catch((e) => {
+                      if (sameSession()) setError(e.message);
+                    });
+              })
             ) : (
               <button
                 className="primary send-question"

@@ -3,6 +3,7 @@ import {
   primaryButton,
   secondaryButton,
   textButton,
+  formSecondaryButton,
 } from "./buttons";
 import { formSubmit, bindValue, checkbox, selectOption } from "./options";
 import { useEffect, useState } from "react";
@@ -493,14 +494,7 @@ function ProviderPanel({
           onClose={closeForm}
           footer={
             <>
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={closeForm}
-              >
-                取消
-              </button>
+              {formSecondaryButton("取消", closeForm, busy)}
               <button
                 type="submit"
                 form="provider-form"

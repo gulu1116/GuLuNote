@@ -1,3 +1,4 @@
+import { formTextButton } from "./buttons";
 import { formSubmit } from "./options";
 import { groupBy } from "../lib/group-by";
 import { useMemo, useState, type ReactNode } from "react";
@@ -119,17 +120,14 @@ export function WeekPlanner({
                       >
                         添加
                       </button>
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={disabled}
-                        onClick={() => {
+                      {formTextButton(
+                        "取消",
+                        () => {
                           setAdding("");
                           setDraft("");
-                        }}
-                      >
-                        取消
-                      </button>
+                        },
+                        disabled,
+                      )}
                     </div>
                   </form>
                 ) : (

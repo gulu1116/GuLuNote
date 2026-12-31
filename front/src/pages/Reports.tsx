@@ -1,4 +1,4 @@
-import { textButton } from "../components/buttons";
+import { textButton, formSecondaryButton } from "../components/buttons";
 import { formSubmit, bindValue, selectOption } from "../components/options";
 import { observeResult } from "../lib/observe";
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -896,13 +896,7 @@ export default function Reports() {
               {...bindValue(until, changeUntil)}
             />
           </label>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => toggleDates(false)}
-          >
-            取消
-          </button>
+          {formSecondaryButton("取消", () => toggleDates(false))}
           <button className="primary">查询</button>
         </form>
       )}
