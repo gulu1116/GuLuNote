@@ -1,4 +1,4 @@
-import { useField, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
+import { useField, useToolEdit, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
 import {
   primaryButton,
   secondaryButton,
@@ -63,7 +63,6 @@ export default function Habits() {
   const [view, setView] = useField<"grid" | "list" | "manage">("view", "grid");
   const calendar = useRef<HTMLElement>(null);
   const [selected, setSelected] = useField("selected", "");
-  const [editing, setEditing] = useField<Habit | null | undefined>("editing", undefined);
   const [record, setRecord] = useField<{ row: Habit; day: string } | undefined>("record", undefined);
   const [retry, setRetry] = useField<{ day: string; create: boolean } | undefined>("retry", undefined);
   const [message, setMessage] = useState("");
@@ -78,6 +77,7 @@ export default function Habits() {
         .join("&"),
     30000,
   );
+  const { editing, edit: setEditing, continueEditing, waiting } = useToolEdit(data?.targets);
   if (!data) return warning || <p>正在读取计划…</p>;
   const {
     day: today,
@@ -125,7 +125,7 @@ export default function Habits() {
     } else setRetry({ day, create });
   }
   async function check(row: Habit, day: string, hit: boolean, remark = "") {
-    const sameForm = form.atSubmit();
+    const submitted = form.atSubmit();
     const result = await submit({
       action: "check",
       ...identity(row),
@@ -134,7 +134,13 @@ export default function Habits() {
       remark,
     });
     if (!result) return;
-    if (sameForm()) setRecord(undefined);
+    if (submitted.current()) {
+      if (!submitted.changed()) setRecord(undefined);
+      else if (record && row.cells[day] !== remark) {
+        const cells = { ...row.cells, [day]: remark };
+        setRecord((open) => open && { ...open, row: { ...row, cells, revision: row.revision + 1 } });
+      }
+    }
     setSelected(row.id);
     setMessage(day + " · " + row.title + (hit ? " 已打卡" : " 已撤销"));
     if (result.diary === "ask") setAsk(day);
@@ -506,7 +512,9 @@ export default function Habits() {
             ref={form.ref}
             className="rt rt-form"
             onSubmit={formSubmit(async (e) => {
-              const fields = new FormData(e.currentTarget);
+              if (waiting) return setIssue("目标已变化，请核对后再试。");
+              const source = e.currentTarget;
+              const fields = new FormData(source);
               const days = fields.getAll("weekday").map(Number);
               if (!days.length) return setIssue("请至少选择一个计划日。");
               setIssue("");
@@ -524,11 +532,16 @@ export default function Habits() {
                 day: fields.get("from") || null,
                 weekdays: days,
               };
-              const sameForm = form.atSubmit();
+              const submitted = form.atSubmit();
               const result = await submit({ ...values, operation_id: operation.id(values) });
               if (result) {
                 operation.clear();
-                if (sameForm()) setEditing(undefined);
+                if (submitted.current()) {
+                  if (!submitted.changed()) setEditing(undefined);
+                  // A different start date needs its own goal. Existing starts are immutable.
+                  else if (editing || fields.get("start") === new FormData(source).get("start"))
+                    continueEditing(editing?.id ?? result.id);
+                }
                 if (result.id) {
                   setWeek("");
                   setSelected(result.id);

@@ -47,6 +47,32 @@ export function useToolOperation() {
   };
 }
 
+// A second save must address our committed revision, never the latest version from another tab.
+export function useToolEdit<T extends { id: string; revision: string | number }>(rows?: T[]) {
+  const [editing, set] = useField<T | null | undefined>("editing", undefined);
+  const [saved, wait] = useField<{ id: string; revision: string } | undefined>("saved", undefined);
+  function edit(value: T | null | undefined) {
+    wait(undefined);
+    set(value);
+  }
+  useLayoutEffect(() => {
+    if (!saved) return;
+    const row = rows?.find((r) => r.id === saved.id && String(r.revision) === saved.revision);
+    if (row) edit(row);
+  }, [rows, saved]);
+  function continueEditing(id: string) {
+    wait({ id, revision: String(BigInt(editing?.revision ?? 0) + 1n) });
+  }
+  return { editing, edit, continueEditing, waiting: !!saved };
+}
+
+function inputs(form: HTMLFormElement | null) {
+  return form && JSON.stringify(Array.from(form.elements, (field) => {
+    if (field instanceof HTMLInputElement && field.type === "checkbox") return field.checked;
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) return field.value;
+  }));
+}
+
 // Preserve native controls without rerendering them on every keystroke.
 // Normal submit, cancel and date selection still use the form's own defaults.
 export function useToolForm() {
@@ -75,7 +101,11 @@ export function useToolForm() {
   function atSubmit() {
     // Escape and reopen can mount another form for the very same record.
     const source = owner.current;
-    return () => source === owner.current;
+    const values = inputs(source);
+    return {
+      current: () => source === owner.current,
+      changed: () => inputs(source) !== values,
+    };
   }
   return { ref, atSubmit };
 }

@@ -678,7 +678,7 @@ export default function Focus() {
             ref={form.ref}
             className="rt rt-form"
             onSubmit={formSubmit(async (e) => {
-              const sameForm = form.atSubmit();
+              const submitted = form.atSubmit();
               const fields = new FormData(e.currentTarget),
                 start = shiftTime(
                   String(fields.get("start")),
@@ -695,7 +695,11 @@ export default function Focus() {
                 end,
                 remark: fields.get("remark"),
               });
-              if (result && sameForm()) setEdit(undefined);
+              if (result && submitted.current()) {
+                setEdit(submitted.changed()
+                  ? { ...edit, start, end, revision: edit.revision + 1, remark: String(fields.get("remark")) }
+                  : undefined);
+              }
             })}
           >
             <small>按 {timezone} 更正起止，保留原暂停区间。</small>

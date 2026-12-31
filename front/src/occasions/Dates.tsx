@@ -1,4 +1,4 @@
-import { useField, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
+import { useField, useToolEdit, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
 import { secondaryButton, textButton } from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox, toggleOption } from "../components/options";
 import { moveDay } from "../lib/plan-date";
@@ -41,6 +41,8 @@ type Board = {
   as_of: string;
 };
 
+const revisionConflict = "记录有变化，请关闭后刷新再试。";
+
 function nextDay(v: Values, today: string) {
   const day = v.target_date;
   if (!day || v.recurrence === "once" || day >= today) return day;
@@ -79,8 +81,8 @@ export default function Dates() {
   const [b, set] = useState<Board>(),
     [error, fail] = useState(""),
     [filter, show] = useField("filter", "active");
-  const [editing, edit] = useField<Row | null | undefined>("editing", undefined),
-    [draft, change] = useField<Values | undefined>("draft", undefined);
+  const { editing, edit, continueEditing, waiting } = useToolEdit(b?.items);
+  const [draft, change] = useField<Values | undefined>("draft", undefined);
   const [schedule, plan] = useField<Row | undefined>("schedule", undefined),
     [sync, move] = useField("sync", false);
   const [offsets, choose] = useField<number[]>("offsets", []),
@@ -113,7 +115,7 @@ export default function Dates() {
   }
   async function save(path: string, body: object, method = "POST") {
     if (busy || !current()) return;
-    const sameForm = form.atSubmit();
+    const submitted = form.atSubmit();
     const operation_id = operation.id([path, method, body]);
     lock(true);
     fail("");
@@ -125,7 +127,12 @@ export default function Dates() {
       );
       if (!current()) return;
       operation.clear();
-      if (sameForm()) close();
+      if (submitted.current()) {
+        if (result.id && editing !== undefined && submitted.changed()) {
+          continueEditing(editing?.id ?? result.id);
+          if (sync) move(false);
+        } else close();
+      }
       if (result.task_id) {
         notify(
           "已加入日程" + (result.skipped?.length ? "，已跳过过期提醒" : ""),
@@ -141,7 +148,7 @@ export default function Dates() {
           : code === "REMINDER_PAST"
             ? "改期后有提醒已过，请先调整日程提醒。"
             : code === "REVISION_CONFLICT"
-              ? "记录有变化，请关闭后刷新再试。"
+              ? revisionConflict
               : "请检查名称、日期和功能权限，网络异常可重试。",
       );
     } finally {
@@ -319,6 +326,7 @@ export default function Dates() {
             ref={form.ref}
             className="occasion-tool oc-form"
             onSubmit={formSubmit(() => {
+              if (waiting) return fail(revisionConflict);
               void (editing
                 ? update(editing, draft, sync)
                 : save("", { ...activeAuthorization(), ...draft }));

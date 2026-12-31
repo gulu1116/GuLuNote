@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  ToolDraft, useField, useToolForm, useToolLink, useToolOperation, useToolScope,
+  ToolDraft, useField, useToolEdit, useToolForm, useToolLink, useToolOperation, useToolScope,
 } from "../src/hooks/tool-draft";
 import { useRoutine } from "../src/routines/shared";
 import { testRoot } from "./react-host";
@@ -155,13 +155,71 @@ it("only closes the form that was open at submission, even for the same item", a
   }
   await act(async () => root.render(<Owner />));
   const background = form.atSubmit();
-  form.ref({} as HTMLFormElement);
+  form.ref({ elements: [] } as unknown as HTMLFormElement);
   const original = form.atSubmit();
   await act(async () => root.render(<Owner />));
-  expect(background()).toBe(false);
-  expect(original()).toBe(true);
+  expect(background.current()).toBe(false);
+  expect(original.current()).toBe(true);
   form.ref(null);
-  form.ref({} as HTMLFormElement);
-  expect(original()).toBe(false);
-  expect(form.atSubmit()()).toBe(true);
+  form.ref({ elements: [] } as unknown as HTMLFormElement);
+  expect(original.current()).toBe(false);
+  expect(form.atSubmit().current()).toBe(true);
+});
+
+
+it("detects actual edits during a save, including toggles and unnamed fields", async () => {
+  root = testRoot();
+  class Input {
+    constructor(public type: string, public value: string, public checked = false) {}
+  }
+  vi.stubGlobal("HTMLInputElement", Input);
+  let form!: ReturnType<typeof useToolForm>;
+  function Owner() {
+    form = useToolForm();
+    return null;
+  }
+  await act(async () => root.render(<Owner />));
+  const name = new Input("text", "new");
+  const box = new Input("checkbox", "3");
+  form.ref({ elements: [name, box] } as unknown as HTMLFormElement);
+  const pending = form.atSubmit();
+  expect(pending.changed()).toBe(false);
+  name.value = "typed later";
+  expect(pending.current() && pending.changed()).toBe(true);
+  name.value = "new";
+  expect(pending.changed()).toBe(false);
+  box.checked = true;
+  expect(pending.changed()).toBe(true);
+});
+
+it("only continues editing with the receipt's revision, never a newer writer's grant", async () => {
+  root = testRoot();
+  type Row = { id: string; revision: string | number; edit_token: string };
+  let form!: ReturnType<typeof useToolEdit<Row>>;
+  function Owner({ rows }: { rows: Row[] }) {
+    form = useToolEdit(rows);
+    return null;
+  }
+  const load = async (...rows: Row[]) => act(async () => root.render(<Owner rows={rows} />));
+  await load();
+  await act(async () => form.edit(null));
+  await act(async () => form.continueEditing("a"));
+  await load({ id: "b", revision: 1, edit_token: "another" },
+    { id: "a", revision: 2, edit_token: "newer" });
+  expect(form.waiting).toBe(true);
+  expect(form.editing).toBeNull();
+  await act(async () => form.edit(undefined));
+  await load({ id: "a", revision: 1, edit_token: "mine" });
+  expect(form.editing).toBeUndefined();
+  const prior = { id: "a", revision: "9007199254740993", edit_token: "before" };
+  await act(async () => form.edit(prior));
+  await act(async () => form.continueEditing("a"));
+  await load(prior);
+  expect(form.waiting).toBe(true);
+  const saved = { ...prior, revision: "9007199254740994", edit_token: "after" };
+  await load(saved);
+  expect(form.waiting).toBe(false);
+  expect(form.editing).toEqual(saved);
+  await load({ ...prior, revision: "9007199254740995", edit_token: "elsewhere" });
+  expect(form.editing).toEqual(saved);
 });
