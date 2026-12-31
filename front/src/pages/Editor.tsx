@@ -1,6 +1,11 @@
 import { startWrite } from "../data/idb";
 import { bindValue } from "../components/options";
-import { menuItem, secondaryButton, textButton } from "../components/buttons";
+import {
+  menuItem,
+  secondaryButton,
+  textButton,
+  plainButton,
+} from "../components/buttons";
 import { noteFolderRoute } from "../lib/routes";
 import { isEnter } from "../lib/keyboard";
 import { observeResult } from "../lib/observe";
@@ -1274,31 +1279,27 @@ function NoteEditor({
         {pendingUploads.map((id, i) => (
           <div key={id} className="inline-note">
             待上传 {i + 1}
-            <button
-              disabled={!!uploadProgress}
-              onClick={() => void repair(id).catch(reportError)}
-            >
-              重试原件
-            </button>
-            <button
-              disabled={!!uploadProgress}
-              onClick={() => void repair(id, true).catch(reportError)}
-            >
-              取消占位
-            </button>
+            {plainButton(
+              "重试原件",
+              () => void repair(id).catch(reportError),
+              !!uploadProgress,
+            )}
+            {plainButton(
+              "取消占位",
+              () => void repair(id, true).catch(reportError),
+              !!uploadProgress,
+            )}
           </div>
         ))}
         {uploadProgress && (
           <p role="status">
             {uploadProgress}{" "}
-            <button onClick={() => uploadController.current?.abort()}>
-              取消上传
-            </button>
+            {plainButton("取消上传", () => uploadController.current?.abort())}
           </p>
         )}
         {unsafe && <div role="alert">此设备未保存草稿，请先复制或下载</div>}
         {(unsafe || dirty.current) && (
-          <button onClick={() => void copyText(body)}>复制正文</button>
+          plainButton("复制正文", () => void copyText(body))
         )}
         {(recoveredDraft || conflict || (unsafe && !demoMode)) && (
           <section className="inline-note draft-comparison" aria-labelledby="compare-drafts">
@@ -1315,17 +1316,14 @@ function NoteEditor({
               {"\n"}
               {note.body}
             </pre>
-            <button onClick={() => void copyText(comparison.body)}>
-              复制草稿
-            </button>
-            <button onClick={() => downloadMarkdown(comparison, "draft")}>
-              下载草稿
-            </button>
-            <button
-              onClick={() => void resolve("copy").catch(reportError)}
-            >
-              另存新笔记
-            </button>
+            {plainButton("复制草稿", () => void copyText(comparison.body))}
+            {plainButton("下载草稿", () =>
+              downloadMarkdown(comparison, "draft"),
+            )}
+            {plainButton(
+              "另存新笔记",
+              () => void resolve("copy").catch(reportError),
+            )}
             {sameScope && mergeText !== null && (
               <textarea
                 rows={12}
@@ -1334,25 +1332,19 @@ function NoteEditor({
               />
             )}
             {sameScope && (
-              <button
-                onClick={() => void resolve("merge").catch(reportError)}
-              >
-                {mergeText === null ? "核对并手工合并" : "采用合并正文"}
-              </button>
+              plainButton(
+                mergeText === null ? "核对并手工合并" : "采用合并正文",
+                () => void resolve("merge").catch(reportError),
+              )
             )}
-            <button
-              onClick={() => void resolve("remote").catch(reportError)}
-            >
-              放弃草稿，使用服务版本
-            </button>
-            <button
-              onClick={() => {
-                setRecoveredDraft(null);
-                setConflict(false);
-              }}
-            >
-              稍后核对
-            </button>
+            {plainButton(
+              "放弃草稿，使用服务版本",
+              () => void resolve("remote").catch(reportError),
+            )}
+            {plainButton("稍后核对", () => {
+              setRecoveredDraft(null);
+              setConflict(false);
+            })}
           </section>
         )}
         <div

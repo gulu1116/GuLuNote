@@ -1,5 +1,9 @@
 import { observeAfter } from "../lib/observe";
-import { primaryButton, secondaryButton } from "../components/buttons";
+import {
+  primaryButton,
+  secondaryButton,
+  plainButton,
+} from "../components/buttons";
 import { formSubmit, bindValue, checkbox } from "../components/options";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -88,7 +92,7 @@ function Picker({
         onChange={(e) => setQuery(e.target.value)}
       />
       <div className="rt rt-options">
-        <button onClick={() => pick(null)}>纯专注 · 不绑定</button>
+        {plainButton("纯专注 · 不绑定", () => pick(null))}
         {error ||
           items?.map((x) => (
             <button key={x.kind + x.id} onClick={() => pick(x)}>
@@ -406,7 +410,7 @@ export default function Focus() {
                 </button>
               </>
             ) : restSeconds ? (
-              <button onClick={() => setRestUntil(0)}>结束休息</button>
+              plainButton("结束休息", () => setRestUntil(0))
             ) : (
               <>
                 {primaryButton(
@@ -580,24 +584,18 @@ export default function Focus() {
               完成时播放提示音
             </label>
             <div className="rt-row">
-              <button
-                onClick={() =>
+              {plainButton(
+                "试听",
+                () =>
                   void bell()
                     .then(() => setIssue(""))
-                    .catch(() => setIssue("无法播放，请尝试更换提示音。"))
-                }
-              >
-                试听
-              </button>
+                    .catch(() => setIssue("无法播放，请尝试更换提示音。")),
+              )}
               {sound && (
-                <button
-                  onClick={() => {
-                    localStorage.removeItem(key() + "sound");
-                    setSound(false);
-                  }}
-                >
-                  移除本地提示音
-                </button>
+                plainButton("移除本地提示音", () => {
+                  localStorage.removeItem(key() + "sound");
+                  setSound(false);
+                })
               )}
               <label>
                 本地音频（最多 1 MB）

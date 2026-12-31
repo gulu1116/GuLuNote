@@ -1,3 +1,4 @@
+import { plainButton } from "../components/buttons";
 import { useRefreshOn } from "../hooks/refresh";
 import { observeResult } from "../lib/observe";
 import { useEffect, useState } from "react";
@@ -313,7 +314,7 @@ export function InlineTodos({ compact = false }: { compact?: boolean }) {
       </div>
       {error && (
         <p role="alert">
-          {error} <button onClick={updated}>重试</button>
+          {error} {plainButton("重试", updated)}
         </p>
       )}
       {list && !error && compact && (

@@ -1,3 +1,4 @@
+import { plainButton } from "./buttons";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLibraryDay } from "../hooks/library-day";
@@ -69,14 +70,12 @@ export function WeekStrip() {
             : Number(day.slice(5, 7)) + "/" + Number(day.slice(-2)) + " 日记"}
         </button>
         {workspace().planner !== false && (
-          <button onClick={() => navigate("/planner?view=day&date=" + day)}>
-            当日计划
-          </button>
+          plainButton("当日计划", () =>
+            navigate("/planner?view=day&date=" + day),
+          )
         )}
         {capabilities()?.habits_enabled && day <= now && (
-          <button onClick={() => navigate("/tools/habits?day=" + day)}>
-            打卡
-          </button>
+          plainButton("打卡", () => navigate("/tools/habits?day=" + day))
         )}
         <PeriodButton day={day} />
       </div>

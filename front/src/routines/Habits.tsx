@@ -1,4 +1,8 @@
-import { primaryButton, secondaryButton } from "../components/buttons";
+import {
+  primaryButton,
+  secondaryButton,
+  plainButton,
+} from "../components/buttons";
 import { formSubmit, fixedSelect, textOption } from "../components/options";
 import { useSearchParams } from "react-router-dom";
 import { useRef, useState } from "react";
@@ -238,9 +242,7 @@ export default function Habits() {
       {retry && (
         <div className="rt-row" role="alert">
           打卡变更已保存，{retry.day} 日记未写入。
-          <button onClick={() => journal(retry.day, retry.create)}>
-            仅重试写入
-          </button>
+          {plainButton("仅重试写入", () => journal(retry.day, retry.create))}
         </div>
       )}
       <span aria-live="polite" className="visually-hidden">
@@ -267,7 +269,7 @@ export default function Habits() {
                 <Icon name="chevron-right" />
               </button>
               {data.days[6] < today && (
-                <button onClick={() => setWeek("")}>回到本周</button>
+                plainButton("回到本周", () => setWeek(""))
               )}
             </div>
           )}

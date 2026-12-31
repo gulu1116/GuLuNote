@@ -1,3 +1,4 @@
+import { plainButton } from "./buttons";
 import { bindValue, fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
@@ -121,17 +122,16 @@ export function ArchiveImport({
               {n.title} · {n.path}
             </p>
           ))}
-          <button
-            disabled={
-              busy || (!preview.notes.length && projectMode === "notes")
-            }
-            onClick={() =>
+          {plainButton(
+            "确认导入",
+            () =>
               submit(async () => {
                 const r = await writeRecoverable(
                   `/imports/${preview.transfer_id}/commit`,
                   {
                     preview_token: preview.preview_token,
-                    conflict_policy: projectMode === "copy" ? "rename" : policy,
+                    conflict_policy:
+                      projectMode === "copy" ? "rename" : policy,
                     project_mode: projectMode,
                   },
                   preview.transfer_id,
@@ -143,14 +143,10 @@ export function ArchiveImport({
                     ? "项目已保存，可在项目与领域中打开"
                     : `已导入 ${r.imported.length} 篇，跳过 ${r.skipped.length} 篇`,
                 );
-              })
-            }
-          >
-            确认导入
-          </button>
-          <button disabled={busy} onClick={() => setPreview(undefined)}>
-            取消
-          </button>
+              }),
+            busy || (!preview.notes.length && projectMode === "notes"),
+          )}
+          {plainButton("取消", () => setPreview(undefined), busy)}
         </>
       )}
       {busy && <p role="status">正在处理导入…</p>}

@@ -1,5 +1,10 @@
 import { useRefreshOn } from "../hooks/refresh";
-import { menuItem, primaryButton, textButton } from "../components/buttons";
+import {
+  menuItem,
+  primaryButton,
+  textButton,
+  plainButton,
+} from "../components/buttons";
 import { bindValue, checkbox } from "../components/options";
 import { codePointLength } from "../lib/unicode";
 import { isEnter } from "../lib/keyboard";
@@ -340,41 +345,32 @@ export function CaptureEntry({
                 label="更多速记操作"
                 onClose={() => setMenu(undefined)}
               >
-                <button
-                  onClick={() => {
+                {plainButton(
+                  row.processed ? "标为未处理" : "标为已处理",
+                  () => {
                     original.current = row;
                     void patch({ processed: !row.processed });
-                  }}
-                >
-                  {row.processed ? "标为未处理" : "标为已处理"}
-                </button>
-                <button
-                  onClick={() => {
-                    original.current = row;
-                    setText(row.markdown);
-                    edit(true);
-                  }}
-                >
-                  编辑
-                </button>
+                  },
+                )}
+                {plainButton("编辑", () => {
+                  original.current = row;
+                  setText(row.markdown);
+                  edit(true);
+                })}
 
                 <button onClick={openConversion}>{label}</button>
-                <button
-                  onClick={() =>
+                {plainButton(
+                  "复制",
+                  () =>
                     void copyText(row.markdown)
                       .then(() => notify("已复制"))
-                      .catch((e) => setError(message(e)))
-                  }
-                >
-                  复制
-                </button>
-                <button onClick={openTime}>更正时间</button>
+                      .catch((e) => setError(message(e))),
+                )}
+                {plainButton("更正时间", openTime)}
                 {!attached && flags().period_enabled && (
                   <>
                     {row.projection_state === "trashed" && (
-                      <button onClick={() => navigate("/trash")}>
-                        前往恢复日记
-                      </button>
+                      plainButton("前往恢复日记", () => navigate("/trash"))
                     )}
                     <button
                       disabled={busy}
@@ -420,19 +416,16 @@ export function CaptureEntry({
                           : "补入日记"}
                     </button>
                     {row.projection_state !== "pending" && (
-                      <button
-                        onClick={() =>
-                          void change("/attach-day", { repair: "detach" })
-                        }
-                      >
-                        仅解除失效引用
-                      </button>
+                      plainButton(
+                        "仅解除失效引用",
+                        () => void change("/attach-day", { repair: "detach" }),
+                      )
                     )}
                   </>
                 )}
-                <button
-                  disabled={busy}
-                  onClick={async () => {
+                {plainButton(
+                  "移入回收站",
+                  async () => {
                     if (
                       !prefs.confirmTrash ||
                       (await confirmDanger(
@@ -441,10 +434,9 @@ export function CaptureEntry({
                       ))
                     )
                       void change("/trash");
-                  }}
-                >
-                  移入回收站
-                </button>
+                  },
+                  busy,
+                )}
               </AnchoredMenu>
             )
           }
@@ -528,18 +520,16 @@ export function CaptureEntry({
               )}
             </>
           ) : (
-            <button
-              onClick={() =>
+            plainButton(
+              "预览受影响日记",
+              () =>
                 void write(base + "/time-preview", {
                   ...expected(original.current),
                   captured_at: at,
                 })
                   .then(setDiff)
-                  .catch((e) => setError(message(e)))
-              }
-            >
-              预览受影响日记
-            </button>
+                  .catch((e) => setError(message(e))),
+            )
           )}
           {error && <p role="alert">{error}</p>}
         </Modal>

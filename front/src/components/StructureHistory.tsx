@@ -1,3 +1,4 @@
+import { plainButton } from "./buttons";
 import { useSubmission } from "../hooks/submission";
 import { observeResult } from "../lib/observe";
 import { ask } from "../lib/confirm";
@@ -67,12 +68,11 @@ export function StructureHistory({
             {new Date(item.time).toLocaleString()} · {item.source}
             {item.batch_id && " · 批次 " + item.batch_id}
           </small>
-          <button
-            disabled={busy || !item.available}
-            onClick={() => void undo(item)}
-          >
-            {item.available ? "撤销此字段" : "后续已修改"}
-          </button>
+          {plainButton(
+            item.available ? "撤销此字段" : "后续已修改",
+            () => void undo(item),
+            busy || !item.available,
+          )}
         </section>
       ))}
     </Modal>

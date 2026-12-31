@@ -1,4 +1,9 @@
-import { primaryButton, secondaryButton, textButton } from "./buttons";
+import {
+  primaryButton,
+  secondaryButton,
+  textButton,
+  plainButton,
+} from "./buttons";
 import { toggleOption } from "./options";
 import { isEnter } from "../lib/keyboard";
 import { Link } from "react-router-dom";
@@ -265,28 +270,22 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
                 !comparison.trashedAt &&
                 !comparison.cancelledAt &&
                 !comparison.done && (
-                  <button
-                    onClick={async () => {
-                      if (
-                        await ask({
-                          title: "重新应用字段",
-                          message:
-                            "核对服务器日期后，将本次编辑的字段重新应用到最新版本？仍需点击保存。",
-                          confirm: "重新应用",
-                        })
-                      ) {
-                        const next = normalizeTask(comparison, zone);
-                        reset(next);
-                        setDraft({ ...next, ...fields });
-                      }
-                    }}
-                  >
-                    重新应用字段
-                  </button>
+                  plainButton("重新应用字段", async () => {
+                    if (
+                      await ask({
+                        title: "重新应用字段",
+                        message:
+                          "核对服务器日期后，将本次编辑的字段重新应用到最新版本？仍需点击保存。",
+                        confirm: "重新应用",
+                      })
+                    ) {
+                      const next = normalizeTask(comparison, zone);
+                      reset(next);
+                      setDraft({ ...next, ...fields });
+                    }
+                  })
                 )}
-              <button onClick={() => reset(comparison)}>
-                放弃输入并读取此版本
-              </button>
+              {plainButton("放弃输入并读取此版本", () => reset(comparison))}
             </>
           )}
         </div>
@@ -294,18 +293,15 @@ function TaskEditor({ task, onClose, onUndo }: Props) {
       {choice && (
         <div role="group" aria-label="处理未保存修改">
           <p>请先处理修改，再{action}事项。</p>
-          <button
-            disabled={busy || stale || invalid}
-            onClick={() => void save(true)}
-          >
-            先保存并核对
-          </button>
+          {plainButton(
+            "先保存并核对",
+            () => void save(true),
+            busy || stale || invalid,
+          )}
           <button disabled={busy || stale} onClick={() => void complete()}>
             放弃修改并{action}
           </button>
-          <button disabled={busy} onClick={() => setChoice(false)}>
-            取消
-          </button>
+          {plainButton("取消", () => setChoice(false), busy)}
         </div>
       )}
       {confirm && (

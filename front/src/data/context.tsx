@@ -1,5 +1,5 @@
 import { watchRefresh } from "../lib/observe";
-import { textButton } from "../components/buttons";
+import { textButton, plainButton } from "../components/buttons";
 import type { TaskCommand } from "./tasks";
 import { discardDraft } from "./edit-session";
 import { isNetworkError } from "../lib/network-errors";
@@ -206,9 +206,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
             </button>
             {!offlineNotice && (
               <>
-                <button
-                  disabled={syncBusy}
-                  onClick={() => {
+                {plainButton(
+                  syncBusy ? "正在同步…" : "重试同步",
+                  () => {
                     const version = generation.current;
                     setSyncBusy(true);
                     void synchronize()
@@ -218,21 +218,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
                         setSyncMessage(e.message);
                       })
                       .finally(() => setSyncBusy(false));
-                  }}
-                >
-                  {syncBusy ? "正在同步…" : "重试同步"}
-                </button>
-                <button
-                  onClick={() =>
+                  },
+                  syncBusy,
+                )}
+                {plainButton(
+                  "本机草稿",
+                  () =>
                     void listDrafts()
                       .then(setDrafts)
-                      .catch((e) => setProblem(e))
-                  }
-                >
-                  本机草稿
-                </button>
-                <button
-                  onClick={() =>
+                      .catch((e) => setProblem(e)),
+                )}
+                {plainButton(
+                  "取出本机草稿",
+                  () =>
                     void exportLocalDrafts()
                       .then((d) => {
                         const a = document.createElement("a");
@@ -245,11 +243,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
                         a.click();
                         URL.revokeObjectURL(a.href);
                       })
-                      .catch((e) => setProblem(e))
-                  }
-                >
-                  取出本机草稿
-                </button>
+                      .catch((e) => setProblem(e)),
+                )}
               </>
             )}
           </div>
@@ -269,32 +264,24 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
                 {new Date(d.updatedAt).toLocaleString()} · {d.noteId} · 知识库{" "}
                 {d.epoch}
               </small>
-              <button
-                onClick={() =>
-                  downloadMarkdown(d, "draft", "text/markdown;charset=utf-8")
+              {plainButton("下载草稿", () =>
+                downloadMarkdown(d, "draft", "text/markdown;charset=utf-8"),
+              )}
+              {plainButton("放弃此草稿", async () => {
+                if (
+                  !(await discard(
+                    "放弃这份本机草稿和未发送的保存？此操作无法撤销。",
+                    "放弃草稿",
+                  ))
+                )
+                  return;
+                try {
+                  await discardDraft(d.key, d.seq, d);
+                  setDrafts(await listDrafts());
+                } catch (error) {
+                  setToast((error as Error).message);
                 }
-              >
-                下载草稿
-              </button>
-              <button
-                onClick={async () => {
-                  if (
-                    !(await discard(
-                      "放弃这份本机草稿和未发送的保存？此操作无法撤销。",
-                      "放弃草稿",
-                    ))
-                  )
-                    return;
-                  try {
-                    await discardDraft(d.key, d.seq, d);
-                    setDrafts(await listDrafts());
-                  } catch (error) {
-                    setToast((error as Error).message);
-                  }
-                }}
-              >
-                放弃此草稿
-              </button>
+              })}
             </div>
           ))}
         </Modal>

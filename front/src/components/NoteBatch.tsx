@@ -1,4 +1,4 @@
-import { primaryButton } from "./buttons";
+import { primaryButton, plainButton } from "./buttons";
 import {
   bindValue,
   checkbox,
@@ -177,16 +177,12 @@ export function NoteBatch({
             ))}
           </div>
           {!!Object.keys(failures).length && (
-            <button
-              onClick={() =>
-                downloadBlob(
-                  new Blob([JSON.stringify(failures)]),
-                  "conflicts.json",
-                )
-              }
-            >
-              下载失败原因
-            </button>
+            plainButton("下载失败原因", () =>
+              downloadBlob(
+                new Blob([JSON.stringify(failures)]),
+                "conflicts.json",
+              ),
+            )
           )}
         </>
       )}

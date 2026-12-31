@@ -1,5 +1,5 @@
 import { findNote } from "../lib/domain";
-import { primaryButton, textButton } from "../components/buttons";
+import { primaryButton, textButton, plainButton } from "../components/buttons";
 import { bindValue, checkbox, toggleOption, textOption } from "../components/options";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -492,15 +492,14 @@ function ConversionDialog({
         <div className="capture-bar">
           {preview ? (
             <>
-              <button
-                disabled={busy || uncertain}
-                onClick={() => {
+              {plainButton(
+                "返回修改",
+                () => {
                   setPreview(undefined);
                   setIssue("");
-                }}
-              >
-                返回修改
-              </button>
+                },
+                busy || uncertain,
+              )}
               {preview.view.existing ? (
                 <Link to={targetUrl(preview.view.existing)}>打开已有目标</Link>
               ) : (

@@ -2,6 +2,7 @@ import {
   primaryButton,
   secondaryButton,
   textButton,
+  plainButton,
 } from "../components/buttons";
 import { checkbox, toggleOption } from "../components/options";
 import { observeResult } from "../lib/observe";
@@ -161,7 +162,7 @@ export function Home() {
         {error && (
           <p role="alert">
             {error} {stamp && "显示上次读取结果 " + stamp}{" "}
-            <button onClick={() => retry((a) => a + 1)}>重新读取</button>
+            {plainButton("重新读取", () => retry((a) => a + 1))}
           </p>
         )}
         <HomeContent

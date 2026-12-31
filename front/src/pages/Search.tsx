@@ -1,4 +1,8 @@
-import { secondaryButton, textButton } from "../components/buttons";
+import {
+  secondaryButton,
+  textButton,
+  plainButton,
+} from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox, entryOption, textOption } from "../components/options";
 import "../styles/note-workspace.css";
 import { moveNoteFocus } from "./note-list";
@@ -270,7 +274,7 @@ export function Search() {
       />
       {searchError && (
         <p role="alert">
-          {searchError} <button onClick={() => load()}>重新查询</button>
+          {searchError} {plainButton("重新查询", () => load())}
         </p>
       )}
       <form

@@ -1,4 +1,4 @@
-import { primaryButton, textButton } from "../components/buttons";
+import { primaryButton, textButton, plainButton } from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox } from "../components/options";
 import {
   listCollections,
@@ -988,12 +988,14 @@ export function Assistant() {
                             })}
                           />
                         </label>
-                        <button
-                          disabled={locked}
-                          onClick={() => changeAttachments({ pdfIds: pdfIds.filter((i) => i !== id) })}
-                        >
-                          移除此附件
-                        </button>
+                        {plainButton(
+                          "移除此附件",
+                          () =>
+                            changeAttachments({
+                              pdfIds: pdfIds.filter((i) => i !== id),
+                            }),
+                          locked,
+                        )}
                       </div>
                     ))}
                     <p className="inline-note">

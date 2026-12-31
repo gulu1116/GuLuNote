@@ -1,4 +1,4 @@
-import { secondaryButton, textButton } from "./buttons";
+import { secondaryButton, textButton, plainButton } from "./buttons";
 import { toggleOption } from "./options";
 import { findNote } from "../lib/domain";
 import { observeResult } from "../lib/observe";
@@ -109,7 +109,7 @@ function FavoriteNotes({
       ) : !cached && error ? (
         <p role="alert">
           {error}
-          <button onClick={() => retry((n) => n + 1)}>重新读取</button>
+          {plainButton("重新读取", () => retry((n) => n + 1))}
         </p>
       ) : !favorites.length ? (
         <p className="tools-empty">

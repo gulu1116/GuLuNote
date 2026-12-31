@@ -1,4 +1,4 @@
-import { menuItem, textButton } from "../components/buttons";
+import { menuItem, textButton, plainButton } from "../components/buttons";
 import { fixedSelect, textOption } from "../components/options";
 import { folderRoute } from "../lib/routes";
 import { ask, askText } from "../lib/confirm";
@@ -623,7 +623,7 @@ export function Library() {
           {pageError && (
             <p role="alert">
               {pageError}
-              <button onClick={() => void readPage()}>重新读取</button>
+              {plainButton("重新读取", () => void readPage())}
             </p>
           )}
           {!reading && !pageError && !rows.length && (

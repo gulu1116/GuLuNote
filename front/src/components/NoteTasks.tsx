@@ -1,4 +1,4 @@
-import { primaryButton } from "./buttons";
+import { primaryButton, plainButton } from "./buttons";
 import { bindValue, fixedSelect } from "./options";
 import { useLazyRef } from "../hooks/latest";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -376,9 +376,11 @@ export function NoteTasks({
           {removals.map((item) => (
             <div className="file-row" key={item.operationId}>
               <span>原解除待核对 · 操作号 {item.operationId.slice(0, 8)}</span>
-              <button disabled={busy} onClick={() => void checkOriginal(item)}>
-                核对解除回执
-              </button>
+              {plainButton(
+                "核对解除回执",
+                () => void checkOriginal(item),
+                busy,
+              )}
             </div>
           ))}
           <p>
@@ -437,27 +439,24 @@ export function NoteTasks({
               </label>
               {(conflicts.has(task.id) ||
                 chosen.get(task.id) === null) && (
-                <button disabled={busy} onClick={() => refresh(task)}>
-                  刷新事项
-                </button>
+                plainButton("刷新事项", () => refresh(task), busy)
               )}
               <Link to={"/planner?task=" + task.id}>详情</Link>
             </div>
           ))}
           {view === "linked" ? (
             cursor && (
-              <button
-                disabled={busy || loadingMore}
-                onClick={async () => {
+              plainButton(
+                "加载更多关联",
+                async () => {
                   const request = active.current;
                   if (!request) return;
                   setLoadingMore(true);
                   await request.load();
                   if (active.current === request) setLoadingMore(false);
-                }}
-              >
-                加载更多关联
-              </button>
+                },
+                busy || loadingMore,
+              )
             )
           ) : (
             <MoreTasks />
