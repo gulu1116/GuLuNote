@@ -5,8 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import Focus from "../src/routines/Focus";
 import { testRoot, walk } from "./react-host";
 
-const { api, submit } = vi.hoisted(() => ({ api: vi.fn(), submit: vi.fn() }));
-vi.mock("../src/data/session", () => ({ api, libraryScope: () => "test" }));
+const { api, submit, session } = vi.hoisted(() => ({
+  api: vi.fn(), submit: vi.fn(), session: { scope: "test" },
+}));
+vi.mock("../src/data/session", () => ({ api, libraryScope: () => session.scope }));
 vi.mock("../src/routines/shared", () => ({
   useRoutine: () => ({ data: { week: { days: [] } }, submit }),
 }));
@@ -16,6 +18,7 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  session.scope = "test";
   vi.resetAllMocks();
 });
 
@@ -115,3 +118,52 @@ it.each(["error", "late"])(
     expect(options).not.toContain("offline");
   },
 );
+
+it("does not store late notification or sound choices under another library", async () => {
+  const storage = { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() };
+  vi.stubGlobal("localStorage", storage);
+  let finish!: () => void;
+  vi.stubGlobal("FileReader", class {
+    result = "sample";
+    onload!: () => void;
+    readAsDataURL() { finish = () => this.onload(); }
+  });
+  let grant!: (v: string) => void;
+  const requestPermission = () => new Promise<string>((resolve) => { grant = resolve; });
+  vi.stubGlobal("Notification", { requestPermission });
+  root = testRoot();
+  Object.assign(window, { Notification });
+  let nodes: any[] = [];
+  function Screen() {
+    nodes = walk(Focus());
+    return null;
+  }
+  await act(async () =>
+    root.render(<MemoryRouter initialEntries={["/tools/focus?mini=1"]}><Screen /></MemoryRouter>),
+  );
+  const controls = nodes.find((n) => n.props?.children?.includes?.(" 计时设置"));
+  await act(async () => controls.props.onClick());
+  const input = (type: string) =>
+    nodes.filter((n) => n.type === "input" && n.props.type === type).at(-1).props;
+  const choose = () => {
+    input("file").onChange({ target: { files: [{ type: "audio/test", size: 1 }] } });
+    void input("checkbox").onChange({ target: { checked: true } });
+  };
+  const release = () => act(async () => { finish(); grant("granted"); });
+  choose();
+  session.scope = "other";
+  await release();
+  expect(storage.setItem).not.toHaveBeenCalled();
+  session.scope = "test";
+  choose();
+  const earlier = { finish, grant };
+  choose();
+  await release();
+  expect(storage.setItem).toHaveBeenCalledWith("test.focus.sound", "sample");
+  expect(storage.setItem).toHaveBeenCalledWith("test.focus.notify", "on");
+  const remove = nodes.find((n) => n.props?.children?.includes?.("移除本地提示音"));
+  await act(async () => remove.props.onClick());
+  expect(storage.removeItem).toHaveBeenCalledWith("test.focus.sound");
+  await act(async () => { earlier.finish(); earlier.grant("denied"); });
+  expect(storage.setItem).toHaveBeenCalledTimes(2);
+});

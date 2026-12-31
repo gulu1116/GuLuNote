@@ -110,8 +110,8 @@ function Picker({
   );
 }
 
-async function bell() {
-  const custom = localStorage.getItem(key() + "sound");
+async function bell(prefix: string) {
+  const custom = localStorage.getItem(prefix + "sound");
   if (custom) return new Audio(custom).play();
   const ctx = new AudioContext(),
     osc = ctx.createOscillator(),
@@ -131,8 +131,10 @@ export default function Focus() {
   const [day, setDay] = useState("");
   const { data, submit, busy, error, warning, disconnected, reload } =
     useRoutine<State>("/focus", day ? "?day=" + day : "", 5000);
+  const prefix = key();
+  const changes = useRef({ sound: 0, notify: 0 });
   const [minutes, setMinutes] = useState(
-    () => localStorage.getItem(key() + "minutes") || "25",
+    () => localStorage.getItem(prefix + "minutes") || "25",
   );
   const [target, setTarget] = useState<Target | null>(null);
   const linkedTarget = useRef<AbortController | null>(null);
@@ -144,17 +146,17 @@ export default function Focus() {
   const [issue, setIssue] = useState("");
   useEffect(() => setIssue(""), [settings, edit]);
   const [rest, setRest] = useState(
-    () => Number(localStorage.getItem(key() + "rest")) || 5,
+    () => Number(localStorage.getItem(prefix + "rest")) || 5,
   );
   const [restUntil, setRestUntil] = useState(0);
   const [beep, setBeep] = useState(
-    () => localStorage.getItem(key() + "beep") === "on",
+    () => localStorage.getItem(prefix + "beep") === "on",
   );
   const [sound, setSound] = useState(
-    () => !!localStorage.getItem(key() + "sound"),
+    () => !!localStorage.getItem(prefix + "sound"),
   );
   const [notify, setNotify] = useState(
-    () => localStorage.getItem(key() + "notify") === "on",
+    () => localStorage.getItem(prefix + "notify") === "on",
   );
   const [tick, setTick] = useState(performance.now());
   const last = useRef("");
@@ -162,12 +164,16 @@ export default function Focus() {
   const paused = active?.status === "paused";
   useEffect(() => {
     const update = (event: StorageEvent) => {
-      if (event.key === key() + "minutes" && event.newValue)
+      if (event.key === prefix + "minutes" && event.newValue)
         setMinutes(event.newValue);
     };
     window.addEventListener("storage", update);
-    return () => window.removeEventListener("storage", update);
-  }, []);
+    return () => {
+      ++changes.current.notify;
+      ++changes.current.sound;
+      window.removeEventListener("storage", update);
+    };
+  }, [prefix]);
   const valid = Number.isInteger(+minutes) && +minutes >= 5 && +minutes <= 180;
   const total = active ? active.minutes * 60 : valid ? +minutes * 60 : 0;
   const restSeconds = Math.max(0, Math.ceil((restUntil - Date.now()) / 1000));
@@ -226,7 +232,7 @@ export default function Focus() {
     last.current = active.id;
     setNotice("本轮已完成，休息一下吧。");
     if (beep)
-      void bell().catch(() => setNotice("本轮已完成，浏览器未能播放提示音。"));
+      void bell(prefix).catch(() => setNotice("本轮已完成，浏览器未能播放提示音。"));
     if (
       notify &&
       "Notification" in window &&
@@ -245,7 +251,7 @@ export default function Focus() {
   function setDuration(v: string) {
     setMinutes(v);
     if (Number.isInteger(+v) && +v >= 5 && +v <= 180)
-      localStorage.setItem(key() + "minutes", v);
+      localStorage.setItem(prefix + "minutes", v);
   }
   async function control(action: string) {
     if (
@@ -584,7 +590,7 @@ export default function Focus() {
             <label>
               {checkbox(beep, (on) => {
                 setBeep(on);
-                localStorage.setItem(key() + "beep", on ? "on" : "off");
+                localStorage.setItem(prefix + "beep", on ? "on" : "off");
               })}{" "}
               完成时播放提示音
             </label>
@@ -592,13 +598,14 @@ export default function Focus() {
               {plainButton(
                 "试听",
                 () =>
-                  void bell()
+                  void bell(prefix)
                     .then(() => setIssue(""))
                     .catch(() => setIssue("无法播放，请尝试更换提示音。")),
               )}
               {sound && (
                 plainButton("移除本地提示音", () => {
-                  localStorage.removeItem(key() + "sound");
+                  ++changes.current.sound;
+                  localStorage.removeItem(prefix + "sound");
                   setSound(false);
                 })
               )}
@@ -612,11 +619,13 @@ export default function Focus() {
                     if (!file) return;
                     if (!file.type.startsWith("audio/") || file.size > 1048576)
                       return setIssue("请选择 1 MB 以内的音频。");
+                    const version = ++changes.current.sound;
                     const reader = new FileReader();
                     reader.onload = () => {
+                      if (prefix !== key() || version !== changes.current.sound) return;
                       try {
                         localStorage.setItem(
-                          key() + "sound",
+                          prefix + "sound",
                           String(reader.result),
                         );
                         setSound(true);
@@ -634,9 +643,11 @@ export default function Focus() {
             {"Notification" in window && (
               <label>
                 {checkbox(notify, async (checked) => {
+                  const version = ++changes.current.notify;
                   const on = checked && (await Notification.requestPermission()) === "granted";
+                  if (prefix !== key() || version !== changes.current.notify) return;
                   setNotify(on);
-                  localStorage.setItem(key() + "notify", on ? "on" : "off");
+                  localStorage.setItem(prefix + "notify", on ? "on" : "off");
                 })}{" "}
                 完成时发送设备通知
               </label>
@@ -647,7 +658,7 @@ export default function Focus() {
             {primaryButton(
               "完成",
               () => {
-                localStorage.setItem(key() + "rest", String(rest));
+                localStorage.setItem(prefix + "rest", String(rest));
                 setSettings(false);
               },
               !valid || rest < 1 || rest > 30 || !Number.isInteger(rest),
