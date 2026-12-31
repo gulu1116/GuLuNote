@@ -25,6 +25,7 @@ function pendingLogin({ login }: Status) {
 }
 
 export function CodexAccount({
+  current,
   provider,
   disabled,
   act,
@@ -32,6 +33,7 @@ export function CodexAccount({
   onModelSelect,
   children,
 }: {
+  current: () => boolean;
   provider?: Provider;
   disabled: boolean;
   act: (fn: () => Promise<void>) => Promise<void>;
@@ -80,7 +82,7 @@ export function CodexAccount({
 
   const login = async (method: "browser" | "device") => {
     const start = await confirmCodexLogin(method);
-    if (!start) return;
+    if (!start || !current()) return;
     const popup =
       method === "browser" ? window.open("about:blank", "_blank") : null;
     if (popup) popup.opener = null;
@@ -88,7 +90,7 @@ export function CodexAccount({
     void act(async () => {
       try {
         const result = await start(provider || (await create()));
-        if (popup && result.authUrl) popup.location.href = result.authUrl;
+        if (current() && popup && result.authUrl) popup.location.href = result.authUrl;
         else popup?.close();
         setStatus({ authenticated: false, account: null, login: result });
       } catch (e) {

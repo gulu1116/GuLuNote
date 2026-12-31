@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { waitForJob } from "../data/jobs";
 import { api, connect, write } from "../data/session";
+import { useAccessView } from "../hooks/access-view";
 import "../styles/providers.css";
 import { AnchoredMenu, ErrorMessage, Icon, Modal } from "./Primitives";
 import { CodexAccount } from "./CodexAccount";
@@ -32,25 +33,56 @@ const empty = {
   kind: "openai_compatible_chat_completions",
   agent: false,
 };
-export function ProviderSettings({
-  enabled,
-  saving,
-  onEnable,
-  onDirtyChange,
-}: {
+type ProviderProps = {
   enabled: boolean;
   saving: boolean;
   onEnable: () => void;
   onDirtyChange: (dirty: boolean) => void;
+};
+
+export function ProviderSettings(props: ProviderProps) {
+  const { access, current } = useAccessView("providers");
+  // Keep unfinished entries only in memory, for the lifetime of this settings tab.
+  const [drafts, setDrafts] = useState(() => new Map<string, typeof empty>());
+  const [pending] = useState(() => new Map<string, Promise<void>>());
+  function setForm(value?: typeof empty) {
+    setDrafts((previous) => {
+      const next = new Map(previous);
+      if (value) next.set(access, value);
+      else next.delete(access);
+      return next;
+    });
+  }
+  return (
+    <ProviderPanel
+      key={access}
+      {...props}
+      access={access}
+      current={current}
+      pending={pending}
+      draft={drafts.get(access)}
+      setForm={setForm}
+    />
+  );
+}
+
+function ProviderPanel({
+  enabled, saving, onEnable, onDirtyChange, access, current, pending, draft, setForm,
+}: ProviderProps & {
+  access: string;
+  current: () => boolean;
+  pending: Map<string, Promise<void>>;
+  draft?: typeof empty;
+  setForm: (value?: typeof empty) => void;
 }) {
   const [items, setItems] = useState<Provider[]>([]),
-    [form, setForm] = useState(empty),
-    [showForm, setShowForm] = useState(false),
     [local, setLocal] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [job, setJob] = useState("");
+  const form = draft ?? empty;
+  const showForm = !!draft && local;
   const [selected, setSelected] = useState("");
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -70,10 +102,12 @@ export function ProviderSettings({
     return () => onDirtyChange(false);
   }, [showForm, formDirty, onDirtyChange]);
   const load = async () => {
+    if (!current()) return;
     const [r, b] = await Promise.all([
       api<{ items: Provider[] }>("/providers"),
       connect(),
     ]);
+    if (!current()) return;
     setItems(r.items);
     setSelected((old) => {
       if (!r.items.length) return "";
@@ -85,22 +119,30 @@ export function ProviderSettings({
     setLoaded(true);
   };
   useEffect(() => {
-    void load().catch((e) => setError(e.message));
+    // On a quick return, wait for the earlier account change before allowing a retry.
+    const previous = pending.get(access);
+    void (previous ? previous.then(load, load) : load()).catch((e) => setError(e.message));
   }, []);
   useEffect(() => {
-    if (enabled && local && params.get("add") === "api") setShowForm(true);
+    if (enabled && local && !draft && params.get("add") === "api") setForm(empty);
   }, [enabled, local]);
   const act = async (fn: () => Promise<void>) => {
+    if (!current() || pending.has(access)) return;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      await fn();
+      const work = fn();
+      pending.set(access, work);
+      await work;
     } catch (e) {
       setMessage("");
       setError((e as Error).message);
     } finally {
+      pending.delete(access);
+      if (!current()) return;
       await load().catch((e) => setError(e.message));
+      if (!current()) return;
       window.dispatchEvent(new Event(providerEvent));
       setBusy(false);
       setJob("");
@@ -112,9 +154,9 @@ export function ProviderSettings({
       (formDirty && !(await discard("放弃尚未保存的配置？", "放弃配置")))
     )
       return;
-    setShowForm(false);
+    if (!current()) return;
     setError("");
-    setForm(empty);
+    setForm();
   };
   const edit = (p: Provider) => {
     setForm({
@@ -126,9 +168,9 @@ export function ProviderSettings({
       kind: p.kind,
       agent: !!p.parameters_json.agent_mode,
     });
-    setShowForm(true);
   };
   const saveModel = async (p: Provider, model: string) => {
+    if (!current()) return;
     await write(
       `/providers/${p.id}`,
       {
@@ -144,6 +186,7 @@ export function ProviderSettings({
     await load();
   };
   const runTest = async (p: Provider, agent_test = false) => {
+    if (!current()) return;
     setMessage(
       agent_test
         ? "正在测试知识库能力：搜索、读取和引用固定测试资料。"
@@ -153,14 +196,17 @@ export function ProviderSettings({
       expected_revision: p.revision,
       agent_test,
     });
+    if (!current()) return;
     setJob(r.job_id);
     await waitForJob(r.job_id, {
+      current,
       timeoutMs: 300000,
       timeoutMessage: "测试仍在后台运行，可到后台任务查看。",
       failure: (job) => aiErrorMessage(job.last_error || job.state),
       progress: (phase) =>
         setMessage((agent_test ? "知识库能力测试" : "连接测试") + "：" + aiPhase(phase)),
     });
+    if (!current()) return;
     setMessage(
       agent_test
         ? "知识库能力测试通过：搜索、读取与引用均已完成。"
@@ -172,6 +218,7 @@ export function ProviderSettings({
   };
   const test = (p: Provider, agent = false) => act(() => runTest(p, agent));
   const openAssistant = (p: Provider) => {
+    if (!current()) return;
     rememberProvider(p.id);
     // An explicit start from account settings always starts that account's topic.
     navigate(`/assistant?account=${encodeURIComponent(p.id)}`);
@@ -194,6 +241,7 @@ export function ProviderSettings({
       endpoint: "",
       parameters: { agent_mode: true },
     });
+    if (!current()) throw Error("权限已变化，请重新确认");
     rememberProvider(p.id);
     setSelected(p.id);
     return p;
@@ -288,7 +336,7 @@ export function ProviderSettings({
                   await write(`/providers/${p.id}/delete`, {
                     expected_revision: p.revision,
                   });
-                  if (savedProvider() === p.id) rememberProvider();
+                  if (current() && savedProvider() === p.id) rememberProvider();
                 });
             }}
           >
@@ -381,6 +429,7 @@ export function ProviderSettings({
               {enabled &&
                 (codex && local ? (
                   <CodexAccount
+                    current={current}
                     key={p?.id || "new"}
                     provider={p}
                     create={createCodex}
@@ -437,7 +486,6 @@ export function ProviderSettings({
                 onClick={() => {
                   setForm(empty);
                   setError("");
-                  setShowForm(true);
                 }}
               >
                 <Icon name="plus" />
@@ -506,15 +554,17 @@ export function ProviderSettings({
                   },
                   original ? "PUT" : "POST",
                 );
-                setForm({ ...form, id: p.id });
-                if (secret)
+                if (secret) {
+                  setForm({ ...form, id: p.id });
+                  if (!current()) return;
                   await write(`/providers/${p.id}/credentials`, {
                     expected_revision: p.revision,
                     action: "set",
                     secret,
                   });
-                setShowForm(false);
-                setForm(empty);
+                }
+                setForm();
+                if (!current()) return;
                 rememberProvider(p.id);
                 setSelected(p.id);
                 setMessage("配置已保存");

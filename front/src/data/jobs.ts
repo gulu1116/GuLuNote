@@ -26,10 +26,12 @@ export async function waitForJob(
     timeoutMessage: string;
     failure: (job: JobStatus) => string;
     progress?: (phase?: string) => void;
+    current?: () => boolean;
   },
 ) {
   const deadline = Date.now() + options.timeoutMs;
   while (Date.now() < deadline) {
+    if (options.current && !options.current()) return;
     const job = await api<JobStatus>("/jobs/" + id);
     if (job.state === "succeeded") return;
     if (jobFailed(job.state)) throw Error(options.failure(job));
