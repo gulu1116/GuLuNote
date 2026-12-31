@@ -135,7 +135,7 @@ function ProviderPanel({
   useEffect(() => {
     if (enabled && local && !draft && params.get("add") === "api") setForm(empty);
   }, [enabled, local]);
-  const act = async (fn: () => Promise<void>) => {
+  const act = async (fn: () => Promise<void>, refresh = true) => {
     if (!current() || pending.has(access)) return;
     setBusy(true);
     setError("");
@@ -145,12 +145,13 @@ function ProviderPanel({
       pending.set(access, work);
       await work;
     } catch (e) {
+      refresh = true;
       setMessage("");
       setError((e as Error).message);
     } finally {
       pending.delete(access);
       if (!current()) return;
-      await load().catch((e) => setError(e.message));
+      if (refresh) await load().catch((e) => setError(e.message));
       if (!current()) return;
       window.dispatchEvent(new Event(providerEvent));
       setBusy(false);
@@ -192,6 +193,7 @@ function ProviderPanel({
       },
       "PUT",
     );
+    // Automatic model selection also uses this path, outside a manual action.
     await load();
   };
   const runTest = async (p: Provider, agent_test = false) => {
@@ -463,7 +465,7 @@ function ProviderPanel({
                           provider={p}
                           edit={() => edit(p)}
                           disabled={busy}
-                          onSave={(m) => act(() => saveModel(p, m))}
+                          onSave={(m) => act(() => saveModel(p, m), false)}
                         >
                           {actions}
                         </APIModel>

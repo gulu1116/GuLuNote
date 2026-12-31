@@ -36,7 +36,7 @@ export function CodexAccount({
   current: () => boolean;
   provider?: Provider;
   disabled: boolean;
-  act: (fn: () => Promise<void>) => Promise<void>;
+  act: (fn: () => Promise<void>, refresh?: boolean) => Promise<void>;
   create: () => Promise<{ id: string; revision: string }>;
   onModelSelect: (p: Provider, model: string) => Promise<void>;
   children?: React.ReactNode;
@@ -172,7 +172,7 @@ export function CodexAccount({
                 onChange={(e) => {
                   const model = e.target.value;
                   if (provider && model)
-                    void act(() => onModelSelect(provider, model));
+                    void act(() => onModelSelect(provider, model), false);
                 }}
               >
                 <option value="" disabled>
