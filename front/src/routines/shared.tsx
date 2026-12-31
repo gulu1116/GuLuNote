@@ -1,7 +1,8 @@
 import { useLatest } from "../hooks/latest";
 import { watchRefresh } from "../lib/observe";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, libraryScope, write } from "../data/session";
+import { useAccessView } from "../hooks/access-view";
+import { api, write } from "../data/session";
 import "./routines.css";
 
 export const percent = (count: number, total: number) =>
@@ -25,23 +26,24 @@ export function useRoutine<T extends Clock>(
   const [busy, setBusy] = useState(false);
   const version = useRef(0),
     working = useRef(false);
-  const scope = libraryScope();
+  const { current } = useAccessView(path);
   const reload = useCallback(async () => {
+    if (!current()) return;
     const n = ++version.current;
     try {
       const result = await api<T>(path + query);
-      if (n === version.current && scope === libraryScope()) {
+      if (n === version.current && current()) {
         setData({ ...result, received: performance.now() });
         setDisconnected(false);
         setReadError("");
       }
     } catch (err) {
-      if (n === version.current) {
+      if (n === version.current && current()) {
         setDisconnected(true);
         setReadError((err as Error).message);
       }
     }
-  }, [scope, path, query]);
+  }, [current, path, query]);
   const latestReload = useLatest(reload);
   useEffect(() => {
     void reload();
@@ -55,18 +57,22 @@ export function useRoutine<T extends Clock>(
     };
   }, [reload, interval]);
   async function submit(fields: object, suffix = "") {
-    if (working.current || scope !== libraryScope()) return;
+    if (working.current || !current()) return;
     working.current = true;
     setBusy(true);
     setError("");
+    let result;
     try {
-      return await write(path + suffix, fields);
+      result = await write(path + suffix, fields);
     } catch (err) {
-      setError((err as Error).message);
+      if (current()) setError((err as Error).message);
     } finally {
-      if (scope === libraryScope()) await latestReload.current();
+      if (current()) await latestReload.current();
       working.current = false;
+    }
+    if (current()) {
       setBusy(false);
+      return result;
     }
   }
   const warning = error ? (

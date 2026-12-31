@@ -1,3 +1,4 @@
+import { useField, useToolForm, useToolLink } from "../hooks/tool-draft";
 import { observeAfter } from "../lib/observe";
 import {
   primaryButton,
@@ -128,7 +129,8 @@ async function bell(prefix: string) {
 
 export default function Focus() {
   const [params] = useSearchParams();
-  const [day, setDay] = useState("");
+  const form = useToolForm();
+  const [day, setDay] = useField("day", "");
   const { data, submit, busy, error, warning, disconnected, reload } =
     useRoutine<State>("/focus", day ? "?day=" + day : "", 5000);
   const prefix = key();
@@ -136,19 +138,21 @@ export default function Focus() {
   const [minutes, setMinutes] = useState(
     () => localStorage.getItem(prefix + "minutes") || "25",
   );
-  const [target, setTarget] = useState<Target | null>(null);
+  const [target, setTarget] = useField<Target | null>("target", null);
+  const link = useToolLink(params);
+  const [pickedFor, rememberPick] = useField<URLSearchParams | null>("pickedFor", null);
   const linkedTarget = useRef<AbortController | null>(null);
   const [picker, setPicker] = useState(false);
-  const [settings, setSettings] = useState(false);
-  const [edit, setEdit] = useState<Detail>();
+  const [settings, setSettings] = useField("settings", false);
+  const [edit, setEdit] = useField<Detail | undefined>("edit", undefined);
   const [notice, setNotice] = useState("");
   // 计时设置和更正记录面板内的校验提示，切换面板时清空。
   const [issue, setIssue] = useState("");
   useEffect(() => setIssue(""), [settings, edit]);
-  const [rest, setRest] = useState(
+  const [rest, setRest] = useField("rest",
     () => Number(localStorage.getItem(prefix + "rest")) || 5,
   );
-  const [restUntil, setRestUntil] = useState(0);
+  const [restUntil, setRestUntil] = useField("restUntil", 0);
   const [beep, setBeep] = useState(
     () => localStorage.getItem(prefix + "beep") === "on",
   );
@@ -201,12 +205,13 @@ export default function Focus() {
     }
   }, [restUntil, restSeconds]);
   useEffect(() => {
-    const kind = Object.keys(types).find((k) => params.has(k));
+    if (!link || pickedFor === link) return;
+    const kind = Object.keys(types).find((k) => link.has(k));
     if (!kind) return;
     const abort = new AbortController();
     linkedTarget.current = abort;
     api<Target[]>(
-      "/focus/targets?target_id=" + encodeURIComponent(params.get(kind)!),
+      "/focus/targets?target_id=" + encodeURIComponent(link.get(kind)!),
       { signal: abort.signal },
     )
       .then((items) => {
@@ -219,7 +224,7 @@ export default function Focus() {
         if (!abort.signal.aborted) setNotice(e.message);
       });
     return () => abort.abort();
-  }, [params]);
+  }, [link, pickedFor]);
   useEffect(() => {
     if (active?.status === "running" && !remaining) void reload();
     if (
@@ -566,6 +571,7 @@ export default function Focus() {
           pick={(x) => {
             // 手动选择（包括纯专注）优先于还在加载的链接目标。
             linkedTarget.current?.abort();
+            rememberPick(link);
             setTarget(x);
             setPicker(false);
           }}
@@ -669,6 +675,7 @@ export default function Focus() {
       {edit && (
         <Modal title="更正记录" onClose={() => setEdit(undefined)}>
           <form
+            ref={form}
             className="rt rt-form"
             onSubmit={formSubmit(async (e) => {
               const fields = new FormData(e.currentTarget),

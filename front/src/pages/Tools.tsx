@@ -1,3 +1,4 @@
+import { ToolDraft, useToolScope } from "../hooks/tool-draft";
 import { lazy, Suspense } from "react";
 import {
   Link,
@@ -24,15 +25,19 @@ export default function Tools() {
   const cap = capabilities();
   const pages = availableTools(cap);
   const key = pages.find(([key]) => key === tool)?.[0];
+  const mini = tool === "focus" && params.has("mini");
+  const { access, draft } = useToolScope(mini ? "mini" : tool || "", params);
   if (!tool && pages.length)
     return <Navigate replace to={"/tools/" + pages[0][0]} />;
   const Panel = key && panels[key];
-  if (Panel && key === "focus" && params.has("mini"))
-    return (
-      <Suspense fallback={null}>
+  const content = Panel && (
+    <ToolDraft.Provider key={access} value={draft}>
+      <Suspense fallback={mini ? null : <p role="status">正在打开…</p>}>
         <Panel />
       </Suspense>
-    );
+    </ToolDraft.Provider>
+  );
+  if (mini && content) return content;
   return (
     <div className="tools-page">
       <div className="page-head">
@@ -60,11 +65,7 @@ export default function Tools() {
           </NavLink>
         ))}
       </nav>
-      {Panel ? (
-        <Suspense fallback={<p role="status">正在打开…</p>}>
-          <Panel />
-        </Suspense>
-      ) : (
+      {content || (
         <p>
           该工具尚未开启。<Link to="/settings/features">管理功能</Link>
         </p>

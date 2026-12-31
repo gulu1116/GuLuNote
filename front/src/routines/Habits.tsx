@@ -1,3 +1,4 @@
+import { useField, useToolForm, useToolLink, useToolOperation } from "../hooks/tool-draft";
 import {
   primaryButton,
   secondaryButton,
@@ -54,18 +55,21 @@ const done = (row: Habit, day: string) => typeof row.cells[day] === "string";
 
 export default function Habits() {
   const [params] = useSearchParams();
-  const [week, setWeek] = useState(params.get("day") || "");
-  const [month, setMonth] = useState("");
-  const [view, setView] = useState<"grid" | "list" | "manage">("grid");
+  const form = useToolForm();
+  const operation = useToolOperation();
+  const link = useToolLink(params);
+  const [week, setWeek] = useField("week", link?.get("day") || "");
+  const [month, setMonth] = useField("month", "");
+  const [view, setView] = useField<"grid" | "list" | "manage">("view", "grid");
   const calendar = useRef<HTMLElement>(null);
-  const [selected, setSelected] = useState("");
-  const [editing, setEditing] = useState<Habit | null>();
-  const [record, setRecord] = useState<{ row: Habit; day: string }>();
-  const [retry, setRetry] = useState<{ day: string; create: boolean }>();
+  const [selected, setSelected] = useField("selected", "");
+  const [editing, setEditing] = useField<Habit | null | undefined>("editing", undefined);
+  const [record, setRecord] = useField<{ row: Habit; day: string } | undefined>("record", undefined);
+  const [retry, setRetry] = useField<{ day: string; create: boolean } | undefined>("retry", undefined);
   const [message, setMessage] = useState("");
-  const [ask, setAsk] = useState("");
+  const [ask, setAsk] = useField("ask", "");
   const [issue, setIssue] = useState("");
-  const [deferred, setDeferred] = useState("");
+  const [deferred, setDeferred] = useField("deferred", "");
   const { data, submit, busy, warning, error } = useRoutine<State>(
     "/habits",
     "?" +
@@ -495,16 +499,17 @@ export default function Habits() {
       {editing !== undefined && (
         <Modal
           title={editing ? "编辑目标" : "新增目标"}
-          onClose={() => setEditing(undefined)}
+          onClose={() => { operation.clear(); setEditing(undefined); }}
         >
           <form
+            ref={form}
             className="rt rt-form"
             onSubmit={formSubmit(async (e) => {
               const fields = new FormData(e.currentTarget);
               const days = fields.getAll("weekday").map(Number);
               if (!days.length) return setIssue("请至少选择一个计划日。");
               setIssue("");
-              const result = await submit({
+              const values = {
                 action: editing ? "edit" : "create",
                 ...(editing ? identity(editing) : {}),
                 title: fields.get("title"),
@@ -517,8 +522,10 @@ export default function Habits() {
                 end_day: fields.get("end") || null,
                 day: fields.get("from") || null,
                 weekdays: days,
-              });
+              };
+              const result = await submit({ ...values, operation_id: operation.id(values) });
               if (result) {
+                operation.clear();
                 setEditing(undefined);
                 if (result.id) {
                   setWeek("");
@@ -617,6 +624,7 @@ export default function Habits() {
           onClose={() => setRecord(undefined)}
         >
           <form
+            ref={form}
             className="rt rt-form"
             onSubmit={formSubmit((e) => {
               void check(

@@ -1,3 +1,4 @@
+import { useField, useToolOperation } from "../hooks/tool-draft";
 import { observeAfter } from "../lib/observe";
 import {
   primaryButton,
@@ -5,13 +6,13 @@ import {
   textButton,
 } from "../components/buttons";
 import { bindValue, checkbox, titleOption } from "../components/options";
-import { useEffect, useRef, useState } from "react";
+import { useAccessView } from "../hooks/access-view";
+import { useEffect, useState } from "react";
 import { Icon } from "../components/Primitives";
 import { Link } from "react-router-dom";
 import { api, write } from "../data/session";
 import { expected, type Proof } from "../data/operations";
 import { savePendingEditor } from "../data/pending-editor";
-import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import { downloadBlob, manifestBytes, safeName, zipBlob } from "../lib/export";
 import { strToU8 } from "fflate";
@@ -90,19 +91,20 @@ function download(source: Source, body: string) {
 }
 export default function Handoff() {
   const { reload } = useLibrary();
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useField("offline", false);
   const [searching, setSearching] = useState(true);
-  const [query, search] = useState(""),
+  const [query, search] = useField("query", ""),
     [results, list] = useState<{ id: string; title: string }[]>([]);
-  const [source, show] = useState<Source>(),
-    [choices, set] = useState<Record<string, Option>>({});
+  const [source, show] = useField<Source | undefined>("source", undefined),
+    [choices, set] = useField<Record<string, Option>>("choices", {});
   const [message, tell] = useState(""),
     [error, fail] = useState(""),
     [busy, lock] = useState(false),
     [created, record] = useState<Result[]>([]);
   const [compare, diff] = useState(""),
     [body, preview] = useState<string>();
-  const request = useRef({ key: "", id: "" });
+  const { current } = useAccessView("handoff");
+  const operation = useToolOperation();
   useEffect(() => {
     if (source) return;
     setSearching(true);
@@ -121,7 +123,7 @@ export default function Handoff() {
     );
   }, [query, source]);
   async function run(action: () => Promise<void>) {
-    if (busy) return;
+    if (busy || !current()) return;
     lock(true);
     fail("");
     tell("");
@@ -146,6 +148,7 @@ export default function Handoff() {
   }
   async function load(id: string) {
     await savePendingEditor(id);
+    if (!current()) return;
     const next = await api<Source>("/handoff/" + id);
     show(next);
     preview(undefined);
@@ -169,6 +172,7 @@ export default function Handoff() {
     if (!source) return;
     const { id } = source.proof;
     await savePendingEditor(id);
+    if (!current()) return;
     const body = {
       ...expected(source.proof),
       choices: selected.map(({ key }) => ({
@@ -178,12 +182,11 @@ export default function Handoff() {
         project_id: choices[key].project_id || null,
       })),
     };
-    const key = JSON.stringify(body);
-    if (request.current.key !== key) request.current = { key, id: uid() };
     const response = await write("/handoff/" + id, {
       ...body,
-      operation_id: request.current.id,
+      operation_id: operation.id(body),
     });
+    if (!current()) return;
     record(
       response.items.map((x: Result) => ({
         ...x,
@@ -194,18 +197,20 @@ export default function Handoff() {
     void reload();
     await load(id);
   }
-  async function freshCopy(source: Source) {
+  async function freshCopy(source: Source, receive: (markdown: string) => void) {
     await savePendingEditor(source.proof.id);
+    if (!current()) return;
     const copy: Copy = await write(
       "/handoff/" + source.proof.id + "/copy",
       expected(source.proof),
     );
-    return copy.markdown;
+    if (current()) receive(copy.markdown);
   }
   async function check(file: File) {
     if (!source) return;
     if (file.size > 32000) throw Error("manifest");
     const data = JSON.parse(await file.text());
+    if (!current()) return;
     if (
       data.format !== "gulunote-readonly" ||
       data.library !== source.library ||
@@ -419,16 +424,14 @@ export default function Handoff() {
               <div className="oc-flex">
                 {secondaryButton(
                   "预览副本",
-                  () => run(async () => preview(await freshCopy(source))),
+                  () => run(() => freshCopy(source, preview)),
                   busy,
                 )}
                 {body !== undefined &&
                   primaryButton(
                     "下载只读包",
                     () =>
-                      run(async () =>
-                        download(source, await freshCopy(source)),
-                      ),
+                      run(() => freshCopy(source, (text) => download(source, text))),
                     busy,
                   )}
               </div>

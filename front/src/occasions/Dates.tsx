@@ -1,12 +1,13 @@
+import { useField, useToolLink, useToolOperation } from "../hooks/tool-draft";
 import { secondaryButton, textButton } from "../components/buttons";
 import { formSubmit, fixedSelect, checkbox, toggleOption } from "../components/options";
 import { moveDay } from "../lib/plan-date";
 import { confirmDanger } from "../lib/confirm";
-import { useEffect, useRef, useState } from "react";
+import { useAccessView } from "../hooks/access-view";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { activeAuthorization, api, write } from "../data/session";
 import { expected, type Proof } from "../data/operations";
-import { uid } from "../data/types";
 import { useLibrary } from "../data/context";
 import { Modal, Icon } from "../components/Primitives";
 import "./tools.css";
@@ -77,16 +78,18 @@ export default function Dates() {
   const [params] = useSearchParams();
   const [b, set] = useState<Board>(),
     [error, fail] = useState(""),
-    [filter, show] = useState("active");
-  const [editing, edit] = useState<Row | null>(),
-    [draft, change] = useState<Values>();
-  const [schedule, plan] = useState<Row>(),
-    [sync, move] = useState(false);
-  const [offsets, choose] = useState<number[]>([]),
-    [clock, time] = useState("09:00"),
+    [filter, show] = useField("filter", "active");
+  const [editing, edit] = useField<Row | null | undefined>("editing", undefined),
+    [draft, change] = useField<Values | undefined>("draft", undefined);
+  const [schedule, plan] = useField<Row | undefined>("schedule", undefined),
+    [sync, move] = useField("sync", false);
+  const [offsets, choose] = useField<number[]>("offsets", []),
+    [clock, time] = useField("clock", "09:00"),
     [busy, lock] = useState(false);
   const { reload, notify } = useLibrary();
-  const retry = useRef({ key: "", op: "" });
+  const { current } = useAccessView("dates");
+  const operation = useToolOperation();
+  const item = useToolLink(params)?.get("item");
   async function refresh() {
     try {
       const data = await api<Board>("/occasions");
@@ -108,18 +111,18 @@ export default function Dates() {
     time("09:00");
   }
   async function save(path: string, body: object, method = "POST") {
-    if (busy) return;
-    const key = JSON.stringify([path, method, body]);
-    if (retry.current.key !== key) retry.current = { key, op: uid() };
+    if (busy || !current()) return;
+    const operation_id = operation.id([path, method, body]);
     lock(true);
     fail("");
     try {
       const result = await write(
         "/occasions" + path,
-        { ...body, operation_id: retry.current.op },
+        { ...body, operation_id },
         method,
       );
-      retry.current.key = "";
+      if (!current()) return;
+      operation.clear();
       close();
       if (result.task_id) {
         notify(
@@ -242,7 +245,7 @@ export default function Dates() {
                   <details
                     className="oc-card"
                     key={r.id}
-                    open={params.get("item") === r.id || undefined}
+                    open={item === r.id || undefined}
                   >
                     <summary>
                       <span>
