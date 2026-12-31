@@ -34,6 +34,8 @@ export async function api<T = any>(
     if (isNetworkError(error)) connection.online = false;
     throw error;
   };
+  // A renewed token may retry the same request only under its original access.
+  const access = retrySession && boot ? recoveryScope() : undefined;
   const featureVersion = boot?.capabilities?.feature_state?.version;
   const accountStatus = /^\/providers\/[^/]+\/codex\/status$/.test(path);
   const outbound =
@@ -43,7 +45,11 @@ export async function api<T = any>(
     (options.method === "POST" || path.endsWith("/models"));
   if (outbound && retrySession) {
     const current = (await connect()).capabilities;
-    if (!featureVersion || featureVersion !== current?.feature_state?.version)
+    if (
+      access !== recoveryScope() ||
+      !featureVersion ||
+      featureVersion !== current?.feature_state?.version
+    )
       throw Error("权限已变化，请刷新并重新确认");
     if (!current.ai && !path.endsWith("/organization/rules"))
       throw Error("AI 调用已停用，输入仍保留");
@@ -73,8 +79,8 @@ export async function api<T = any>(
   ) {
     const fresh = await connect();
     if (
-      outbound &&
-      featureVersion !== fresh.capabilities?.feature_state?.version
+      (access !== undefined && access !== recoveryScope()) ||
+      (outbound && featureVersion !== fresh.capabilities?.feature_state?.version)
     )
       throw Error("权限已变化，请重新确认");
     return api<T>(path, options, false);

@@ -394,6 +394,52 @@ it("discovers another writer draft with its identity and requires explicit recov
   });
 });
 
+it.each(["library", "epoch", "authorization", "management", "token"])(
+  "retries a rejected provider write only with unchanged access after a change of %s",
+  async (field) => {
+    const fetch = globalThis.fetch;
+    const attempts: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/bootstrap")) {
+        const { data } = await (await fetch(url, options)).json();
+        data.csrf_token = "renewed";
+        if (field === "library") data.library_id = "other";
+        if (field === "epoch") data.library_epoch = "other";
+        if (field === "authorization") data.authorization_version = "2";
+        if (field === "management") data.capabilities.management = false;
+        return Response.json({ data });
+      }
+      attempts.push(String(options.body));
+      return attempts.length === 1
+        ? Response.json({ error: { code: "CSRF_FAILED" } }, { status: 403 })
+        : Response.json({ data: { ok: true } });
+    });
+    const result = server.write("/providers/same/credentials", { action: "clear" });
+    if (field === "token") {
+      await expect(result).resolves.toEqual({ ok: true });
+      expect(attempts).toEqual([attempts[0], attempts[0]]);
+    } else {
+      await expect(result).rejects.toThrow("权限已变化");
+      expect(attempts).toHaveLength(1);
+    }
+  },
+);
+
+it("does not test a provider after bootstrap changes the library with the same feature version", async () => {
+  const fetch = globalThis.fetch;
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/bootstrap")) {
+      const { data } = await (await fetch(url, options)).json();
+      return Response.json({ data: { ...data, library_id: "other" } });
+    }
+    sent.push(url);
+    return Response.json({ data: {} });
+  });
+  await expect(server.write("/providers/same/test")).rejects.toThrow("权限已变化");
+  expect(sent).toEqual([]);
+});
+
 it("refreshes an expired CSRF session while preserving the immutable operation", async () => {
   csrfFailure = true;
   await server.executeServer({
