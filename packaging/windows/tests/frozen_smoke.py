@@ -15,8 +15,11 @@ def main(binary, work):
     work.mkdir(parents=True, exist_ok=True)
     help_result = subprocess.run([str(binary), "maintenance", "--help"], check=True,
                                  capture_output=True, timeout=30)
-    for command in (b"upgrade", b"prepare", b"restore", b"recover", b"resume", b"confirm-rollback"):
+    for command in (b"upgrade", b"prepare", b"restore", b"recover", b"resume", b"confirm-rollback",
+                    b"demo-import", b"demo-clean"):
         assert command in help_result.stdout
+    material = binary.parent / "_internal/app/demo/手记.txt"
+    assert len(material.read_text(encoding="utf-8").splitlines()) >= 300
     image, thumbnail = work / "input.png", work / "thumbnail.png"
     Image.new("RGB", (2048, 2048), "#265b42").save(image)
     subprocess.run([str(binary), "_run", "thumbnail", str(image), str(thumbnail)], check=True, timeout=30)

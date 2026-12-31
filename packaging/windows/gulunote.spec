@@ -8,6 +8,7 @@ repo = Path(SPECPATH).parents[1]
 sys.path.insert(0, str(repo / "backend"))
 stage = Path(os.environ["GULUNOTE_PACKAGE_STAGE"])
 datas = [
+    (str(repo / "backend/app/demo/手记.txt"), "app/demo"),
     (str(repo / "front/dist"), "front/dist"),
     (str(repo / "backend/migrations"), "backend/migrations"),
     (str(stage / "payload-manifest.json"), "."),

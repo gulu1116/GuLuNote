@@ -161,6 +161,17 @@ def execute(action, *, identity=None, confirmation=None, source=None):
             if new:
                 return initialization.complete(config, cfg, owner.mysql, creating)
 
+            if action in {"demo-import", "demo-clean"}:
+                from dataclasses import replace
+                from app.demo.session import execute as demo
+                from .upgrade import confirm
+
+                confirm(config, version=__version__)
+                valid(config.values["active_version"] == __version__, "请先完成安装版升级")
+                cfg = replace(cfg, hosts=("127.0.0.1",), origins=(config.url,))
+                result = demo(cfg, config.url, "start" if action == "demo-import" else "clean")
+                return {"result": result, "url": config.url}
+
             def original(cfg):
                 return SourceDatabase(cfg, config, owner.mysql)
 
@@ -271,7 +282,7 @@ def menu():
 def main(argv):
     parser = argparse.ArgumentParser(description="GuLuNote 离线维护（不启动业务服务）")
     commands = parser.add_subparsers(dest="action")
-    for action in ("upgrade", "rollback", "recover", "records"):
+    for action in ("upgrade", "rollback", "recover", "records", "demo-import", "demo-clean"):
         commands.add_parser(action)
     for action in ("retrieve", "release"):
         command = commands.add_parser(action)

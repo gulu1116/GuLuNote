@@ -8,6 +8,14 @@ $Install=Start-Process $InstallerPath -ArgumentList @('/VERYSILENT','/SUPPRESSMS
 if ($Install.ExitCode -ne 0) { throw "Clean installation failed or requires restart: $($Install.ExitCode)" }
 . "$PSScriptRoot\maintenance_smoke.ps1"
 Initialize-SmokeLibrary $Cli $EvidencePath
+$DemoState=Join-Path $env:GULUNOTE_DESKTOP_ROOT 'library\runtime\demo\after.json'
+& $Cli maintenance demo-import
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $DemoState)) { throw 'Installed demo import failed' }
+$DemoChecksum=(Get-FileHash -LiteralPath $DemoState -Algorithm SHA256).Hash
+& $Cli maintenance demo-import
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $DemoState -Algorithm SHA256).Hash -ne $DemoChecksum) { throw 'Demo import repeated' }
+& $Cli maintenance demo-clean
+if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $DemoState)) { throw 'Installed demo cleanup failed' }
 $Service=Start-Process $Cli -ArgumentList @('start','--no-browser') -RedirectStandardOutput "$EvidencePath\service.stdout.log" -RedirectStandardError "$EvidencePath\service.stderr.log" -PassThru
 try {
     $Ready=$false
@@ -71,7 +79,7 @@ try {
     if ($LASTEXITCODE -ne 0) {throw 'Installed backup failed'}
     Test-OfflineRestore $Cli $Service $EvidencePath
     $Report.restore_check=@{note_id=$NoteId;asset_id=$AssetId;expected_hash=$ExpectedHash}
-    $Report.cases=@{installation='pass';first_start='pass';note='pass';attachment_sha256='pass';thumbnail='pass';markdown_export='pass';pdf_export='pass';offline_restore_verified='pass';restored_note='pending_release';restored_attachment='pending_release';restored_thumbnail='pending_release'}
+    $Report.cases=@{demo_roundtrip='pass';installation='pass';first_start='pass';note='pass';attachment_sha256='pass';thumbnail='pass';markdown_export='pass';pdf_export='pass';offline_restore_verified='pass';restored_note='pending_release';restored_attachment='pending_release';restored_thumbnail='pending_release'}
     $Report.status='partial_pending_release'
 } finally {
     if (-not $Service.HasExited) { & $Cli stop }
