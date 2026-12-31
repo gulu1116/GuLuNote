@@ -4,7 +4,7 @@ import { useSubmission } from "../hooks/submission";
 import { discard } from "../lib/confirm";
 import { savePendingEditors } from "../data/pending-editor";
 import { useEffect, useRef, useState } from "react";
-import { write } from "../data/session";
+import { checkAccess, recoveryScope, write } from "../data/session";
 import { readSections, rootFolderId } from "../data/sections";
 import { exportServer } from "../data/jobs";
 import { demoMode } from "../data/repository";
@@ -32,6 +32,7 @@ export function DirectoryTransfer({
   onClose: () => void;
 }) {
   const { data, reload, notify, run } = useLibrary();
+  const [access] = useState(recoveryScope);
   const [target, setTarget] = useState("");
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [kind, setKind] = useState("markdown"),
@@ -50,14 +51,15 @@ export function DirectoryTransfer({
     let active = true;
     void readSections()
       .then((r) => {
-        if (active)
-          setTarget(folderId || rootFolderId(r.items, section) || "");
+        if (!active) return;
+        checkAccess(access);
+        setTarget(folderId || rootFolderId(r.items, section) || "");
       })
       .catch((e) => setError(e.message));
     return () => {
       active = false;
     };
-  }, [folderId, section]);
+  }, [access, folderId, section]);
   const close = async () => {
     if (
       !busy &&
@@ -94,6 +96,7 @@ export function DirectoryTransfer({
               }),
             });
         } else {
+          checkAccess(access);
           const result = await write("/imports/markdown", {
             operation_id: f.id,
             title: f.title,
@@ -134,7 +137,9 @@ export function DirectoryTransfer({
             busy ? "正在生成笔记包…" : "导出目录 ZIP",
             () =>
               submit(async () => {
+                checkAccess(access);
                 await savePendingEditors();
+                checkAccess(access);
                 await exportServer("folder_zip", target);
                 notify("目录笔记包已生成");
                 onClose();
@@ -164,7 +169,7 @@ export function DirectoryTransfer({
             </div>
           )}
           {kind === "archive" && target ? (
-            <ArchiveImport target={target} onBusy={setBusy} />
+            <ArchiveImport target={target} access={access} onBusy={setBusy} />
           ) : (
             <>
               <p className="inline-note">

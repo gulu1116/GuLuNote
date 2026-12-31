@@ -3,14 +3,16 @@ import { bindValue, fixedSelect } from "./options";
 import { useSubmission } from "../hooks/submission";
 import { useEffect, useState } from "react";
 import { useLibrary } from "../data/context";
-import { write } from "../data/session";
+import { checkAccess, write } from "../data/session";
 import { writeRecoverable } from "../data/requests";
 import { ErrorMessage } from "./Primitives";
 export function ArchiveImport({
   target,
+  access,
   onBusy,
 }: {
   target: string;
+  access: string;
   onBusy: (value: boolean) => void;
 }) {
   const { reload, notify } = useLibrary();
@@ -66,6 +68,7 @@ export function ArchiveImport({
               reader.onerror = () => reject(Error("文件读取失败"));
               reader.readAsDataURL(file);
             });
+            checkAccess(access);
             setPreview(
               await write("/imports/prepare", {
                 archive_base64: encoded,
@@ -126,6 +129,7 @@ export function ArchiveImport({
             "确认导入",
             () =>
               submit(async () => {
+                checkAccess(access);
                 const r = await writeRecoverable(
                   `/imports/${preview.transfer_id}/commit`,
                   {
