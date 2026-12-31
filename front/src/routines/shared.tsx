@@ -1,3 +1,4 @@
+import { useLatest } from "../hooks/latest";
 import { watchRefresh } from "../lib/observe";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, libraryScope, write } from "../data/session";
@@ -41,6 +42,7 @@ export function useRoutine<T extends Clock>(
       }
     }
   }, [scope, path, query]);
+  const latestReload = useLatest(reload);
   useEffect(() => {
     void reload();
     const visible = () => {
@@ -62,7 +64,7 @@ export function useRoutine<T extends Clock>(
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      await reload();
+      if (scope === libraryScope()) await latestReload.current();
       working.current = false;
       setBusy(false);
     }
