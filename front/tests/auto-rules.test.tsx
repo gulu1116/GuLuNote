@@ -35,7 +35,9 @@ vi.mock("../src/data/session", () => ({
         ? { items: [{ id: "u" }, { id: "p" }] }
         : { ...rules },
   connect: vi.fn(),
-  recoveryScope: vi.fn(),
+  libraryScope: () => "lib.a",
+  subscribeSession: () => () => {},
+  recoveryScope: () => "lib.a.1",
 }));
 
 afterEach(() => {

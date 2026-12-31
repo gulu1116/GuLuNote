@@ -1,10 +1,12 @@
 import { secondaryButton, textButton } from "./buttons";
 import { formSubmit, fixedSelect, checkbox, selectOption } from "./options";
 import { ask } from "../lib/confirm";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import "../styles/automation.css";
-import { api, write, connect, recoveryScope } from "../data/session";
+import { api, write, connect, recoveryScope, libraryScope } from "../data/session";
+import { scopeKey } from "../data/operations";
+import { useAccessView } from "../hooks/access-view";
 import { useLibrary } from "../data/context";
 import { readSections, rootFolderId, type SectionRoot } from "../data/sections";
 import { sectionNames } from "../data/types";
@@ -74,27 +76,66 @@ export function AutoRules({
   const [rules, setRules] = useState<Listing>(),
     [providers, setProviders] = useState<Provider[]>([]),
     [roots, setRoots] = useState<SectionRoot[]>([]);
-  const [form, setForm] = useState<typeof empty>(),
-    [preview, setPreview] = useState<{ rule: Rule; view: Preview }>();
+  const { current } = useAccessView(endpoint);
+  const library = libraryScope();
+  const [drafts, setDrafts] = useState(() => new Map<string, typeof empty>());
+  const form = rules?.can_manage ? drafts.get(library) : undefined;
+  function setForm(next?: typeof empty) {
+    setDrafts((old) => {
+      // A late save may retire only the draft that was actually submitted.
+      if (!next && old.get(library) !== form) return old;
+      const changes = new Map(old);
+      if (next) changes.set(library, next);
+      else changes.delete(library);
+      return changes;
+    });
+  }
+  const [preview, setPreview] = useState<{ rule: Rule; view: Preview }>();
   const [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  useLayoutEffect(() => {
+    setRules(undefined);
+    setProviders([]);
+    setRoots([]);
+    setPreview(undefined);
+    setError("");
+    setMessage("");
+    setBusy(false);
+  }, [current]);
+  const pending = useRef(
+    new Map<string, { owner: typeof current; request: Promise<unknown> }>(),
+  );
   const generation = useRef(0);
   const load = async () => {
+    if (!current()) return;
     const run = ++generation.current;
-    const [r, p, s] = await Promise.all([
-      api<Listing>(endpoint),
-      api<{ items: Provider[] }>("/providers"),
-      readSections(),
-      connect(),
-    ]);
-    if (run !== generation.current) return;
-    setRules(r);
-    setProviders(p.items);
-    setRoots(s.items);
+    const valid = () => run === generation.current && current();
+    // Returning to a library must not offer the same draft for submission twice.
+    const previous = pending.current.get(library);
+    if (previous && previous.owner !== current) {
+      await previous.request.catch((e: Error) => {
+        if (valid()) setError(e.message);
+      });
+      if (!valid()) return;
+    }
+    try {
+      const [r, p, s] = await Promise.all([
+        api<Listing>(endpoint),
+        api<{ items: Provider[] }>("/providers"),
+        readSections(),
+        connect(),
+      ]);
+      if (!valid()) return;
+      setRules(r);
+      setProviders(p.items);
+      setRoots(s.items);
+    } catch (e) {
+      if (valid()) throw e;
+    }
   };
   const refresh = () => void load().catch((e) => setError(e.message));
-  useEffect(() => watchProviders(refresh, generation), []);
+  useEffect(() => watchProviders(refresh, generation), [current]);
   const canManage = rules?.can_manage;
   const verified = useMemo(() => new Set(rules?.verified), [rules]);
   const services = useMemo(() => {
@@ -108,7 +149,8 @@ export function AutoRules({
   }, [providers]);
   const ready = (id: string) => rules?.automation && verified.has(id);
   const inbox = rootFolderId(roots, "inbox");
-  const folders = data!.folders;
+  const owner = data!.taskScope;
+  const folders = owner && scopeKey(owner) !== library ? [] : data!.folders;
   const source = form?.source_folder_id;
   const options = useMemo(() => {
     const names = new Map<string, string>();
@@ -144,6 +186,7 @@ export function AutoRules({
     </label>
   );
   const act = async (action?: () => Promise<void>) => {
+    if (!current()) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -151,10 +194,11 @@ export function AutoRules({
       await action?.();
       await load();
     } catch (e) {
+      if (!current()) return;
       setError((e as Error).message);
       if (action) refresh();
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
   const fields = (r: Rule) => ({
@@ -202,8 +246,15 @@ export function AutoRules({
     )
       return;
     void act(async () => {
-      await write(endpoint, { ...row, id: row.id || null });
+      const request = write(endpoint, { ...row, id: row.id || null });
+      pending.current.set(library, { owner: current, request });
+      try {
+        await request;
+      } finally {
+        pending.current.delete(library);
+      }
       setForm(undefined);
+      if (!current()) return;
       setMessage(
         row.enabled
           ? "规则已启用，之后保存的匹配笔记将自动处理。"
@@ -217,11 +268,13 @@ export function AutoRules({
       const boot = await connect();
       if (before !== recoveryScope())
         throw Error("权限已变化，请重新核对规则。");
+      if (!current()) return;
       const view = await api<Preview>(endpoint + "?preview=" + rule.id, {
         headers: {
           "X-Feature-Version": boot.capabilities.feature_state.version,
         },
       });
+      if (!current()) return;
       if (view.revision !== rule.revision)
         throw Error("规则已变化，请重新预览。");
       if (view.items.length) setPreview({ rule, view });
@@ -351,6 +404,7 @@ export function AutoRules({
                       endpoint + "/" + preview.rule.id + "/run",
                       { edit_token: preview.view.edit_token },
                     );
+                    if (!current()) return;
                     setMessage(
                       `已排队 ${result.queued} 篇。未完成的笔记可重新预览后再试。`,
                     );
