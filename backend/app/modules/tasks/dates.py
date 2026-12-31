@@ -149,14 +149,19 @@ def facts(t, clock, times=None):
         elif not e and point == today:
             group = "starting"
     goal = t["plan_kind"] in GOALS
-    landing = next((d for d in (s, a, e) if d and d >= today), None)
+    landing = None
+    if active and group != "overdue":
+        for day in (s, a, e):
+            if day and day >= today:
+                landing = day
+                break
     return dict(
         group=group,
         missed=bool(active and not group and point and point < today),
         unplanned=not (s or e or a or goal),
         reschedule=bool(active and goal and period(t["plan_kind"], t["plan_start"])[1] <= today),
         conflict=bool(a and e and a > e),
-        landing=landing if active and group != "overdue" else None,
+        landing=landing,
         ongoing=bool(s and s < today and end and end > clock.as_of),
         start_day=s,
         end_day=e,

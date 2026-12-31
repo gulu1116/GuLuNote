@@ -19,6 +19,7 @@ from . import dates, links, listing
 from .read import AVAILABLE_TASK, CALENDAR_FIELDS, OPEN_TASK, scan
 from .schema import tasks
 
+EPOCH = datetime(1970, 1, 1)
 MAIN = ("overdue", "ending", "starting")
 REVIEW = ("missed", "reschedule", "unplanned")
 
@@ -64,6 +65,9 @@ class Page:
         self.entries = []
         self.more = False
 
+    def add_action(self, task, name, times, completed):
+        self.add(sort_key(task, name, times) if self.limit else None, completed)
+
     def add(self, key, completed, placement=None):
         self.total += 1
         self.done += bool(completed)
@@ -91,7 +95,7 @@ def pages(groups, names, secret, binding, clock):
 def sort_key(t, group, times):
     start, end = times
     if group in ("ending", "overdue"):
-        moment = int((end - datetime(1970, 1, 1)).total_seconds())
+        moment = int((end - EPOCH).total_seconds())
         order = [-moment if group == "overdue" else moment, -int(bool(t["due_date"]))]
     else:
         order = [int(not t["start_utc"]), str(start or t["plan_start"] or "")]
@@ -181,11 +185,11 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         earlier = completed and dates.day_key(completed, clock.timezone) != clock.today
         main = f["group"]
         if main and (not earlier or main != "overdue" or f["end_day"] == clock.today):
-            groups[main].add(sort_key(t, main, times), completed)
+            groups[main].add_action(t, main, times, completed)
         if not earlier:
             for name in REVIEW:
                 if f[name]:
-                    groups[name].add(sort_key(t, name, times), completed)
+                    groups[name].add_action(t, name, times, completed)
 
     remaining = {n: g.total - g.done for n, g in groups.items()}
     result = dict(
