@@ -483,3 +483,24 @@ def test_month_year_include_goals_and_count_spans_once(client, actions):
     assert get("week", anchor_date="2026-12-04")["visible"] == 2
     assert get("week", anchor_date="2026-12-04")["days"]["2026-12-04"]["done"] == 1
     assert get("month", q="当天")["visible"] == 1
+
+
+def test_calendar_serializes_one_signed_task_across_all_days(client, actions, db):
+    from app.modules.tasks import planning
+
+    span = actions(
+        title="跨月日程", task_type="schedule",
+        start_at="2026-12-01T10:00+08:00", end_at="2026-12-31T18:00+08:00",
+    )
+    actions(title="仅月底重叠", task_type="schedule", start_at="2026-12-31T11:00+08:00")
+    actions(title="本月目标", plan_kind="month", plan_start="2026-12-01")
+    with db.snapshot() as conn:
+        data = planning.plan(db, conn, "month", None, 50, None, None, "")
+    assert data == client.get("/api/v1/actions/plan?view=month&limit=50").json()["data"]
+    days = data["days"]
+    assert list(days)[-1] == "goals" and days["goals"]["items"][0]["placement"] == "goal"
+    first = days["2026-12-01"]["items"][0]
+    assert first["id"] == span["id"] and first["placement"] == "interval" and first["time_conflict"]
+    assert all(days[f"2026-12-{d:02d}"]["items"][0] is first for d in range(1, 32))
+    page = client.get("/api/v1/actions/plan?view=month&limit=50&day=2026-12-01").json()["data"]
+    assert page == dict(data, days={"2026-12-01": days["2026-12-01"]})

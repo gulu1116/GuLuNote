@@ -2,13 +2,12 @@
 
 import base64
 from bisect import insort
-from datetime import datetime
+from datetime import date, datetime
 import hmac
 import json
 from typing import Literal
 
 from fastapi import Request
-from fastapi.encoders import jsonable_encoder
 from sqlalchemy import case, func, or_, select
 
 from app.core.errors import require
@@ -82,15 +81,23 @@ class Page:
         insort(self.entries, (key, placement))
 
 
-def pages(groups, names, secret, binding, clock):
-    result, ids = {}, set()
-    for name in names:
-        group = groups[name]
-        items = {key[-1]: placement for key, placement in group.entries}
-        ids.update(items)
+def pages(db, conn, lib, groups, secret, binding, clock, *, conflicts=None):
+    placements = {key[-1]: kind for group in groups.values() for key, kind in group.entries}
+    rows = materialize(db, conn, lib, placements.keys(), clock)
+    if conflicts is not None:
+        # A task's placement kind and conflict flag are the same in every cell of a view.
+        for tid, row in rows.items():
+            row.update(placement=placements[tid], time_conflict=tid in conflicts)
+
+    result = {}
+    for key, group in groups.items():
+        if not group.limit:
+            continue
+        name = str(key)
+        items = [rows[order[-1]] for order, _ in group.entries]
         more = token(secret, [*binding, name], clock, group.entries[-1][0]) if group.more else None
         result[name] = dict(items=items, total=group.total, done=group.done, next_cursor=more)
-    return result, ids
+    return result
 
 
 def sort_key(t, group, times):
@@ -143,10 +150,10 @@ def materialize(db, conn, lib, ids, clock):
         .all()
     )
     signed = links.signed_rows(db, conn, lib, rows)
-    return {
-        t["id"]: dict(item, **jsonable_encoder(dates.facts(t, clock)))
-        for t, item in zip(rows, signed)
-    }
+    for task, item in zip(rows, signed):
+        for name, value in dates.facts(task, clock).items():
+            item[name] = value.isoformat() if isinstance(value, date) else value
+    return {item["id"]: item for item in signed}
 
 
 def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summary=False, q=""):
@@ -226,11 +233,7 @@ def today(db, conn, states="Doing,Todo", group=None, cursor=None, limit=10, summ
         ids = [k[-1] for n in MAIN for k, _ in groups[n].entries][:5]
         rows = materialize(db, conn, lib, ids, clock)
         return dict(result, items=[rows[i] for i in ids])
-    selected, ids = pages(groups, requested, secret, binding, clock)
-    rows = materialize(db, conn, lib, ids, clock)
-    for page in selected.values():
-        page["items"] = [rows[i] for i in page["items"]]
-    return dict(result, groups=selected)
+    return dict(result, groups=pages(db, conn, lib, groups, secret, binding, clock))
 
 
 def register(app):

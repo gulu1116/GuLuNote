@@ -116,12 +116,10 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         include_done,
     ]
     clock, last = actions.resume(cursor, secret, current, [*key, page])
-    day_names = {day: str(day) for day in days}
-    names = list(day_names.values())
+    cells = {day: actions.Page(limit, last) for day in days if not page or str(day) == page}
     if view != "schedule":
-        names.append("goals")
-    cells = {n: actions.Page(limit if not page or n == page else 0, last) for n in names}
-    require(not page or page in cells, "SEARCH_CHANGED", "Check day")
+        cells["goals"] = actions.Page(limit if not page or page == "goals" else 0, last)
+    require(not page or any(c.limit for c in cells.values()), "SEARCH_CHANGED", "Check day")
     timed = defaultdict(list)
     total = 0
     conflicts = set()
@@ -161,21 +159,15 @@ def plan(db, conn, view, anchor, limit, page, cursor, query, include_done=False)
         for day, kind in positions:
             if interval:
                 timed[day].append(interval)
-            name = day_names[day]
-            if page and name != page:
+            cell = cells.get(day)
+            if not cell:
                 continue
             if order is None:
                 order = sort_key(task, facts, view, moment)
-            cells[name].add(order, completed, kind)
+            cell.add(order, completed, kind)
     for ranges in timed.values():
         conflicts.update(overlaps(ranges))
-    pages, ids = actions.pages(cells, [page] if page else names, secret, key, clock)
-    rows = actions.materialize(db, conn, lib, ids, clock)
-    for cell in pages.values():
-        cell["items"] = [
-            dict(rows[tid], placement=kind, time_conflict=tid in conflicts)
-            for tid, kind in cell["items"].items()
-        ]
+    pages = actions.pages(db, conn, lib, cells, secret, key, clock, conflicts=conflicts)
     goals = cells.get("goals")
     return dict(
         **clock.public(),
